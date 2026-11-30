@@ -171,6 +171,11 @@ public class GenesisLoaderImpl implements GenesisLoader {
                 }
 
                 AccountState acctState = new AccountState(accountNonce, balance);
+
+                if (accountEntry.getValue().isDelegatedAuthority()) {
+                    acctState.setDelegationAuthority();
+                }
+
                 Contract contract = accountEntry.getValue().getContract();
 
                 RskAddress address = new RskAddress(accountEntry.getKey());
