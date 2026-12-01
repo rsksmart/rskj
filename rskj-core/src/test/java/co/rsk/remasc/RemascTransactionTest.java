@@ -27,7 +27,7 @@ class RemascTransactionTest {
     void serializationTest() throws Exception{
         RemascTransaction tx = new RemascTransaction(10);
         byte[] encoded = tx.getEncoded();
-        RemascTransaction tx2 = new RemascTransaction(encoded);
+        RemascTransaction tx2 = RemascTransaction.tryParse(encoded).orElseThrow();
         Assertions.assertEquals(tx, tx2);
         Assertions.assertEquals(tx.getHash(), tx2.getHash());
     }

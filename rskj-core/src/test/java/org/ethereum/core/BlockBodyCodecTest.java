@@ -27,12 +27,15 @@ import org.ethereum.util.RLPList;
 import org.ethereum.vm.PrecompiledContracts;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.MethodSource;
 
 import java.math.BigInteger;
 import java.util.List;
+import java.util.stream.Stream;
 
-import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
@@ -70,43 +73,139 @@ class BlockBodyCodecTest {
                 () -> BlockBodyCodec.decodeTransactions(RLP.decodeList(RLP.encodeList(emptyGasLimit))));
     }
 
+
     @Test
     void decodeTransactions_typedTxAtLastPosition_isNotTreatedAsRemasc() {
-        Transaction typedTx = buildSignedType1();
-        byte[] encoded = BlockBodyCodec.encodeTransaction(typedTx);
-
-        byte[] rlpList = RLP.encodeList(encoded);
-        RLPList txList = RLP.decodeList(rlpList);
+        byte[] encoded = BlockBodyCodec.encodeTransaction(buildSignedType1());
+        RLPList txList = RLP.decodeList(RLP.encodeList(encoded));
 
         List<Transaction> decoded = BlockBodyCodec.decodeTransactions(txList);
 
         assertEquals(1, decoded.size());
-        assertFalse(decoded.get(0) instanceof RemascTransaction,
-                "A typed transaction at the last position must not be treated as a remasc transaction");
+        assertFalse(decoded.get(0) instanceof RemascTransaction, "A typed transaction at the last position must not be treated as a remasc transaction");
         assertTrue(decoded.get(0).getType().isTyped());
     }
 
     @Test
-    void validateRemascIsLegacy_legacyTransaction_doesNotThrow() {
-        RemascTransaction remascTx = new RemascTransaction(1);
-        assertDoesNotThrow(() -> BlockBodyCodec.validateRemascIsLegacy(remascTx));
+    void decodeTransactions_unsignedTypedEnvelopeInRemascSlot_isNotConvertedIntoRemasc() {
+        Transaction typedRemasc = Transaction.fromRaw(Rskip546TestSupport.buildRawType1Bytes(
+                RLP.encodeByte((byte) 33),
+                RLP.encodeElement(null),
+                RLP.encodeElement(null),
+                RLP.encodeElement(null),
+                RLP.encodeRskAddress(PrecompiledContracts.REMASC_ADDR),
+                RLP.encodeElement(null),
+                RLP.encodeElement(null),
+                Rskip546TestSupport.EMPTY_ACCESS_LIST,
+                RLP.encodeElement(null),
+                RLP.encodeElement(null),
+                RLP.encodeElement(null)));
+        RLPList txList = RLP.decodeList(RLP.encodeList(BlockBodyCodec.encodeTransaction(typedRemasc)));
+
+        List<Transaction> decoded = BlockBodyCodec.decodeTransactions(txList);
+
+        assertFalse(decoded.get(0) instanceof RemascTransaction,
+                "A typed envelope must never become the Remasc transaction");
+    }
+
+
+    @Test
+    void decodeTransactions_emptyList_returnsNoTransactions() {
+        RLPList txList = RLP.decodeList(RLP.encodeList());
+
+        assertEquals(0, BlockBodyCodec.decodeTransactions(txList).size());
+    }
+
+
+    @Test
+    void decodeTransactions_remascShapedTxBeforeTheLastPosition_isNotConverted() {
+        byte[] remascEncoded = new RemascTransaction(1).getEncoded();
+        RLPList txList = RLP.decodeList(RLP.encodeList(remascEncoded, remascEncoded));
+
+        List<Transaction> decoded = BlockBodyCodec.decodeTransactions(txList);
+
+        assertEquals(2, decoded.size());
+        assertFalse(decoded.get(0) instanceof RemascTransaction, "Only the last element of the body is the Remasc slot");
+        assertInstanceOf(RemascTransaction.class, decoded.get(1));
+    }
+
+    @ParameterizedTest
+    @MethodSource("malformedRemascSlots")
+    void decodeTransactions_malformedBytesInRemascSlot_areStillReported(String label, byte[] rawData) {
+        RLPList txList = RLP.decodeList(RLP.encodeList(rawData));
+
+        assertThrows(IllegalArgumentException.class, () -> BlockBodyCodec.decodeTransactions(txList), label);
+    }
+
+    static Stream<Arguments> malformedRemascSlots() {
+        byte[] remascAddress = RLP.encodeElement(PrecompiledContracts.REMASC_ADDR.getBytes());
+        byte[] empty = Hex.decode("80");
+        byte[] zero = Hex.decode("00");
+        return Stream.of(
+                Arguments.of("eight fields", RLP.encodeList(empty, zero, zero, remascAddress, zero, empty, empty, empty)),
+                Arguments.of("ten fields", RLP.encodeList(empty, zero, zero, remascAddress, zero, empty, empty, empty, empty, empty)),
+                Arguments.of("not an RLP list", Hex.decode("83616263")));
+    }
+
+
+    @Test
+    void decodeTransactions_fullBodyWithRemascLast_roundTripsUnchanged() {
+        List<Transaction> original = List.of(buildSignedLegacy(), buildSignedType1(), new RemascTransaction(1));
+
+        byte[] encodedBody = BlockBodyCodec.encodeTransactions(original);
+        List<Transaction> decoded = BlockBodyCodec.decodeTransactions(RLP.decodeList(encodedBody));
+
+        assertEquals(original.size(), decoded.size());
+        for (int i = 0; i < original.size(); i++) {
+            assertArrayEquals(original.get(i).getEncoded(), decoded.get(i).getEncoded());
+            assertEquals(original.get(i).getHash(), decoded.get(i).getHash());
+        }
+        assertInstanceOf(RemascTransaction.class, decoded.get(2));
+        assertArrayEquals(encodedBody, BlockBodyCodec.encodeTransactions(decoded));
     }
 
     @Test
-    void validateRemascIsLegacy_typedTransaction_throwsException() {
-        Transaction typedTx = buildSignedType1();
+    void decodeTransactions_remascWithNonCanonicalNonce_isAccepted() {
+        byte[] nonMinimalNonce = RLP.encodeList(RLP.encodeElement(Hex.decode("0001")),
+                Hex.decode("00"), Hex.decode("00"),
+                RLP.encodeElement(PrecompiledContracts.REMASC_ADDR.getBytes()), Hex.decode("00"),
+                Hex.decode("80"), Hex.decode("80"), Hex.decode("80"), Hex.decode("80"));
 
-        IllegalArgumentException ex = assertThrows(
-                IllegalArgumentException.class,
-                () -> BlockBodyCodec.validateRemascIsLegacy(typedTx)
-        );
-        assertTrue(ex.getMessage().contains("Remasc transaction must be legacy"));
+        List<Transaction> decoded = BlockBodyCodec.decodeTransactions(RLP.decodeList(RLP.encodeList(nonMinimalNonce)));
+
+        assertInstanceOf(RemascTransaction.class, decoded.get(0));
+        assertArrayEquals(Hex.decode("0001"), decoded.get(0).getNonce());
+    }
+
+
+    @Test
+    void decodeTransactions_ordinaryLegacyTxAtLastPosition_isNotTreatedAsRemasc() {
+        Transaction legacyTx = buildSignedLegacy();
+        RLPList txList = RLP.decodeList(RLP.encodeList(BlockBodyCodec.encodeTransaction(legacyTx)));
+
+        List<Transaction> decoded = BlockBodyCodec.decodeTransactions(txList);
+
+        assertEquals(1, decoded.size());
+        assertFalse(decoded.get(0) instanceof RemascTransaction);
+        assertArrayEquals(legacyTx.getEncoded(), decoded.get(0).getEncoded());
     }
 
     static byte[] remascShaped(String gasPrice, String gasLimit, String value, String rs) {
         return RLP.encodeList(Hex.decode("80"), Hex.decode(gasPrice), Hex.decode(gasLimit),
                 RLP.encodeElement(PrecompiledContracts.REMASC_ADDR.getBytes()), Hex.decode(value),
                 Hex.decode("80"), Hex.decode("80"), Hex.decode(rs), Hex.decode(rs));
+    }
+
+    private static Transaction buildSignedLegacy() {
+        Transaction tx = Transaction.builder()
+                .nonce(BigInteger.ONE.toByteArray())
+                .receiveAddress(TEST_ADDRESS)
+                .value(Coin.valueOf(1_000))
+                .gasPrice(BigInteger.valueOf(1_000_000_000).toByteArray())
+                .gasLimit(BigInteger.valueOf(21_000).toByteArray())
+                .build();
+        tx.sign(TEST_KEY.getPrivKeyBytes());
+        return tx;
     }
 
     private static Transaction buildSignedType1() {

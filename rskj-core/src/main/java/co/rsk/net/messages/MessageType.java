@@ -20,7 +20,6 @@ package co.rsk.net.messages;
 
 import co.rsk.core.BlockDifficulty;
 import co.rsk.net.Status;
-import co.rsk.remasc.RemascTransaction;
 import org.bouncycastle.util.BigIntegers;
 import org.ethereum.core.*;
 import org.ethereum.util.RLP;
@@ -214,19 +213,7 @@ public enum MessageType {
             RLPList rlpTransactions = (RLPList) RLP.decode2(message.get(0).getRLPData()).get(0);
             RLPList rlpUncles = (RLPList) RLP.decode2(message.get(1).getRLPData()).get(0);
 
-            List<Transaction> transactions = new ArrayList<>();
-            for (int k = 0; k < rlpTransactions.size(); k++) {
-                byte[] txdata = rlpTransactions.get(k).getRLPData();
-                Transaction tx = new ImmutableTransaction(txdata);
-
-                if (tx.isRemascTransaction(k, rlpTransactions.size())) {
-                    BlockBodyCodec.validateRemascIsLegacy(tx);
-                    BlockBodyCodec.validateRemascGasLimitIsEncoded(tx);
-                    tx = new RemascTransaction(txdata);
-                }
-
-                transactions.add(tx);
-            }
+            List<Transaction> transactions = BlockBodyCodec.decodeTransactions(rlpTransactions);
 
             List<BlockHeader> uncles = new ArrayList<>();
 
