@@ -2657,7 +2657,7 @@ class BridgeUtilsTest {
         );
 
         @Test
-        void coinbaseUtxo_oneBlockBeforeMaturity_isNotSpendable() {
+        void getFederationSpendWallet_withCoinbaseUtxoOneBlockBeforeMaturity_shouldNotCountItInBalance() {
             int btcChainHeadHeight = UTXO_BTC_BLOCK_HEIGHT + COINBASE_MATURITY_IN_BTC_BLOCKS - 2;
             Wallet wallet = buildSpendWallet(List.of(buildCoinbaseFederationUtxo(UTXO_BTC_BLOCK_HEIGHT)), btcChainHeadHeight);
 
@@ -2665,7 +2665,7 @@ class BridgeUtilsTest {
         }
 
         @Test
-        void coinbaseUtxo_atMaturity_isSpendable() {
+        void getFederationSpendWallet_withCoinbaseUtxoAtMaturity_shouldCountItInBalance() {
             int btcChainHeadHeight = UTXO_BTC_BLOCK_HEIGHT + COINBASE_MATURITY_IN_BTC_BLOCKS - 1;
             Wallet wallet = buildSpendWallet(List.of(buildCoinbaseFederationUtxo(UTXO_BTC_BLOCK_HEIGHT)), btcChainHeadHeight);
 
@@ -2673,14 +2673,14 @@ class BridgeUtilsTest {
         }
 
         @Test
-        void nonCoinbaseUtxo_atChainHead_isSpendable() {
+        void getFederationSpendWallet_withNonCoinbaseUtxoAtChainHead_shouldCountItInBalance() {
             Wallet wallet = buildSpendWallet(List.of(buildNonCoinbaseFederationUtxo(UTXO_BTC_BLOCK_HEIGHT)), UTXO_BTC_BLOCK_HEIGHT);
 
             assertEquals(Coin.COIN, wallet.getBalance());
         }
 
         @Test
-        void immatureCoinbaseUtxo_doesNotHideOtherUtxos() {
+        void getFederationSpendWallet_withImmatureCoinbaseUtxoAndAnotherUtxo_shouldCountOnlyTheOtherUtxoInBalance() {
             List<UTXO> utxos = List.of(
                 buildNonCoinbaseFederationUtxo(UTXO_BTC_BLOCK_HEIGHT),
                 buildCoinbaseFederationUtxo(UTXO_BTC_BLOCK_HEIGHT)
@@ -2691,7 +2691,7 @@ class BridgeUtilsTest {
         }
 
         @Test
-        void coinbaseUtxoWithHeightZero_beforeRskip643_isNeverSpendable() {
+        void getFederationSpendWallet_preRSKIP643_withCoinbaseUtxoWithHeightZero_shouldNotCountItInBalance() {
             Wallet wallet = buildSpendWallet(
                 List.of(buildCoinbaseFederationUtxo(0)),
                 RskUTXOProvider.BTC_CHAIN_HEAD_HEIGHT_BEFORE_CARDAMOM
@@ -2701,7 +2701,7 @@ class BridgeUtilsTest {
         }
 
         @Test
-        void coinbaseUtxoWithHeightZero_afterRskip643_isSpendable() {
+        void getFederationSpendWallet_afterRSKIP643_withCoinbaseUtxoWithHeightZero_shouldCountItInBalance() {
             // UTXOs registered before RSKIP643 keep height 0, so they look as old as the BTC chain
             Wallet wallet = buildSpendWallet(List.of(buildCoinbaseFederationUtxo(0)), UTXO_BTC_BLOCK_HEIGHT);
 
@@ -2709,7 +2709,7 @@ class BridgeUtilsTest {
         }
 
         @Test
-        void nonCoinbaseUtxo_beforeRskip643_isSpendable() {
+        void getFederationSpendWallet_preRSKIP643_withNonCoinbaseUtxo_shouldCountItInBalance() {
             Wallet wallet = buildSpendWallet(
                 List.of(buildNonCoinbaseFederationUtxo(0)),
                 RskUTXOProvider.BTC_CHAIN_HEAD_HEIGHT_BEFORE_CARDAMOM

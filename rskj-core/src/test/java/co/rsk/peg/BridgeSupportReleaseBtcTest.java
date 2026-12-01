@@ -1998,7 +1998,7 @@ class BridgeSupportReleaseBtcTest {
         private final Sha256Hash coinbaseTxHash = createHash(643);
 
         @Test
-        void pegout_beforeCoinbaseIsMature_doesNotSpendCoinbaseUtxo() throws Exception {
+        void updateCollections_withImmatureCoinbaseUtxo_shouldNotCreatePegout() throws Exception {
             setUpOnlyCoinbaseUtxo(COINBASE_BTC_BLOCK_HEIGHT);
             int btcChainHeadHeight = COINBASE_BTC_BLOCK_HEIGHT + COINBASE_MATURITY_IN_BTC_BLOCKS - 2;
             bridgeSupport = initBridgeSupportWithBtcChainHead(ACTIVATIONS_ALL, btcChainHeadHeight);
@@ -2009,7 +2009,7 @@ class BridgeSupportReleaseBtcTest {
         }
 
         @Test
-        void pegout_whenCoinbaseIsMature_spendsCoinbaseUtxo() throws Exception {
+        void updateCollections_withMatureCoinbaseUtxo_shouldCreatePegoutSpendingIt() throws Exception {
             setUpOnlyCoinbaseUtxo(COINBASE_BTC_BLOCK_HEIGHT);
             int btcChainHeadHeight = COINBASE_BTC_BLOCK_HEIGHT + COINBASE_MATURITY_IN_BTC_BLOCKS - 1;
             bridgeSupport = initBridgeSupportWithBtcChainHead(ACTIVATIONS_ALL, btcChainHeadHeight);
@@ -2020,7 +2020,7 @@ class BridgeSupportReleaseBtcTest {
         }
 
         @Test
-        void pegout_beforeRskip643_neverSpendsCoinbaseUtxo() throws Exception {
+        void updateCollections_preRSKIP643_withCoinbaseUtxo_shouldNotCreatePegout() throws Exception {
             setUpOnlyCoinbaseUtxo(HEIGHT_OF_UTXOS_REGISTERED_BEFORE_RSKIP643);
             bridgeSupport = initBridgeSupportWithBtcChainHead(activationsBeforeRskip643, COINBASE_BTC_BLOCK_HEIGHT);
 
@@ -2030,7 +2030,7 @@ class BridgeSupportReleaseBtcTest {
         }
 
         @Test
-        void pegout_afterRskip643_spendsCoinbaseUtxoRegisteredBeforeActivation() throws Exception {
+        void updateCollections_afterRSKIP643_withCoinbaseUtxoRegisteredBeforeActivation_shouldCreatePegoutSpendingIt() throws Exception {
             setUpOnlyCoinbaseUtxo(HEIGHT_OF_UTXOS_REGISTERED_BEFORE_RSKIP643);
             bridgeSupport = initBridgeSupportWithBtcChainHead(ACTIVATIONS_ALL, COINBASE_BTC_BLOCK_HEIGHT);
 
@@ -2040,7 +2040,7 @@ class BridgeSupportReleaseBtcTest {
         }
 
         @Test
-        void pegout_withImmatureCoinbaseUtxo_spendsOtherUtxo() throws Exception {
+        void updateCollections_withImmatureCoinbaseUtxoAndAnotherUtxo_shouldCreatePegoutSpendingTheOtherUtxo() throws Exception {
             setUpOnlyCoinbaseUtxo(COINBASE_BTC_BLOCK_HEIGHT);
             UTXO nonCoinbaseUtxo = UTXOBuilder.builder()
                 .withTransactionHash(createHash(1))
@@ -2059,7 +2059,7 @@ class BridgeSupportReleaseBtcTest {
         }
 
         @Test
-        void pegout_whenBtcChainHeadCannotBeRead_throwsIllegalStateException() throws Exception {
+        void updateCollections_whenBtcChainHeadCannotBeRead_shouldThrowIllegalStateException() throws Exception {
             BlockStoreException blockStoreException = new BlockStoreException("block store error");
             BtcBlockStoreWithCache btcBlockStore = mock(BtcBlockStoreWithCache.class);
             when(btcBlockStore.getChainHead()).thenThrow(blockStoreException);
@@ -2077,7 +2077,7 @@ class BridgeSupportReleaseBtcTest {
         }
 
         @Test
-        void pegout_beforeRskip643_doesNotReadBtcChainHead() throws Exception {
+        void updateCollections_preRSKIP643_shouldNotReadBtcChainHead() throws Exception {
             BtcBlockStoreWithCache btcBlockStore = mock(BtcBlockStoreWithCache.class);
             useBtcBlockStore(btcBlockStore);
             bridgeSupport = initBridgeSupport(eventLogger, activationsBeforeRskip643);

@@ -2608,7 +2608,7 @@ class BridgeSupportProcessFundsMigrationTest {
         private final Sha256Hash coinbaseTxHash = createHash(643);
 
         @Test
-        void duringMigration_beforeCoinbaseIsMature_doesNotMigrateCoinbaseUtxo() throws IOException {
+        void updateCollections_duringMigration_withImmatureCoinbaseUtxo_shouldNotMigrateIt() throws IOException {
             int btcChainHeadHeight = COINBASE_BTC_BLOCK_HEIGHT + COINBASE_MATURITY_IN_BTC_BLOCKS - 2;
             setUpBridgeSupportWithBtcChainHead(duringMigrationBlockNumber(), ALL_ACTIVATIONS, btcChainHeadHeight);
             setUpActiveAndRetiringFederations(activeFederation, retiringFederation, List.of(buildCoinbaseUtxo(COINBASE_BTC_BLOCK_HEIGHT)));
@@ -2621,7 +2621,7 @@ class BridgeSupportProcessFundsMigrationTest {
         }
 
         @Test
-        void duringMigration_whenCoinbaseIsMature_migratesCoinbaseUtxo() throws IOException {
+        void updateCollections_duringMigration_withMatureCoinbaseUtxo_shouldMigrateIt() throws IOException {
             int btcChainHeadHeight = COINBASE_BTC_BLOCK_HEIGHT + COINBASE_MATURITY_IN_BTC_BLOCKS - 1;
             setUpBridgeSupportWithBtcChainHead(duringMigrationBlockNumber(), ALL_ACTIVATIONS, btcChainHeadHeight);
             setUpActiveAndRetiringFederations(activeFederation, retiringFederation, List.of(buildCoinbaseUtxo(COINBASE_BTC_BLOCK_HEIGHT)));
@@ -2636,7 +2636,7 @@ class BridgeSupportProcessFundsMigrationTest {
         }
 
         @Test
-        void duringMigration_beforeRskip643_neverMigratesCoinbaseUtxo() throws IOException {
+        void updateCollections_duringMigration_preRSKIP643_withCoinbaseUtxo_shouldNotMigrateIt() throws IOException {
             long executionBlockNumber = duringMigrationBlockNumber(VETIVER_ACTIVATIONS);
             bridgeStorageProvider = new BridgeStorageProvider(repository, NETWORK_PARAMETERS, VETIVER_ACTIVATIONS);
             setUpBridgeSupportWithBtcChainHead(executionBlockNumber, VETIVER_ACTIVATIONS, COINBASE_BTC_BLOCK_HEIGHT);
@@ -2651,7 +2651,7 @@ class BridgeSupportProcessFundsMigrationTest {
         }
 
         @Test
-        void pastMigrationAge_withOnlyImmatureCoinbaseUtxo_clearsRetiringFederation() throws IOException {
+        void updateCollections_pastMigrationAge_withOnlyImmatureCoinbaseUtxo_shouldClearRetiringFed() throws IOException {
             // The retiring wallet balance leaves out the immature coinbase UTXO, so the federation
             // looks empty and is cleared together with that UTXO.
             int btcChainHeadHeight = COINBASE_BTC_BLOCK_HEIGHT + COINBASE_MATURITY_IN_BTC_BLOCKS - 2;

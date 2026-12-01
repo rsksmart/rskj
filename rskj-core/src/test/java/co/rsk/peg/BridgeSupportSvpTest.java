@@ -422,7 +422,7 @@ class BridgeSupportSvpTest {
         }
 
         @Test
-        void updateCollections_beforeCoinbaseIsMature_doesNotCreateFundTransaction() throws Exception {
+        void updateCollections_withImmatureCoinbaseUtxo_shouldNotCreateFundTransaction() throws Exception {
             setUpBtcChainHead(COINBASE_BTC_BLOCK_HEIGHT + COINBASE_MATURITY_IN_BTC_BLOCKS - 2);
 
             bridgeSupport.updateCollections(rskTx);
@@ -431,7 +431,7 @@ class BridgeSupportSvpTest {
         }
 
         @Test
-        void updateCollections_whenCoinbaseIsMature_createsFundTransactionSpendingCoinbaseUtxo() throws Exception {
+        void updateCollections_withMatureCoinbaseUtxo_shouldCreateFundTransactionSpendingIt() throws Exception {
             setUpBtcChainHead(COINBASE_BTC_BLOCK_HEIGHT + COINBASE_MATURITY_IN_BTC_BLOCKS - 1);
 
             bridgeSupport.updateCollections(rskTx);

@@ -325,7 +325,7 @@ class PegUtilsEvaluatePeginTest {
 
         @ParameterizedTest
         @MethodSource("coinbasePeginArgs")
-        void evaluatePegin_coinbaseToActiveFed(
+        void evaluatePegin_coinbaseToActiveFed_returnsExpectedPeginEvaluationResult(
             Script coinbaseScriptSig,
             Optional<Script> payload,
             PeginProcessAction expectedPeginProcessAction,
@@ -353,7 +353,7 @@ class PegUtilsEvaluatePeginTest {
         }
 
         @Test
-        void evaluatePegin_coinbaseBelowMinimumToActiveFed_cannotBeProcessedWithInvalidAmount() {
+        void evaluatePegin_coinbaseBelowMinimumToActiveFed_returnsNoRefundWithInvalidAmount() {
             BtcTransaction coinbaseTx = BitcoinTestUtils.createCoinbaseTransactionWithP2pkhSender(networkParameters, BTC_BLOCK_HEIGHT, SENDER_KEY);
             coinbaseTx.addOutput(minimumPegInTxValue.minus(Coin.SATOSHI), activeFederation.getAddress());
             PeginInformation peginInformation = new PeginInformation(

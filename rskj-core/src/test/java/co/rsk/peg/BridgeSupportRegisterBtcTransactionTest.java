@@ -2066,7 +2066,7 @@ class BridgeSupportRegisterBtcTransactionTest {
                 }
 
                 @Test
-                void legacyPegin_fromP2pkhSender_isRegistered() throws Exception {
+                void registerBtcTransaction_legacyPeginFromP2pkhSender_shouldRegisterIt() throws Exception {
                     // arrange
                     coinbaseTx = BitcoinTestUtils.createCoinbaseTransactionWithP2pkhSender(btcMainnetParams, BTC_TX_HEIGHT, senderKey);
                     coinbaseTx.addOutput(valueToFed, activeFederation.getAddress());
@@ -2079,7 +2079,7 @@ class BridgeSupportRegisterBtcTransactionTest {
                 }
 
                 @Test
-                void peginV1_fromP2pkhSender_isRegistered() throws Exception {
+                void registerBtcTransaction_peginV1FromP2pkhSender_shouldRegisterIt() throws Exception {
                     // arrange
                     coinbaseTx = BitcoinTestUtils.createCoinbaseTransactionWithP2pkhSender(btcMainnetParams, BTC_TX_HEIGHT, senderKey);
                     coinbaseTx.addOutput(Coin.ZERO, opReturnScript);
@@ -2093,7 +2093,7 @@ class BridgeSupportRegisterBtcTransactionTest {
                 }
 
                 @Test
-                void peginV1WithMalformedPayload_fromP2pkhSender_isRejectedWithoutBuildingRefund() throws Exception {
+                void registerBtcTransaction_peginV1WithMalformedPayloadFromP2pkhSender_shouldRejectItWithoutBuildingRefund() throws Exception {
                     // arrange
                     coinbaseTx = BitcoinTestUtils.createCoinbaseTransactionWithP2pkhSender(btcMainnetParams, BTC_TX_HEIGHT, senderKey);
                     coinbaseTx.addOutput(valueToFed, activeFederation.getAddress());
@@ -2107,7 +2107,7 @@ class BridgeSupportRegisterBtcTransactionTest {
                 }
 
                 @Test
-                void legacyPegin_fromP2shMultisigSender_isRejectedWithoutBuildingRefund() throws Exception {
+                void registerBtcTransaction_legacyPeginFromP2shMultisigSender_shouldRejectItWithoutBuildingRefund() throws Exception {
                     // arrange
                     coinbaseTx = BitcoinTestUtils.createCoinbaseTransactionWithP2shMultisigSender(btcMainnetParams, BTC_TX_HEIGHT, senderRedeemScript);
                     coinbaseTx.addOutput(valueToFed, activeFederation.getAddress());
@@ -2120,7 +2120,7 @@ class BridgeSupportRegisterBtcTransactionTest {
                 }
 
                 @Test
-                void peginV1_fromP2shMultisigSender_isRegistered() throws Exception {
+                void registerBtcTransaction_peginV1FromP2shMultisigSender_shouldRegisterIt() throws Exception {
                     // arrange
                     coinbaseTx = BitcoinTestUtils.createCoinbaseTransactionWithP2shMultisigSender(btcMainnetParams, BTC_TX_HEIGHT, senderRedeemScript);
                     coinbaseTx.addOutput(Coin.ZERO, opReturnScript);
@@ -2134,7 +2134,7 @@ class BridgeSupportRegisterBtcTransactionTest {
                 }
 
                 @Test
-                void peginV1WithMalformedPayload_fromP2shMultisigSender_isRejectedWithoutBuildingRefund() throws Exception {
+                void registerBtcTransaction_peginV1WithMalformedPayloadFromP2shMultisigSender_shouldRejectItWithoutBuildingRefund() throws Exception {
                     // arrange
                     coinbaseTx = BitcoinTestUtils.createCoinbaseTransactionWithP2shMultisigSender(btcMainnetParams, BTC_TX_HEIGHT, senderRedeemScript);
                     coinbaseTx.addOutput(valueToFed, activeFederation.getAddress());
@@ -2148,7 +2148,7 @@ class BridgeSupportRegisterBtcTransactionTest {
                 }
 
                 @Test
-                void legacyPegin_withoutSender_isRejectedWithoutRefund() throws Exception {
+                void registerBtcTransaction_legacyPeginWithoutSender_shouldRejectItWithoutRefund() throws Exception {
                     // arrange
                     coinbaseTx = BitcoinTestUtils.createCoinbaseTransactionWithoutSender(btcMainnetParams, BTC_TX_HEIGHT);
                     coinbaseTx.addOutput(valueToFed, activeFederation.getAddress());
@@ -2161,7 +2161,7 @@ class BridgeSupportRegisterBtcTransactionTest {
                 }
 
                 @Test
-                void peginV1_withoutSender_isRegistered() throws Exception {
+                void registerBtcTransaction_peginV1WithoutSender_shouldRegisterIt() throws Exception {
                     // arrange
                     coinbaseTx = BitcoinTestUtils.createCoinbaseTransactionWithoutSender(btcMainnetParams, BTC_TX_HEIGHT);
                     coinbaseTx.addOutput(Coin.ZERO, opReturnScript);
@@ -2175,7 +2175,7 @@ class BridgeSupportRegisterBtcTransactionTest {
                 }
 
                 @Test
-                void peginV1WithMalformedPayload_withoutSender_isRejectedWithoutRefund() throws Exception {
+                void registerBtcTransaction_peginV1WithMalformedPayloadWithoutSender_shouldRejectItWithoutRefund() throws Exception {
                     // arrange
                     coinbaseTx = BitcoinTestUtils.createCoinbaseTransactionWithoutSender(btcMainnetParams, BTC_TX_HEIGHT);
                     coinbaseTx.addOutput(valueToFed, activeFederation.getAddress());
@@ -2189,7 +2189,7 @@ class BridgeSupportRegisterBtcTransactionTest {
                 }
 
                 @Test
-                void legacyPegin_belowMinimum_isRejectedWithInvalidAmount() throws Exception {
+                void registerBtcTransaction_legacyPeginBelowMinimum_shouldRejectItWithInvalidAmount() throws Exception {
                     // arrange
                     coinbaseTx = BitcoinTestUtils.createCoinbaseTransactionWithP2pkhSender(btcMainnetParams, BTC_TX_HEIGHT, senderKey);
                     coinbaseTx.addOutput(belowMinimumPeginTxValue, activeFederation.getAddress());
@@ -2202,7 +2202,7 @@ class BridgeSupportRegisterBtcTransactionTest {
                 }
 
                 @Test
-                void legacyPegin_toActiveAndRetiringFed_isRegisteredInBoth() throws Exception {
+                void registerBtcTransaction_legacyPeginToActiveAndRetiringFeds_shouldRegisterItInBoth() throws Exception {
                     // arrange
                     retiringFederation = P2shP2wshErpFederationBuilder.builder()
                         .withMembersBtcPublicKeys(retiringFederationKeys)
@@ -2250,7 +2250,7 @@ class BridgeSupportRegisterBtcTransactionTest {
                 }
 
                 @Test
-                void legacyPegin_fromP2pkhSender_isRegistered() throws Exception {
+                void registerBtcTransaction_legacyPeginFromP2pkhSender_shouldRegisterIt() throws Exception {
                     // arrange
                     coinbaseTx = BitcoinTestUtils.createCoinbaseTransactionWithP2pkhSender(btcMainnetParams, BTC_TX_HEIGHT, senderKey);
                     coinbaseTx.addOutput(valueToFed, activeFederation.getAddress());
@@ -2263,7 +2263,7 @@ class BridgeSupportRegisterBtcTransactionTest {
                 }
 
                 @Test
-                void peginV1_fromP2pkhSender_isRegistered() throws Exception {
+                void registerBtcTransaction_peginV1FromP2pkhSender_shouldRegisterIt() throws Exception {
                     // arrange
                     coinbaseTx = BitcoinTestUtils.createCoinbaseTransactionWithP2pkhSender(btcMainnetParams, BTC_TX_HEIGHT, senderKey);
                     coinbaseTx.addOutput(Coin.ZERO, opReturnScript);
@@ -2277,7 +2277,7 @@ class BridgeSupportRegisterBtcTransactionTest {
                 }
 
                 @Test
-                void peginV1WithMalformedPayload_fromP2pkhSender_isRefundedToSender() throws Exception {
+                void registerBtcTransaction_peginV1WithMalformedPayloadFromP2pkhSender_shouldRejectItAndRefundSender() throws Exception {
                     // arrange
                     coinbaseTx = BitcoinTestUtils.createCoinbaseTransactionWithP2pkhSender(btcMainnetParams, BTC_TX_HEIGHT, senderKey);
                     coinbaseTx.addOutput(valueToFed, activeFederation.getAddress());
@@ -2291,7 +2291,7 @@ class BridgeSupportRegisterBtcTransactionTest {
                 }
 
                 @Test
-                void legacyPegin_fromP2shMultisigSender_isRefundedToSender() throws Exception {
+                void registerBtcTransaction_legacyPeginFromP2shMultisigSender_shouldRejectItAndRefundSender() throws Exception {
                     // arrange
                     coinbaseTx = BitcoinTestUtils.createCoinbaseTransactionWithP2shMultisigSender(btcMainnetParams, BTC_TX_HEIGHT, senderRedeemScript);
                     coinbaseTx.addOutput(valueToFed, activeFederation.getAddress());
@@ -2304,7 +2304,7 @@ class BridgeSupportRegisterBtcTransactionTest {
                 }
 
                 @Test
-                void peginV1_fromP2shMultisigSender_isRegistered() throws Exception {
+                void registerBtcTransaction_peginV1FromP2shMultisigSender_shouldRegisterIt() throws Exception {
                     // arrange
                     coinbaseTx = BitcoinTestUtils.createCoinbaseTransactionWithP2shMultisigSender(btcMainnetParams, BTC_TX_HEIGHT, senderRedeemScript);
                     coinbaseTx.addOutput(Coin.ZERO, opReturnScript);
@@ -2318,7 +2318,7 @@ class BridgeSupportRegisterBtcTransactionTest {
                 }
 
                 @Test
-                void peginV1WithMalformedPayload_fromP2shMultisigSender_isRefundedToSender() throws Exception {
+                void registerBtcTransaction_peginV1WithMalformedPayloadFromP2shMultisigSender_shouldRejectItAndRefundSender() throws Exception {
                     // arrange
                     coinbaseTx = BitcoinTestUtils.createCoinbaseTransactionWithP2shMultisigSender(btcMainnetParams, BTC_TX_HEIGHT, senderRedeemScript);
                     coinbaseTx.addOutput(valueToFed, activeFederation.getAddress());
@@ -2332,7 +2332,7 @@ class BridgeSupportRegisterBtcTransactionTest {
                 }
 
                 @Test
-                void legacyPegin_withoutSender_isRejectedWithoutRefund() throws Exception {
+                void registerBtcTransaction_legacyPeginWithoutSender_shouldRejectItWithoutRefund() throws Exception {
                     // arrange
                     coinbaseTx = BitcoinTestUtils.createCoinbaseTransactionWithoutSender(btcMainnetParams, BTC_TX_HEIGHT);
                     coinbaseTx.addOutput(valueToFed, activeFederation.getAddress());
@@ -2345,7 +2345,7 @@ class BridgeSupportRegisterBtcTransactionTest {
                 }
 
                 @Test
-                void peginV1_withoutSender_isRegistered() throws Exception {
+                void registerBtcTransaction_peginV1WithoutSender_shouldRegisterIt() throws Exception {
                     // arrange
                     coinbaseTx = BitcoinTestUtils.createCoinbaseTransactionWithoutSender(btcMainnetParams, BTC_TX_HEIGHT);
                     coinbaseTx.addOutput(Coin.ZERO, opReturnScript);
@@ -2359,7 +2359,7 @@ class BridgeSupportRegisterBtcTransactionTest {
                 }
 
                 @Test
-                void peginV1WithMalformedPayload_withoutSender_isRejectedWithoutRefund() throws Exception {
+                void registerBtcTransaction_peginV1WithMalformedPayloadWithoutSender_shouldRejectItWithoutRefund() throws Exception {
                     // arrange
                     coinbaseTx = BitcoinTestUtils.createCoinbaseTransactionWithoutSender(btcMainnetParams, BTC_TX_HEIGHT);
                     coinbaseTx.addOutput(valueToFed, activeFederation.getAddress());
@@ -2373,7 +2373,7 @@ class BridgeSupportRegisterBtcTransactionTest {
                 }
 
                 @Test
-                void legacyPegin_belowMinimum_isRejectedWithInvalidAmount() throws Exception {
+                void registerBtcTransaction_legacyPeginBelowMinimum_shouldRejectItWithInvalidAmount() throws Exception {
                     // arrange
                     coinbaseTx = BitcoinTestUtils.createCoinbaseTransactionWithP2pkhSender(btcMainnetParams, BTC_TX_HEIGHT, senderKey);
                     coinbaseTx.addOutput(belowMinimumPeginTxValue, activeFederation.getAddress());
@@ -2386,7 +2386,7 @@ class BridgeSupportRegisterBtcTransactionTest {
                 }
 
                 @Test
-                void legacyPegin_toActiveAndRetiringFed_isRegisteredInBoth() throws Exception {
+                void registerBtcTransaction_legacyPeginToActiveAndRetiringFeds_shouldRegisterItInBoth() throws Exception {
                     // arrange
                     retiringFederation = P2shP2wshErpFederationBuilder.builder()
                         .withMembersBtcPublicKeys(retiringFederationKeys)
