@@ -1278,8 +1278,8 @@ class BridgeSupportFlyoverTest {
         }
 
         private void arrangeFlyoverCoinbaseTransaction(ActivationConfig.ForBlock activations) throws Exception {
-            Script coinbaseScriptSig = BitcoinTestUtils.createCoinbaseScriptSigWithoutSender(btcBlockToRegisterHeight);
-            arrangeFlyoverPegin(activations, BitcoinTestUtils.createCoinbaseTransaction(btcMainnetParams, coinbaseScriptSig));
+            BtcTransaction coinbaseTx = BitcoinTestUtils.createCoinbaseTransactionWithoutSender(btcMainnetParams, btcBlockToRegisterHeight);
+            arrangeFlyoverPegin(activations, coinbaseTx);
         }
 
         private void arrangeFlyoverPegin(ActivationConfig.ForBlock activations, BtcTransaction btcTxWithoutOutputs) throws Exception {

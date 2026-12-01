@@ -488,12 +488,11 @@ class PeginInformationTest {
     class CoinbaseWithMalformedPayload {
         private static final int BTC_BLOCK_HEIGHT = 870_000;
         private final BtcECKey senderKey = BitcoinTestUtils.getBtcEcKeyFromSeed("coinbaseSender");
-        private final Script malformedPayload = PegTestUtils.createOpReturnScriptForRskWithCustomPayload(1, new byte[]{});
+        private final Script malformedPayload = PegTestUtils.createOpReturnScriptForRskWithMalformedPayload();
 
         @Test
         void parse_coinbaseWithP2pkhSender_throwsAndKeepsSenderAsRefundAddress() {
-            Script scriptSig = BitcoinTestUtils.createCoinbaseScriptSigWithP2pkhSender(BTC_BLOCK_HEIGHT, senderKey);
-            BtcTransaction coinbaseTx = BitcoinTestUtils.createCoinbaseTransaction(networkParameters, scriptSig);
+            BtcTransaction coinbaseTx = BitcoinTestUtils.createCoinbaseTransactionWithP2pkhSender(networkParameters, BTC_BLOCK_HEIGHT, senderKey);
             coinbaseTx.addOutput(Coin.ZERO, malformedPayload);
             PeginInformation peginInformation = new PeginInformation(
                 new BtcLockSenderProvider(),
@@ -509,8 +508,7 @@ class PeginInformationTest {
 
         @Test
         void parse_coinbaseWithoutSender_throwsWithoutRefundAddress() {
-            Script scriptSig = BitcoinTestUtils.createCoinbaseScriptSigWithoutSender(BTC_BLOCK_HEIGHT);
-            BtcTransaction coinbaseTx = BitcoinTestUtils.createCoinbaseTransaction(networkParameters, scriptSig);
+            BtcTransaction coinbaseTx = BitcoinTestUtils.createCoinbaseTransactionWithoutSender(networkParameters, BTC_BLOCK_HEIGHT);
             coinbaseTx.addOutput(Coin.ZERO, malformedPayload);
             PeginInformation peginInformation = new PeginInformation(
                 new BtcLockSenderProvider(),

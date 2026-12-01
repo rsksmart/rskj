@@ -397,8 +397,7 @@ class BridgeSupportRegisterPegoutTransactionTest {
     void registerPegoutTransaction_withCoinbaseToActiveFed_shouldNotRegister() throws BlockStoreException, IOException, BridgeIllegalArgumentException {
         // arrange
         setUpBridgeAndFederationSupportWithActivations(PEGOUT_REGISTRATION_BLOCK_NUMBER, allActivations);
-        Script coinbaseScriptSig = BitcoinTestUtils.createCoinbaseScriptSigWithoutSender(BTC_BLOCK_WITH_RELEASE_HEIGHT);
-        BtcTransaction coinbaseTx = BitcoinTestUtils.createCoinbaseTransaction(btcMainnetParams, coinbaseScriptSig);
+        BtcTransaction coinbaseTx = BitcoinTestUtils.createCoinbaseTransactionWithoutSender(btcMainnetParams, BTC_BLOCK_WITH_RELEASE_HEIGHT);
         coinbaseTx.addOutput(Coin.COIN, activeFederation.getAddress());
         PartialMerkleTree pmt = buildPMTAndRecreateChainForTxIdRegistration(
             bridgeStorageProvider,
