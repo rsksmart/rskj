@@ -118,7 +118,7 @@ class BridgeSupportRegisterPegoutTransactionTest {
     private static final Coin CHANGE_BELOW_MINIMUM_PEGIN_VALUE = bridgeMainnetConstants.getMinimumPeginTxValue(allActivations)
         .subtract(Coin.SATOSHI);
     private static final int MAXIMUM_PEGOUT_INPUTS = 180;
-    private static final int MAXIMUM_PEGOUT_REQUESTS = 57;
+    private static final int MAXIMUM_PEGOUT_REQUESTS = 56;
     // requesting all the inputs value but the change forces every utxo to be spent; the division remainder adds to the change
     private static final Coin MAXIMUM_PEGOUT_REQUEST_VALUE = INPUT_VALUE.multiply(MAXIMUM_PEGOUT_INPUTS)
         .subtract(CHANGE_VALUE)

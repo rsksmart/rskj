@@ -769,7 +769,8 @@ public final class BridgeUtils {
 
     public static int estimateUnsignedSegwitTxVSize(BtcTransaction tx, Federation federation) {
         int txWeight = estimateUnsignedSegwitTxWeight(tx, federation);
-        return txWeight / 4;
+        // As described in BIP141, virtual size is ceil(weight / 4)
+        return (txWeight + 3) / 4;
     }
 
     private static int estimateUnsignedSegwitTxWeight(BtcTransaction tx, Federation federation) {
@@ -778,7 +779,8 @@ public final class BridgeUtils {
         int witnessData = inputsCount * signingSizePerInput;
 
         int baseSize = BitcoinUtils.getTransactionWithoutWitness(tx).bitcoinSerialize().length;
-        int totalSize = baseSize + witnessData;
+        int segwitMarkerAndFlagSize = 2;
+        int totalSize = baseSize + segwitMarkerAndFlagSize + witnessData;
         // As described in BIP141
         return totalSize + (3 * baseSize);
     }
