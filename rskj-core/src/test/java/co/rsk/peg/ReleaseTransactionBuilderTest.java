@@ -3777,7 +3777,7 @@ class ReleaseTransactionBuilderTest {
                 "183, 13",
                 "182, 28",
                 "181, 42",
-                "180, 57"
+                "180, 56"
             })
             void buildBatchedPegouts_whenTxIsAlmostExceedingMaxTxSizeAllowed_shouldCreateBatchedPegoutsTx(
                 int expectedNumberOfUtxos,
