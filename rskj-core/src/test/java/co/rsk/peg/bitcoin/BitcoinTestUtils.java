@@ -356,6 +356,21 @@ public class BitcoinTestUtils {
             .build();
     }
 
+    public static BtcTransaction createCoinbaseTransactionWithP2pkhSender(NetworkParameters networkParameters, int btcBlockHeight, BtcECKey senderKey) {
+        Script coinbaseScriptSig = createCoinbaseScriptSigWithP2pkhSender(btcBlockHeight, senderKey);
+        return createCoinbaseTransaction(networkParameters, coinbaseScriptSig);
+    }
+
+    public static BtcTransaction createCoinbaseTransactionWithP2shMultisigSender(NetworkParameters networkParameters, int btcBlockHeight, Script senderRedeemScript) {
+        Script coinbaseScriptSig = createCoinbaseScriptSigWithP2shMultisigSender(btcBlockHeight, senderRedeemScript);
+        return createCoinbaseTransaction(networkParameters, coinbaseScriptSig);
+    }
+
+    public static BtcTransaction createCoinbaseTransactionWithoutSender(NetworkParameters networkParameters, int btcBlockHeight) {
+        Script coinbaseScriptSig = createCoinbaseScriptSigWithoutSender(btcBlockHeight);
+        return createCoinbaseTransaction(networkParameters, coinbaseScriptSig);
+    }
+
     /**
      * A segwit coinbase input carries exactly one 32-byte witness item, the witness reserved value.
      */
