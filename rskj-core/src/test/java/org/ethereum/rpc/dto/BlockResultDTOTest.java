@@ -58,7 +58,8 @@ import static org.mockito.Mockito.when;
 class BlockResultDTOTest {
 
     // todo(fedejinich) currently RemascTx(blockNumber) has a bug, thats why I initialize this way
-    public static final RemascTransaction REMASC_TRANSACTION = new RemascTransaction(new RemascTransaction(1).getEncoded());
+    public static final RemascTransaction REMASC_TRANSACTION =
+            RemascTransaction.tryParse(new RemascTransaction(1).getEncoded()).orElseThrow();
     public static final Transaction TRANSACTION = new TransactionBuilder().createRandomTransaction();
     private static final String HEX_ZERO = "0x0";
     @TempDir

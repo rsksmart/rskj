@@ -1007,7 +1007,7 @@ public class BlockExecutorTest {
         Assertions.assertArrayEquals(expectedSublistsEdges, blockResult.getTxEdges());
         Assertions.assertEquals(expectedTxSize, blockResult.getExecutedTransactions().size());
         Assertions.assertTrue(
-                blockResult.getExecutedTransactions().get(txAmount).isRemascTransaction(txAmount, expectedTxSize));
+                blockResult.getExecutedTransactions().get(txAmount) instanceof RemascTransaction);
     }
 
     @ParameterizedTest
@@ -1392,7 +1392,7 @@ public class BlockExecutorTest {
         Assertions.assertEquals(legacyDependingOnType4A, executed.get(1));
         Assertions.assertEquals(type4TxB, executed.get(2));
         Assertions.assertEquals(legacyDependingOnType4B, executed.get(3));
-        Assertions.assertTrue(executed.get(4).isRemascTransaction(4, 5));
+        Assertions.assertTrue(executed.get(4) instanceof RemascTransaction);
     }
 
     @Test
@@ -1905,7 +1905,7 @@ public class BlockExecutorTest {
         Assertions.assertEquals(type4Tx, minedTransactions.get(0));
         Assertions.assertEquals(dependentLegacyTx, minedTransactions.get(1));
         Assertions.assertEquals(independentLegacyTx, minedTransactions.get(2));
-        Assertions.assertTrue(minedTransactions.get(3).isRemascTransaction(3, 4));
+        Assertions.assertTrue(minedTransactions.get(3) instanceof RemascTransaction);
 
         BlockResult parallelResult = executor.execute(
                 null,
@@ -2454,7 +2454,7 @@ public class BlockExecutorTest {
 
         Assertions.assertEquals(type4Tx, result.getExecutedTransactions().get(0));
         Assertions.assertEquals(legacyDependingOnAuthority, result.getExecutedTransactions().get(1));
-        Assertions.assertTrue(result.getExecutedTransactions().get(2).isRemascTransaction(2, 3));
+        Assertions.assertTrue(result.getExecutedTransactions().get(2) instanceof RemascTransaction);
     }
 
     @Test
@@ -2750,7 +2750,7 @@ public class BlockExecutorTest {
 
         Assertions.assertEquals(parallelLegacyTx, result.getExecutedTransactions().get(0));
         Assertions.assertEquals(hugeType4Tx, result.getExecutedTransactions().get(1));
-        Assertions.assertTrue(result.getExecutedTransactions().get(2).isRemascTransaction(2, 3));
+        Assertions.assertTrue(result.getExecutedTransactions().get(2) instanceof RemascTransaction);
     }
 
 
