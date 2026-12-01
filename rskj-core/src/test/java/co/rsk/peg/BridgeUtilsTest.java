@@ -2648,12 +2648,18 @@ class BridgeUtilsTest {
 
         private final NetworkParameters btcMainnetParams = BridgeMainNetConstants.getInstance().getBtcParams();
         private final Context btcContext = new Context(btcMainnetParams);
-        private final Federation federation = P2shErpFederationBuilder.builder().build();
+        private final ActivationConfig.ForBlock allActivations = ActivationConfigsForTest.all().forBlock(0);
+        private final Federation federation = P2shP2wshErpFederationBuilder.builder().build();
+        private final BridgeStorageProvider bridgeStorageProvider = new BridgeStorageProvider(
+            createRepository(),
+            btcMainnetParams,
+            allActivations
+        );
 
         @Test
         void coinbaseUtxo_oneBlockBeforeMaturity_isNotSpendable() {
             int btcChainHeadHeight = UTXO_BTC_BLOCK_HEIGHT + COINBASE_MATURITY_IN_BTC_BLOCKS - 2;
-            Wallet wallet = buildSpendWallet(List.of(buildFederationUtxo(true, UTXO_BTC_BLOCK_HEIGHT)), btcChainHeadHeight);
+            Wallet wallet = buildSpendWallet(List.of(buildCoinbaseFederationUtxo(UTXO_BTC_BLOCK_HEIGHT)), btcChainHeadHeight);
 
             assertEquals(Coin.ZERO, wallet.getBalance());
         }
@@ -2661,14 +2667,14 @@ class BridgeUtilsTest {
         @Test
         void coinbaseUtxo_atMaturity_isSpendable() {
             int btcChainHeadHeight = UTXO_BTC_BLOCK_HEIGHT + COINBASE_MATURITY_IN_BTC_BLOCKS - 1;
-            Wallet wallet = buildSpendWallet(List.of(buildFederationUtxo(true, UTXO_BTC_BLOCK_HEIGHT)), btcChainHeadHeight);
+            Wallet wallet = buildSpendWallet(List.of(buildCoinbaseFederationUtxo(UTXO_BTC_BLOCK_HEIGHT)), btcChainHeadHeight);
 
             assertEquals(Coin.COIN, wallet.getBalance());
         }
 
         @Test
         void nonCoinbaseUtxo_atChainHead_isSpendable() {
-            Wallet wallet = buildSpendWallet(List.of(buildFederationUtxo(false, UTXO_BTC_BLOCK_HEIGHT)), UTXO_BTC_BLOCK_HEIGHT);
+            Wallet wallet = buildSpendWallet(List.of(buildNonCoinbaseFederationUtxo(UTXO_BTC_BLOCK_HEIGHT)), UTXO_BTC_BLOCK_HEIGHT);
 
             assertEquals(Coin.COIN, wallet.getBalance());
         }
@@ -2676,8 +2682,8 @@ class BridgeUtilsTest {
         @Test
         void immatureCoinbaseUtxo_doesNotHideOtherUtxos() {
             List<UTXO> utxos = List.of(
-                buildFederationUtxo(false, UTXO_BTC_BLOCK_HEIGHT),
-                buildFederationUtxo(true, UTXO_BTC_BLOCK_HEIGHT)
+                buildNonCoinbaseFederationUtxo(UTXO_BTC_BLOCK_HEIGHT),
+                buildCoinbaseFederationUtxo(UTXO_BTC_BLOCK_HEIGHT)
             );
             Wallet wallet = buildSpendWallet(utxos, UTXO_BTC_BLOCK_HEIGHT);
 
@@ -2687,7 +2693,7 @@ class BridgeUtilsTest {
         @Test
         void coinbaseUtxoWithHeightZero_beforeRskip643_isNeverSpendable() {
             Wallet wallet = buildSpendWallet(
-                List.of(buildFederationUtxo(true, 0)),
+                List.of(buildCoinbaseFederationUtxo(0)),
                 RskUTXOProvider.BTC_CHAIN_HEAD_HEIGHT_BEFORE_CARDAMOM
             );
 
@@ -2697,7 +2703,7 @@ class BridgeUtilsTest {
         @Test
         void coinbaseUtxoWithHeightZero_afterRskip643_isSpendable() {
             // UTXOs registered before RSKIP643 keep height 0, so they look as old as the BTC chain
-            Wallet wallet = buildSpendWallet(List.of(buildFederationUtxo(true, 0)), UTXO_BTC_BLOCK_HEIGHT);
+            Wallet wallet = buildSpendWallet(List.of(buildCoinbaseFederationUtxo(0)), UTXO_BTC_BLOCK_HEIGHT);
 
             assertEquals(Coin.COIN, wallet.getBalance());
         }
@@ -2705,7 +2711,7 @@ class BridgeUtilsTest {
         @Test
         void nonCoinbaseUtxo_beforeRskip643_isSpendable() {
             Wallet wallet = buildSpendWallet(
-                List.of(buildFederationUtxo(false, 0)),
+                List.of(buildNonCoinbaseFederationUtxo(0)),
                 RskUTXOProvider.BTC_CHAIN_HEAD_HEIGHT_BEFORE_CARDAMOM
             );
 
@@ -2718,17 +2724,26 @@ class BridgeUtilsTest {
                 federation,
                 new RskUTXOProvider(btcMainnetParams, utxos, btcChainHeadHeight),
                 false,
-                null
+                bridgeStorageProvider
             );
         }
 
-        private UTXO buildFederationUtxo(boolean isCoinbase, int btcBlockHeight) {
-            int transactionHashSeed = isCoinbase ? 1 : 2;
+        private UTXO buildCoinbaseFederationUtxo(int btcBlockHeight) {
             return UTXOBuilder.builder()
-                .withTransactionHash(BitcoinTestUtils.createHash(transactionHashSeed))
+                .withTransactionHash(BitcoinTestUtils.createHash(1))
                 .withValue(Coin.COIN)
                 .withBlockHeight(btcBlockHeight)
-                .isCoinbase(isCoinbase)
+                .isCoinbase(true)
+                .withScriptPubKey(federation.getP2SHScript())
+                .build();
+        }
+
+        private UTXO buildNonCoinbaseFederationUtxo(int btcBlockHeight) {
+            return UTXOBuilder.builder()
+                .withTransactionHash(BitcoinTestUtils.createHash(2))
+                .withValue(Coin.COIN)
+                .withBlockHeight(btcBlockHeight)
+                .isCoinbase(false)
                 .withScriptPubKey(federation.getP2SHScript())
                 .build();
         }
