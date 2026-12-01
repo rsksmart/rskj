@@ -28,6 +28,7 @@ import co.rsk.metrics.profilers.Metric;
 import co.rsk.metrics.profilers.MetricKind;
 import co.rsk.metrics.profilers.Profiler;
 import co.rsk.metrics.profilers.ProfilerFactory;
+import co.rsk.remasc.RemascTransaction;
 import co.rsk.peg.storage.BridgeStorageAccessorImpl;
 import co.rsk.peg.storage.StorageAccessor;
 import co.rsk.peg.union.UnionBridgeStorageProvider;
@@ -791,7 +792,7 @@ public class BlockExecutor {
                     readWrittenKeysTracker,
                     parallelizeTransactionHandler,
                     tx,
-                    tx.isRemascTransaction(txindex, transactionsList.size()),
+                    tx instanceof RemascTransaction,
                     txExecutor.getGasConsumed(),
                     txExecutor.precompiledContractsCalled().stream().anyMatch(this.concurrentContractsDisallowed::contains));
 

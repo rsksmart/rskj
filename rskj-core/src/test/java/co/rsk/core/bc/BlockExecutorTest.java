@@ -3525,7 +3525,7 @@ public class BlockExecutorTest {
     }
 
     private BlockExecutor buildBlockExecutor(TrieStore store, RskSystemProperties config, Boolean activeRskip144,
-            Boolean activeRskip126) {
+                                             Boolean activeRskip126) {
         RskSystemProperties cfg = spy(config);
         doReturn(activationConfig).when(cfg).getActivationConfig();
         doReturn(activeRskip144).when(activationConfig).isActive(eq(RSKIP144), anyLong());

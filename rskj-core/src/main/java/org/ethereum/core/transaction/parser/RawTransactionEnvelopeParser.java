@@ -53,6 +53,14 @@ public final class RawTransactionEnvelopeParser {
         return parsed;
     }
 
+    public static ParsedType0Transaction parseLegacy(byte[] rawData) {
+        if (rawData == null || rawData.length == 0) {
+            throw new IllegalArgumentException("Transaction raw data cannot be null or empty");
+        }
+
+        return type0Parser.parse(TransactionTypePrefix.legacy(), RLP.decodeList(rawData));
+    }
+
     public static ParsedRawTransaction parse(CallArguments argsParam, Supplier<String> nonceSupplier, byte defaultChainId) {
         if (argsParam == null ) {
             throw new IllegalArgumentException("Transaction argsParam cannot be null or empty");
