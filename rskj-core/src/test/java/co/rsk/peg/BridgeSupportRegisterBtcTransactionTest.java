@@ -2037,182 +2037,401 @@ class BridgeSupportRegisterBtcTransactionTest {
             private static final long FIRST_OUTPUT = 0;
             private static final long SECOND_OUTPUT = 1;
 
-            private final int height = HEIGHT_AT_WHICH_TO_START_USING_PEGOUT_INDEX;
+            private static final int BTC_TX_HEIGHT = HEIGHT_AT_WHICH_TO_START_USING_PEGOUT_INDEX;
+            private final List<BtcECKey> retiringFederationKeys = BitcoinTestUtils.getBtcEcKeys(20, "retiring");
+            private final List<BtcECKey> activeFederationKeys = BitcoinTestUtils.getBtcEcKeys(20, "active");
             private final Coin valueToFed = Coin.COIN;
             private final BtcECKey senderKey = BitcoinTestUtils.getBtcEcKeyFromSeed("coinbaseSender");
+            private final RskAddress senderRskAddress = BitcoinTestUtils.getRskAddressFromBtcPublicKey(senderKey);
+            private final Address senderP2pkhAddress = senderKey.toAddress(btcMainnetParams);
             private final Script senderRedeemScript = ScriptBuilder.createRedeemScript(1, List.of(senderKey));
-            private final Script malformedPayload = PegTestUtils.createOpReturnScriptForRskWithCustomPayload(1, new byte[]{});
+            private final Address senderP2shMultisigAddress = Address.fromP2SHScript(btcMainnetParams, ScriptBuilder.createP2SHOutputScript(senderRedeemScript));
+            private final Script malformedPayload = PegTestUtils.createOpReturnScriptForRskWithMalformedPayload();
 
-            private static Stream<Arguments> beforeAndAfterRskip643Args() {
-                return Stream.of(
-                    Arguments.of(vetiver900Activations),
-                    Arguments.of(allActivations)
-                );
+            private BtcTransaction coinbaseTx;
+
+            @BeforeEach
+            void setUpActiveFed() {
+                activeFederation = P2shP2wshErpFederationBuilder.builder()
+                    .withMembersBtcPublicKeys(activeFederationKeys)
+                    .build();
             }
 
-            @ParameterizedTest
-            @MethodSource("beforeAndAfterRskip643Args")
-            void legacyPegin_fromP2pkhSender_isRegistered(ForBlock activations) throws Exception {
-                BtcTransaction coinbaseTx = createCoinbaseWithP2pkhSender();
-                coinbaseTx.addOutput(valueToFed, activeFederation.getAddress());
+            @Nested
+            class PreCardamom {
+                @BeforeEach
+                void setup() {
+                    setUpBridgeSupport(vetiver900Activations, bridgeConstants, activeFederation.getCreationBlockNumber());
+                    federationStorageProvider.setNewFederation(activeFederation);
+                }
 
-                registerCoinbase(activations, coinbaseTx);
+                @Test
+                void legacyPegin_fromP2pkhSender_isRegistered() throws Exception {
+                    // arrange
+                    coinbaseTx = BitcoinTestUtils.createCoinbaseTransactionWithP2pkhSender(btcMainnetParams, BTC_TX_HEIGHT, senderKey);
+                    coinbaseTx.addOutput(valueToFed, activeFederation.getAddress());
 
-                RskAddress senderRskAddress = BitcoinTestUtils.getRskAddressFromBtcPublicKey(senderKey);
-                verify(bridgeEventLogger, times(1)).logPeginBtc(senderRskAddress, coinbaseTx, valueToFed, 0);
-                assertCoinbaseUtxoWasRegisteredInActiveFed(activations, coinbaseTx, FIRST_OUTPUT);
+                    // act
+                    registerCoinbasePegin();
+
+                    // assert
+                    assertCoinbasePeginWasRegistered(senderRskAddress, valueToFed, 0, FIRST_OUTPUT);
+                }
+
+                @Test
+                void peginV1_fromP2pkhSender_isRegistered() throws Exception {
+                    // arrange
+                    coinbaseTx = BitcoinTestUtils.createCoinbaseTransactionWithP2pkhSender(btcMainnetParams, BTC_TX_HEIGHT, senderKey);
+                    coinbaseTx.addOutput(Coin.ZERO, opReturnScript);
+                    coinbaseTx.addOutput(valueToFed, activeFederation.getAddress());
+
+                    // act
+                    registerCoinbasePegin();
+
+                    // assert
+                    assertCoinbasePeginWasRegistered(destinationRskAddress, valueToFed, 1, SECOND_OUTPUT);
+                }
+
+                @Test
+                void peginV1WithMalformedPayload_fromP2pkhSender_isRejectedWithoutBuildingRefund() throws Exception {
+                    // arrange
+                    coinbaseTx = BitcoinTestUtils.createCoinbaseTransactionWithP2pkhSender(btcMainnetParams, BTC_TX_HEIGHT, senderKey);
+                    coinbaseTx.addOutput(valueToFed, activeFederation.getAddress());
+                    coinbaseTx.addOutput(Coin.ZERO, malformedPayload);
+
+                    // act
+                    registerCoinbasePegin();
+
+                    // assert
+                    assertRefundIsNotBuilt(PEGIN_V1_INVALID_PAYLOAD);
+                }
+
+                @Test
+                void legacyPegin_fromP2shMultisigSender_isRejectedWithoutBuildingRefund() throws Exception {
+                    // arrange
+                    coinbaseTx = BitcoinTestUtils.createCoinbaseTransactionWithP2shMultisigSender(btcMainnetParams, BTC_TX_HEIGHT, senderRedeemScript);
+                    coinbaseTx.addOutput(valueToFed, activeFederation.getAddress());
+
+                    // act
+                    registerCoinbasePegin();
+
+                    // assert
+                    assertRefundIsNotBuilt(LEGACY_PEGIN_MULTISIG_SENDER);
+                }
+
+                @Test
+                void peginV1_fromP2shMultisigSender_isRegistered() throws Exception {
+                    // arrange
+                    coinbaseTx = BitcoinTestUtils.createCoinbaseTransactionWithP2shMultisigSender(btcMainnetParams, BTC_TX_HEIGHT, senderRedeemScript);
+                    coinbaseTx.addOutput(Coin.ZERO, opReturnScript);
+                    coinbaseTx.addOutput(valueToFed, activeFederation.getAddress());
+
+                    // act
+                    registerCoinbasePegin();
+
+                    // assert
+                    assertCoinbasePeginWasRegistered(destinationRskAddress, valueToFed, 1, SECOND_OUTPUT);
+                }
+
+                @Test
+                void peginV1WithMalformedPayload_fromP2shMultisigSender_isRejectedWithoutBuildingRefund() throws Exception {
+                    // arrange
+                    coinbaseTx = BitcoinTestUtils.createCoinbaseTransactionWithP2shMultisigSender(btcMainnetParams, BTC_TX_HEIGHT, senderRedeemScript);
+                    coinbaseTx.addOutput(valueToFed, activeFederation.getAddress());
+                    coinbaseTx.addOutput(Coin.ZERO, malformedPayload);
+
+                    // act
+                    registerCoinbasePegin();
+
+                    // assert
+                    assertRefundIsNotBuilt(PEGIN_V1_INVALID_PAYLOAD);
+                }
+
+                @Test
+                void legacyPegin_withoutSender_isRejectedWithoutRefund() throws Exception {
+                    // arrange
+                    coinbaseTx = BitcoinTestUtils.createCoinbaseTransactionWithoutSender(btcMainnetParams, BTC_TX_HEIGHT);
+                    coinbaseTx.addOutput(valueToFed, activeFederation.getAddress());
+
+                    // act
+                    registerCoinbasePegin();
+
+                    // assert
+                    assertCoinbasePeginWasRejectedWithoutRefund(RejectedPeginReason.LEGACY_PEGIN_UNDETERMINED_SENDER, NonRefundablePeginReason.LEGACY_PEGIN_UNDETERMINED_SENDER);
+                }
+
+                @Test
+                void peginV1_withoutSender_isRegistered() throws Exception {
+                    // arrange
+                    coinbaseTx = BitcoinTestUtils.createCoinbaseTransactionWithoutSender(btcMainnetParams, BTC_TX_HEIGHT);
+                    coinbaseTx.addOutput(Coin.ZERO, opReturnScript);
+                    coinbaseTx.addOutput(valueToFed, activeFederation.getAddress());
+
+                    // act
+                    registerCoinbasePegin();
+
+                    // assert
+                    assertCoinbasePeginWasRegistered(destinationRskAddress, valueToFed, 1, SECOND_OUTPUT);
+                }
+
+                @Test
+                void peginV1WithMalformedPayload_withoutSender_isRejectedWithoutRefund() throws Exception {
+                    // arrange
+                    coinbaseTx = BitcoinTestUtils.createCoinbaseTransactionWithoutSender(btcMainnetParams, BTC_TX_HEIGHT);
+                    coinbaseTx.addOutput(valueToFed, activeFederation.getAddress());
+                    coinbaseTx.addOutput(Coin.ZERO, malformedPayload);
+
+                    // act
+                    registerCoinbasePegin();
+
+                    // assert
+                    assertCoinbasePeginWasRejectedWithoutRefund(PEGIN_V1_INVALID_PAYLOAD, NonRefundablePeginReason.LEGACY_PEGIN_UNDETERMINED_SENDER);
+                }
+
+                @Test
+                void legacyPegin_belowMinimum_isRejectedWithInvalidAmount() throws Exception {
+                    // arrange
+                    coinbaseTx = BitcoinTestUtils.createCoinbaseTransactionWithP2pkhSender(btcMainnetParams, BTC_TX_HEIGHT, senderKey);
+                    coinbaseTx.addOutput(belowMinimumPeginTxValue, activeFederation.getAddress());
+
+                    // act
+                    registerCoinbasePegin();
+
+                    // assert
+                    assertCoinbasePeginWasRejectedWithoutRefund(RejectedPeginReason.INVALID_AMOUNT, NonRefundablePeginReason.INVALID_AMOUNT);
+                }
+
+                @Test
+                void legacyPegin_toActiveAndRetiringFed_isRegisteredInBoth() throws Exception {
+                    // arrange
+                    retiringFederation = P2shP2wshErpFederationBuilder.builder()
+                        .withMembersBtcPublicKeys(retiringFederationKeys)
+                        .withCreationBlockNumber(0L)
+                        .build();
+                    federationStorageProvider.setOldFederation(retiringFederation);
+
+                    coinbaseTx = BitcoinTestUtils.createCoinbaseTransactionWithP2pkhSender(btcMainnetParams, BTC_TX_HEIGHT, senderKey);
+                    coinbaseTx.addOutput(valueToFed, activeFederation.getAddress());
+                    coinbaseTx.addOutput(valueToFed, retiringFederation.getAddress());
+
+                    // act
+                    registerCoinbasePegin();
+
+                    // assert
+                    assertCoinbasePeginWasRegistered(senderRskAddress, valueToFed.multiply(2), 0, FIRST_OUTPUT);
+                    UTXO expectedRetiringFedUtxo = buildExpectedCoinbaseUtxo(SECOND_OUTPUT, UTXO_HEIGHT_BEFORE_CARDAMOM);
+                    assertUtxosAreEqual(List.of(expectedRetiringFedUtxo), federationSupport.getRetiringFederationBtcUTXOs());
+                }
+
+                private void assertCoinbasePeginWasRegistered(RskAddress expectedReceiver, Coin expectedAmount, int expectedProtocolVersion, long outputIndex) throws IOException {
+                    assertLogPeginBtc(logs, coinbaseTx, expectedReceiver, expectedAmount, expectedProtocolVersion);
+                    assertUtxosRegisteredWasNotEmitted();
+                    assertCoinbaseUtxoWasRegisteredInActiveFed(outputIndex, UTXO_HEIGHT_BEFORE_CARDAMOM);
+                }
+
+                // Before RSKIP643 the coinbase UTXO of a refund has height 0, and the wallet takes it as never
+                // mature, so the refund cannot be built.
+                private void assertRefundIsNotBuilt(RejectedPeginReason reason) throws IOException {
+                    assertLogRejectedPegin(logs, coinbaseTx, reason);
+                    assertTransactionWasProcessed(coinbaseTx.getHash());
+                    assertRefundWasNotCreated();
+                    assertEventWasNotEmitted(logs, BridgeEvents.RELEASE_REQUESTED.getEvent());
+                    assertUtxosRegisteredWasNotEmitted();
+                    assertTrue(federationSupport.getActiveFederationBtcUTXOs().isEmpty());
+                }
             }
 
-            @ParameterizedTest
-            @MethodSource("beforeAndAfterRskip643Args")
-            void peginV1_fromP2pkhSender_isRegistered(ForBlock activations) throws Exception {
-                BtcTransaction coinbaseTx = createCoinbaseWithP2pkhSender();
-                coinbaseTx.addOutput(Coin.ZERO, opReturnScript);
-                coinbaseTx.addOutput(valueToFed, activeFederation.getAddress());
+            @Nested
+            class PostCardamom {
+                @BeforeEach
+                void setup() {
+                    setUpBridgeSupport(allActivations, bridgeConstants, activeFederation.getCreationBlockNumber());
+                    federationStorageProvider.setNewFederation(activeFederation);
+                }
 
-                registerCoinbase(activations, coinbaseTx);
+                @Test
+                void legacyPegin_fromP2pkhSender_isRegistered() throws Exception {
+                    // arrange
+                    coinbaseTx = BitcoinTestUtils.createCoinbaseTransactionWithP2pkhSender(btcMainnetParams, BTC_TX_HEIGHT, senderKey);
+                    coinbaseTx.addOutput(valueToFed, activeFederation.getAddress());
 
-                verify(bridgeEventLogger, times(1)).logPeginBtc(destinationRskAddress, coinbaseTx, valueToFed, 1);
-                assertCoinbaseUtxoWasRegisteredInActiveFed(activations, coinbaseTx, SECOND_OUTPUT);
+                    // act
+                    registerCoinbasePegin();
+
+                    // assert
+                    assertCoinbasePeginWasRegistered(senderRskAddress, valueToFed, 0, FIRST_OUTPUT);
+                }
+
+                @Test
+                void peginV1_fromP2pkhSender_isRegistered() throws Exception {
+                    // arrange
+                    coinbaseTx = BitcoinTestUtils.createCoinbaseTransactionWithP2pkhSender(btcMainnetParams, BTC_TX_HEIGHT, senderKey);
+                    coinbaseTx.addOutput(Coin.ZERO, opReturnScript);
+                    coinbaseTx.addOutput(valueToFed, activeFederation.getAddress());
+
+                    // act
+                    registerCoinbasePegin();
+
+                    // assert
+                    assertCoinbasePeginWasRegistered(destinationRskAddress, valueToFed, 1, SECOND_OUTPUT);
+                }
+
+                @Test
+                void peginV1WithMalformedPayload_fromP2pkhSender_isRefundedToSender() throws Exception {
+                    // arrange
+                    coinbaseTx = BitcoinTestUtils.createCoinbaseTransactionWithP2pkhSender(btcMainnetParams, BTC_TX_HEIGHT, senderKey);
+                    coinbaseTx.addOutput(valueToFed, activeFederation.getAddress());
+                    coinbaseTx.addOutput(Coin.ZERO, malformedPayload);
+
+                    // act
+                    registerCoinbasePegin();
+
+                    // assert
+                    assertRefundIsBuilt(senderP2pkhAddress, PEGIN_V1_INVALID_PAYLOAD);
+                }
+
+                @Test
+                void legacyPegin_fromP2shMultisigSender_isRefundedToSender() throws Exception {
+                    // arrange
+                    coinbaseTx = BitcoinTestUtils.createCoinbaseTransactionWithP2shMultisigSender(btcMainnetParams, BTC_TX_HEIGHT, senderRedeemScript);
+                    coinbaseTx.addOutput(valueToFed, activeFederation.getAddress());
+
+                    // act
+                    registerCoinbasePegin();
+
+                    // assert
+                    assertRefundIsBuilt(senderP2shMultisigAddress, LEGACY_PEGIN_MULTISIG_SENDER);
+                }
+
+                @Test
+                void peginV1_fromP2shMultisigSender_isRegistered() throws Exception {
+                    // arrange
+                    coinbaseTx = BitcoinTestUtils.createCoinbaseTransactionWithP2shMultisigSender(btcMainnetParams, BTC_TX_HEIGHT, senderRedeemScript);
+                    coinbaseTx.addOutput(Coin.ZERO, opReturnScript);
+                    coinbaseTx.addOutput(valueToFed, activeFederation.getAddress());
+
+                    // act
+                    registerCoinbasePegin();
+
+                    // assert
+                    assertCoinbasePeginWasRegistered(destinationRskAddress, valueToFed, 1, SECOND_OUTPUT);
+                }
+
+                @Test
+                void peginV1WithMalformedPayload_fromP2shMultisigSender_isRefundedToSender() throws Exception {
+                    // arrange
+                    coinbaseTx = BitcoinTestUtils.createCoinbaseTransactionWithP2shMultisigSender(btcMainnetParams, BTC_TX_HEIGHT, senderRedeemScript);
+                    coinbaseTx.addOutput(valueToFed, activeFederation.getAddress());
+                    coinbaseTx.addOutput(Coin.ZERO, malformedPayload);
+
+                    // act
+                    registerCoinbasePegin();
+
+                    // assert
+                    assertRefundIsBuilt(senderP2shMultisigAddress, PEGIN_V1_INVALID_PAYLOAD);
+                }
+
+                @Test
+                void legacyPegin_withoutSender_isRejectedWithoutRefund() throws Exception {
+                    // arrange
+                    coinbaseTx = BitcoinTestUtils.createCoinbaseTransactionWithoutSender(btcMainnetParams, BTC_TX_HEIGHT);
+                    coinbaseTx.addOutput(valueToFed, activeFederation.getAddress());
+
+                    // act
+                    registerCoinbasePegin();
+
+                    // assert
+                    assertCoinbasePeginWasRejectedWithoutRefund(RejectedPeginReason.LEGACY_PEGIN_UNDETERMINED_SENDER, NonRefundablePeginReason.LEGACY_PEGIN_UNDETERMINED_SENDER);
+                }
+
+                @Test
+                void peginV1_withoutSender_isRegistered() throws Exception {
+                    // arrange
+                    coinbaseTx = BitcoinTestUtils.createCoinbaseTransactionWithoutSender(btcMainnetParams, BTC_TX_HEIGHT);
+                    coinbaseTx.addOutput(Coin.ZERO, opReturnScript);
+                    coinbaseTx.addOutput(valueToFed, activeFederation.getAddress());
+
+                    // act
+                    registerCoinbasePegin();
+
+                    // assert
+                    assertCoinbasePeginWasRegistered(destinationRskAddress, valueToFed, 1, SECOND_OUTPUT);
+                }
+
+                @Test
+                void peginV1WithMalformedPayload_withoutSender_isRejectedWithoutRefund() throws Exception {
+                    // arrange
+                    coinbaseTx = BitcoinTestUtils.createCoinbaseTransactionWithoutSender(btcMainnetParams, BTC_TX_HEIGHT);
+                    coinbaseTx.addOutput(valueToFed, activeFederation.getAddress());
+                    coinbaseTx.addOutput(Coin.ZERO, malformedPayload);
+
+                    // act
+                    registerCoinbasePegin();
+
+                    // assert
+                    assertCoinbasePeginWasRejectedWithoutRefund(PEGIN_V1_INVALID_PAYLOAD, NonRefundablePeginReason.LEGACY_PEGIN_UNDETERMINED_SENDER);
+                }
+
+                @Test
+                void legacyPegin_belowMinimum_isRejectedWithInvalidAmount() throws Exception {
+                    // arrange
+                    coinbaseTx = BitcoinTestUtils.createCoinbaseTransactionWithP2pkhSender(btcMainnetParams, BTC_TX_HEIGHT, senderKey);
+                    coinbaseTx.addOutput(belowMinimumPeginTxValue, activeFederation.getAddress());
+
+                    // act
+                    registerCoinbasePegin();
+
+                    // assert
+                    assertCoinbasePeginWasRejectedWithoutRefund(RejectedPeginReason.INVALID_AMOUNT, NonRefundablePeginReason.INVALID_AMOUNT);
+                }
+
+                @Test
+                void legacyPegin_toActiveAndRetiringFed_isRegisteredInBoth() throws Exception {
+                    // arrange
+                    retiringFederation = P2shP2wshErpFederationBuilder.builder()
+                        .withMembersBtcPublicKeys(retiringFederationKeys)
+                        .withCreationBlockNumber(0L)
+                        .build();
+                    federationStorageProvider.setOldFederation(retiringFederation);
+
+                    coinbaseTx = BitcoinTestUtils.createCoinbaseTransactionWithP2pkhSender(btcMainnetParams, BTC_TX_HEIGHT, senderKey);
+                    coinbaseTx.addOutput(valueToFed, activeFederation.getAddress());
+                    coinbaseTx.addOutput(valueToFed, retiringFederation.getAddress());
+
+                    // act
+                    registerCoinbasePegin();
+
+                    // assert
+                    assertCoinbasePeginWasRegistered(senderRskAddress, valueToFed.multiply(2), 0, FIRST_OUTPUT);
+                    assertLogUtxosRegistered(logs, coinbaseTx.getHash(), List.of(valueToFed), List.of(SECOND_OUTPUT), retiringFederation.getAddress());
+                    UTXO expectedRetiringFedUtxo = buildExpectedCoinbaseUtxo(SECOND_OUTPUT, BTC_TX_HEIGHT);
+                    assertUtxosAreEqual(List.of(expectedRetiringFedUtxo), federationSupport.getRetiringFederationBtcUTXOs());
+                }
+
+                private void assertCoinbasePeginWasRegistered(RskAddress expectedReceiver, Coin expectedAmount, int expectedProtocolVersion, long outputIndex) throws IOException {
+                    assertLogPeginBtc(logs, coinbaseTx, expectedReceiver, expectedAmount, expectedProtocolVersion);
+                    assertLogUtxosRegistered(logs, coinbaseTx.getHash(), List.of(valueToFed), List.of(outputIndex), activeFederation.getAddress());
+                    assertCoinbaseUtxoWasRegisteredInActiveFed(outputIndex, BTC_TX_HEIGHT);
+                }
+
+                // The refund spends only the coinbase outputs, so no other federation UTXO waits for the coinbase to mature
+                private void assertRefundIsBuilt(Address expectedRefundAddress, RejectedPeginReason reason) throws IOException {
+                    assertLogRejectedPegin(logs, coinbaseTx, reason);
+                    assertTransactionWasProcessed(coinbaseTx.getHash());
+                    assertUtxosRegisteredWasNotEmitted();
+                    assertTrue(federationSupport.getActiveFederationBtcUTXOs().isEmpty());
+
+                    assertJustOneRefundWasCreated();
+                    BtcTransaction refundTx = getReleaseFromPegoutsWFC(bridgeStorageProvider);
+                    assertEquals(1, refundTx.getInputs().size());
+                    assertEquals(coinbaseTx.getHash(), refundTx.getInput(0).getOutpoint().getHash());
+                    assertEquals(1, refundTx.getOutputs().size());
+                    assertEquals(expectedRefundAddress, refundTx.getOutput(0).getScriptPubKey().getToAddress(btcMainnetParams));
+                    assertLogReleaseRequested(logs, rskTx.getHash(), refundTx.getHash(), valueToFed);
+                }
             }
 
-            @ParameterizedTest
-            @MethodSource("beforeAndAfterRskip643Args")
-            void peginV1WithMalformedPayload_fromP2pkhSender_isRefundedToSender(ForBlock activations) throws Exception {
-                BtcTransaction coinbaseTx = createCoinbaseWithP2pkhSender();
-                coinbaseTx.addOutput(valueToFed, activeFederation.getAddress());
-                coinbaseTx.addOutput(Coin.ZERO, malformedPayload);
-
-                registerCoinbase(activations, coinbaseTx);
-
-                Address senderBtcAddress = senderKey.toAddress(btcMainnetParams);
-                assertCoinbaseIsRejectedForRefund(activations, coinbaseTx, senderBtcAddress, PEGIN_V1_INVALID_PAYLOAD);
-            }
-
-            @ParameterizedTest
-            @MethodSource("beforeAndAfterRskip643Args")
-            void legacyPegin_fromP2shMultisigSender_isRefundedToSender(ForBlock activations) throws Exception {
-                BtcTransaction coinbaseTx = createCoinbaseWithP2shMultisigSender();
-                coinbaseTx.addOutput(valueToFed, activeFederation.getAddress());
-
-                registerCoinbase(activations, coinbaseTx);
-
-                Address senderBtcAddress = Address.fromP2SHScript(btcMainnetParams, ScriptBuilder.createP2SHOutputScript(senderRedeemScript));
-                assertCoinbaseIsRejectedForRefund(activations, coinbaseTx, senderBtcAddress, LEGACY_PEGIN_MULTISIG_SENDER);
-            }
-
-            @ParameterizedTest
-            @MethodSource("beforeAndAfterRskip643Args")
-            void peginV1_fromP2shMultisigSender_isRegistered(ForBlock activations) throws Exception {
-                BtcTransaction coinbaseTx = createCoinbaseWithP2shMultisigSender();
-                coinbaseTx.addOutput(Coin.ZERO, opReturnScript);
-                coinbaseTx.addOutput(valueToFed, activeFederation.getAddress());
-
-                registerCoinbase(activations, coinbaseTx);
-
-                verify(bridgeEventLogger, times(1)).logPeginBtc(destinationRskAddress, coinbaseTx, valueToFed, 1);
-                assertCoinbaseUtxoWasRegisteredInActiveFed(activations, coinbaseTx, SECOND_OUTPUT);
-            }
-
-            @ParameterizedTest
-            @MethodSource("beforeAndAfterRskip643Args")
-            void peginV1WithMalformedPayload_fromP2shMultisigSender_isRefundedToSender(ForBlock activations) throws Exception {
-                BtcTransaction coinbaseTx = createCoinbaseWithP2shMultisigSender();
-                coinbaseTx.addOutput(valueToFed, activeFederation.getAddress());
-                coinbaseTx.addOutput(Coin.ZERO, malformedPayload);
-
-                registerCoinbase(activations, coinbaseTx);
-
-                Address senderBtcAddress = Address.fromP2SHScript(btcMainnetParams, ScriptBuilder.createP2SHOutputScript(senderRedeemScript));
-                assertCoinbaseIsRejectedForRefund(activations, coinbaseTx, senderBtcAddress, PEGIN_V1_INVALID_PAYLOAD);
-            }
-
-            @ParameterizedTest
-            @MethodSource("beforeAndAfterRskip643Args")
-            void legacyPegin_withoutSender_isRejectedWithoutRefund(ForBlock activations) throws Exception {
-                BtcTransaction coinbaseTx = createCoinbaseWithoutSender();
-                coinbaseTx.addOutput(valueToFed, activeFederation.getAddress());
-
-                registerCoinbase(activations, coinbaseTx);
-
-                assertLegacyUndeterminedSenderPeginIsRejected(coinbaseTx, activations);
-            }
-
-            @ParameterizedTest
-            @MethodSource("beforeAndAfterRskip643Args")
-            void peginV1_withoutSender_isRegistered(ForBlock activations) throws Exception {
-                BtcTransaction coinbaseTx = createCoinbaseWithoutSender();
-                coinbaseTx.addOutput(Coin.ZERO, opReturnScript);
-                coinbaseTx.addOutput(valueToFed, activeFederation.getAddress());
-
-                registerCoinbase(activations, coinbaseTx);
-
-                verify(bridgeEventLogger, times(1)).logPeginBtc(destinationRskAddress, coinbaseTx, valueToFed, 1);
-                assertCoinbaseUtxoWasRegisteredInActiveFed(activations, coinbaseTx, SECOND_OUTPUT);
-            }
-
-            @ParameterizedTest
-            @MethodSource("beforeAndAfterRskip643Args")
-            void peginV1WithMalformedPayload_withoutSender_isRejectedWithoutRefund(ForBlock activations) throws Exception {
-                BtcTransaction coinbaseTx = createCoinbaseWithoutSender();
-                coinbaseTx.addOutput(valueToFed, activeFederation.getAddress());
-                coinbaseTx.addOutput(Coin.ZERO, malformedPayload);
-
-                registerCoinbase(activations, coinbaseTx);
-
-                assertInvalidPeginV1UndeterminedSenderIsRejected(coinbaseTx, activations);
-            }
-
-            @ParameterizedTest
-            @MethodSource("beforeAndAfterRskip643Args")
-            void legacyPegin_belowMinimum_isRejectedWithInvalidAmount(ForBlock activations) throws Exception {
-                BtcTransaction coinbaseTx = createCoinbaseWithP2pkhSender();
-                coinbaseTx.addOutput(belowMinimumPeginTxValue, activeFederation.getAddress());
-
-                registerCoinbase(activations, coinbaseTx);
-
-                assertInvalidPeginIsRejectedWithInvalidAmountReason(coinbaseTx, activations);
-            }
-
-            @ParameterizedTest
-            @MethodSource("beforeAndAfterRskip643Args")
-            void legacyPegin_toActiveAndRetiringFed_isRegisteredInBoth(ForBlock activations) throws Exception {
-                when(federationStorageProvider.getOldFederation(federationMainnetConstants, activations)).thenReturn(retiringFederation);
-                BtcTransaction coinbaseTx = createCoinbaseWithP2pkhSender();
-                coinbaseTx.addOutput(valueToFed, activeFederation.getAddress());
-                coinbaseTx.addOutput(valueToFed, retiringFederation.getAddress());
-
-                registerCoinbase(activations, coinbaseTx);
-
-                RskAddress senderRskAddress = BitcoinTestUtils.getRskAddressFromBtcPublicKey(senderKey);
-                verify(bridgeEventLogger, times(1)).logPeginBtc(senderRskAddress, coinbaseTx, valueToFed.multiply(2), 0);
-                int expectedUtxoHeight = getExpectedUtxosHeight(activations, height);
-                assertUtxosAreEqual(List.of(buildExpectedCoinbaseUtxo(coinbaseTx, FIRST_OUTPUT, expectedUtxoHeight)), activeFederationUtxos);
-                assertUtxosAreEqual(List.of(buildExpectedCoinbaseUtxo(coinbaseTx, SECOND_OUTPUT, expectedUtxoHeight)), retiringFederationUtxos);
-            }
-
-            private BtcTransaction createCoinbaseWithP2pkhSender() {
-                Script scriptSig = BitcoinTestUtils.createCoinbaseScriptSigWithP2pkhSender(height, senderKey);
-                return BitcoinTestUtils.createCoinbaseTransaction(btcMainnetParams, scriptSig);
-            }
-
-            private BtcTransaction createCoinbaseWithP2shMultisigSender() {
-                Script scriptSig = BitcoinTestUtils.createCoinbaseScriptSigWithP2shMultisigSender(height, senderRedeemScript);
-                return BitcoinTestUtils.createCoinbaseTransaction(btcMainnetParams, scriptSig);
-            }
-
-            private BtcTransaction createCoinbaseWithoutSender() {
-                Script scriptSig = BitcoinTestUtils.createCoinbaseScriptSigWithoutSender(height);
-                return BitcoinTestUtils.createCoinbaseTransaction(btcMainnetParams, scriptSig);
-            }
-
-            private void registerCoinbase(ForBlock activations, BtcTransaction coinbaseTx) throws Exception {
-                PartialMerkleTree pmt = createPmtAndMockBlockStore(coinbaseTx, height);
-                BridgeSupport bridgeSupport = buildBridgeSupport(activations);
-                bridgeSupport.registerBtcTransaction(rskTx, coinbaseTx.bitcoinSerialize(), height, pmt.bitcoinSerialize());
-            }
-
-            private UTXO buildExpectedCoinbaseUtxo(BtcTransaction coinbaseTx, long outputIndex, int expectedUtxoHeight) {
+            private UTXO buildExpectedCoinbaseUtxo(long outputIndex, int expectedUtxoHeight) {
                 TransactionOutput output = coinbaseTx.getOutput(outputIndex);
                 return UTXOBuilder.builder()
                     .withTransactionHash(coinbaseTx.getHash())
@@ -2224,55 +2443,35 @@ class BridgeSupportRegisterBtcTransactionTest {
                     .build();
             }
 
-            private void assertCoinbaseUtxoWasRegisteredInActiveFed(
-                ForBlock activations,
-                BtcTransaction coinbaseTx,
-                long outputIndex
-            ) throws IOException {
-                verify(bridgeEventLogger, never()).logRejectedPegin(any(), any());
-                verify(bridgeStorageProvider, times(1)).setHeightBtcTxhashAlreadyProcessed(coinbaseTx.getHash(false), rskExecutionBlock.getNumber());
+            private void registerCoinbasePegin() throws BlockStoreException, BridgeIllegalArgumentException, IOException {
+                PartialMerkleTree pmtWithTransactions = buildPMTAndRecreateChainForTransactionRegistration(
+                    bridgeStorageProvider,
+                    bridgeConstants,
+                    BTC_TX_HEIGHT,
+                    coinbaseTx,
+                    btcBlockStore
+                );
 
-                int expectedUtxoHeight = getExpectedUtxosHeight(activations, height);
-                assertUtxosAreEqual(List.of(buildExpectedCoinbaseUtxo(coinbaseTx, outputIndex, expectedUtxoHeight)), activeFederationUtxos);
-                assertTrue(retiringFederationUtxos.isEmpty());
-                verifyLogUtxosRegistered(activations, coinbaseTx, List.of(valueToFed), List.of(outputIndex), activeFederation);
+                bridgeSupport.registerBtcTransaction(
+                    rskTx,
+                    coinbaseTx.bitcoinSerialize(),
+                    BTC_TX_HEIGHT,
+                    pmtWithTransactions.bitcoinSerialize()
+                );
+                bridgeSupport.save();
             }
 
-            private void assertCoinbaseIsRejectedForRefund(
-                ForBlock activations,
-                BtcTransaction coinbaseTx,
-                Address expectedRefundAddress,
-                RejectedPeginReason expectedRejectedPeginReason
-            ) throws IOException {
-                if (!activations.isActive(ConsensusRule.RSKIP643)) {
-                    assertRefundIsNotBuilt(activations, coinbaseTx, expectedRejectedPeginReason);
-                    return;
-                }
-
-                assertPeginIsRejectedAndRefunded(activations, coinbaseTx, valueToFed, expectedRejectedPeginReason);
-                BtcTransaction refundTx = pegoutsWaitingForConfirmations.getEntries(activations).iterator().next().getBtcTransaction();
-                // The refund spends only the coinbase outputs, so no other federation UTXO waits for the coinbase to mature
-                for (TransactionInput refundInput : refundTx.getInputs()) {
-                    assertEquals(coinbaseTx.getHash(), refundInput.getOutpoint().getHash());
-                }
-                assertEquals(1, refundTx.getOutputs().size());
-                assertEquals(expectedRefundAddress, refundTx.getOutput(0).getScriptPubKey().getToAddress(btcMainnetParams));
+            private void assertCoinbaseUtxoWasRegisteredInActiveFed(long outputIndex, int expectedUtxoHeight) throws IOException {
+                assertTransactionWasProcessed(coinbaseTx.getHash());
+                assertRefundWasNotCreated();
+                UTXO expectedUtxo = buildExpectedCoinbaseUtxo(outputIndex, expectedUtxoHeight);
+                assertUtxosAreEqual(List.of(expectedUtxo), federationSupport.getActiveFederationBtcUTXOs());
             }
 
-            // Before RSKIP643 the coinbase UTXO of a refund has height 0, and the wallet takes it as never
-            // mature, so the refund cannot be built.
-            private void assertRefundIsNotBuilt(
-                ForBlock activations,
-                BtcTransaction coinbaseTx,
-                RejectedPeginReason expectedRejectedPeginReason
-            ) throws IOException {
-                verify(bridgeEventLogger, times(1)).logRejectedPegin(coinbaseTx, expectedRejectedPeginReason);
-                verify(bridgeEventLogger, never()).logReleaseBtcRequested(any(), any(), any());
-                verify(bridgeEventLogger, never()).logPeginBtc(any(), any(), any(), anyInt());
-                verify(bridgeStorageProvider, times(1)).setHeightBtcTxhashAlreadyProcessed(coinbaseTx.getHash(false), rskExecutionBlock.getNumber());
-                assertTrue(pegoutsWaitingForConfirmations.getEntries(activations).isEmpty());
-                assertTrue(activeFederationUtxos.isEmpty());
-                assertTrue(retiringFederationUtxos.isEmpty());
+            private void assertCoinbasePeginWasRejectedWithoutRefund(RejectedPeginReason rejectedReason, NonRefundablePeginReason nonRefundableReason) throws IOException {
+                assertLogRejectedPegin(logs, coinbaseTx, rejectedReason);
+                assertLogUnrefundablePegin(logs, coinbaseTx, nonRefundableReason);
+                assertPeginWasNotProcessed(coinbaseTx.getHash());
             }
         }
 
@@ -2314,7 +2513,7 @@ class BridgeSupportRegisterBtcTransactionTest {
             assertEquals(rskExecutionBlockNumber, rskBlockHeightAtWhichBtcTxWasProcessed.get());
         }
 
-        private void assertRefundWasCreated() throws IOException {
+        private void assertJustOneRefundWasCreated() throws IOException {
             assertEquals(1, bridgeStorageProvider.getPegoutsWaitingForConfirmations().getEntries(allActivations).size());
         }
 
@@ -2641,41 +2840,42 @@ class BridgeSupportRegisterBtcTransactionTest {
             @Test
             void registerBtcTransaction_coinbaseWithP2SHMultisigSender_sentToBothP2shErpRetiringFedAndP2shP2wshErpActiveFed_shouldNotRefund() throws Exception {
                 // arrange
+                // From Reed on, new federations are segwit, so legacy retiring and segwit active feds
+                // happens just after reed and before vetiver activations.
                 retiringFederation = P2shErpFederationBuilder.builder().build();
-                activeFederation = P2shP2wshErpFederationBuilder.builder()
-                    .withCreationBlockNumber(activeFedCreationBlockNumber)
-                    .build();
-                setUp(allActivations);
+                activeFederation = P2shP2wshErpFederationBuilder.builder().build();
+                setUp(reed800Activations);
 
                 BtcTransaction coinbaseTx = buildCoinbaseFromP2shMultiSig();
                 coinbaseTx.addOutput(valueToSend, retiringFederation.getAddress());
                 coinbaseTx.addOutput(valueToSend, activeFederation.getAddress());
 
                 // act
-                registerPegin(coinbaseTx);
+                registerCoinbase(coinbaseTx);
 
                 // assert
                 assertRejectedPeginWasNotRefunded(coinbaseTx);
             }
 
             @Test
-            void registerBtcTransaction_coinbaseWithP2SHMultisigSender_sentToP2shErpRetiringFed_shouldRefund() throws Exception {
+            void registerBtcTransaction_coinbaseWithP2SHMultisigSender_sentToP2shP2wshErpRetiringFed_shouldRefund() throws Exception {
                 // arrange
-                retiringFederation = P2shErpFederationBuilder.builder().build();
-                activeFederation = P2shP2wshErpFederationBuilder.builder()
-                    .withCreationBlockNumber(activeFedCreationBlockNumber)
+                retiringFederation = P2shP2wshErpFederationBuilder.builder()
+                    .withMembersBtcPublicKeys(BitcoinTestUtils.getBtcEcKeys(20, "retiring"))
+                    .withCreationBlockNumber(0L)
                     .build();
+                activeFederation = P2shP2wshErpFederationBuilder.builder().build();
                 setUp(allActivations);
 
                 BtcTransaction coinbaseTx = buildCoinbaseFromP2shMultiSig();
                 coinbaseTx.addOutput(valueToSend, retiringFederation.getAddress());
 
                 // act
-                registerPegin(coinbaseTx);
+                registerCoinbase(coinbaseTx);
 
                 // assert
                 assertPeginWasRejectedAndRefunded(1, coinbaseTx);
-                assertRefundInputIsFromLegacyFederation(retiringFederation, 0);
+                assertRefundInputIsFromSegwitFederation(retiringFederation, 0);
             }
 
             @Test
@@ -2736,11 +2936,29 @@ class BridgeSupportRegisterBtcTransactionTest {
             // A coinbase scriptSig holds at most 100 bytes, so the sender redeem script is a 1-of-1 multisig
             private BtcTransaction buildCoinbaseFromP2shMultiSig() {
                 Script oneOfOneRedeemScript = ScriptBuilder.createRedeemScript(1, multiSigKeys.subList(0, 1));
-                Script coinbaseScriptSig = BitcoinTestUtils.createCoinbaseScriptSigWithP2shMultisigSender(
-                    (int) rskExecutionBlockNumber,
+                return BitcoinTestUtils.createCoinbaseTransactionWithP2shMultisigSender(
+                    btcMainnetParams,
+                    HEIGHT_AT_WHICH_TO_START_USING_PEGOUT_INDEX,
                     oneOfOneRedeemScript
                 );
-                return BitcoinTestUtils.createCoinbaseTransaction(btcMainnetParams, coinbaseScriptSig);
+            }
+
+            private void registerCoinbase(BtcTransaction coinbaseTx) throws BlockStoreException, BridgeIllegalArgumentException, IOException {
+                PartialMerkleTree pmtWithTransactions = buildPMTAndRecreateChainForTransactionRegistration(
+                    bridgeStorageProvider,
+                    bridgeConstants,
+                    HEIGHT_AT_WHICH_TO_START_USING_PEGOUT_INDEX,
+                    coinbaseTx,
+                    btcBlockStore
+                );
+
+                bridgeSupport.registerBtcTransaction(
+                    rskTx,
+                    coinbaseTx.bitcoinSerialize(),
+                    HEIGHT_AT_WHICH_TO_START_USING_PEGOUT_INDEX,
+                    pmtWithTransactions.bitcoinSerialize()
+                );
+                bridgeSupport.save();
             }
 
             private BtcTransaction buildPeginFromP2shMultiSig() {
@@ -3046,7 +3264,7 @@ class BridgeSupportRegisterBtcTransactionTest {
 
                 // assert
                 assertTransactionWasProcessed(testnetRealPegin.getHash());
-                assertRefundWasCreated();
+                assertJustOneRefundWasCreated();
                 assertUtxosSize(0);
                 assertUtxosRegisteredWasNotEmitted();
             }
