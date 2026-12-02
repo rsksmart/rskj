@@ -2124,16 +2124,6 @@ class BridgeSupportProcessFundsMigrationTest {
             .withCreationBlockNumber(ACTIVE_FEDERATION_CREATION_BLOCK)
             .withMembersBtcPublicKeys(getActiveMemberKeys(9))
             .build();
-        private final Script flyoverRedeemScript = FlyoverRedeemScriptBuilderImpl.builder().of(
-            FLYOVER_DERIVATION_HASH,
-            retiringFederation.getRedeemScript()
-        );
-        private final Script flyoverOutputScript = PegUtils.getFlyoverFederationOutputScript(flyoverRedeemScript, retiringFederation.getFormatVersion());
-        private final UTXO flyoverUtxo = UTXOBuilder.builder()
-            .withValue(Coin.COIN)
-            .withScriptPubKey(flyoverOutputScript)
-            .withTransactionHash(BTC_TX_HASH_FLYOVER_UTXO)
-            .build();
 
         @Test
         void updateCollections_duringMigration_preRSKIP294_withMoreUtxosThanMaxInputs_shouldUseAllRetiringUtxos() throws IOException {
