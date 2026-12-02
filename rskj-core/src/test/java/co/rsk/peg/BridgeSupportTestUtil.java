@@ -67,8 +67,10 @@ import org.ethereum.vm.PrecompiledContracts;
 
 public final class BridgeSupportTestUtil {
 
-    private static final ActivationConfig.ForBlock ACTIVATIONS_ALL = ActivationConfigsForTest.all().forBlock(0L);
+    private static final ActivationConfig.ForBlock ACTIVATIONS_LOVELL = ActivationConfigsForTest.lovell700().forBlock(0L);
+    private static final ActivationConfig.ForBlock ACTIVATIONS_REED = ActivationConfigsForTest.reed800().forBlock(0L);
     private static final ActivationConfig.ForBlock ACTIVATIONS_VETIVER = ActivationConfigsForTest.vetiver900().forBlock(0L);
+    private static final ActivationConfig.ForBlock ACTIVATIONS_ALL = ActivationConfigsForTest.all().forBlock(0L);
 
     private BridgeSupportTestUtil() {}
 
@@ -137,6 +139,22 @@ public final class BridgeSupportTestUtil {
         PartialMerkleTree pmt = createValidPmtForTransactionsHashes(List.of(otherTransactionHash), networkParameters);
         BtcBlock chainHeadBlock = createBtcBlockWithPmt(pmt, networkParameters);
         StoredBlock storedChainHeadBlock = new StoredBlock(chainHeadBlock, BigInteger.TEN, chainHeight);
+        btcBlockStoreWithCache.put(storedChainHeadBlock);
+        btcBlockStoreWithCache.setChainHead(storedChainHeadBlock);
+    }
+
+    /**
+     * Sets a new BTC chain head at the given height, as if the blocks up to it had been received.
+     */
+    public static void setBtcChainHead(
+        BtcBlockStoreWithCache btcBlockStoreWithCache,
+        int chainHeadHeight,
+        NetworkParameters networkParameters
+    ) throws BlockStoreException {
+        Sha256Hash otherTransactionHash = BitcoinTestUtils.createHash(chainHeadHeight);
+        PartialMerkleTree pmt = createValidPmtForTransactionsHashes(List.of(otherTransactionHash), networkParameters);
+        BtcBlock chainHeadBlock = createBtcBlockWithPmt(pmt, networkParameters);
+        StoredBlock storedChainHeadBlock = new StoredBlock(chainHeadBlock, BigInteger.valueOf(chainHeadHeight), chainHeadHeight);
         btcBlockStoreWithCache.put(storedChainHeadBlock);
         btcBlockStoreWithCache.setChainHead(storedChainHeadBlock);
     }
@@ -452,6 +470,43 @@ public final class BridgeSupportTestUtil {
         assertPegoutWasAddedToPegoutsWaitingForConfirmations(pegoutsWaitingForConfirmations, releaseTransaction.getHash(), releaseCreationTxHash, executionBlock, ACTIVATIONS_ALL);
         assertPegoutTxSigHashWasNotSaved(bridgeStorageProvider, releaseTransaction);
         assertFederationsPendingBtcUTXOsWereSaved(federationStorageProvider, federationSupport, releaseTransaction);
+        assertLogReleaseRequested(logs, releaseCreationTxHash, releaseTransaction.getHash(), totalAmountRequested);
+        assertReleaseTransactionInfoWasProcessed(repository, bridgeStorageProvider, logs, releaseTransaction, expectedOutpointsValues);
+    }
+
+    public static void assertReleaseWasSettledForLovell(
+        BridgeStorageProvider bridgeStorageProvider,
+        FederationSupport federationSupport,
+        List<LogInfo> logs,
+        long executionBlock,
+        Keccak256 releaseCreationTxHash,
+        BtcTransaction releaseTransaction,
+        List<Coin> expectedOutpointsValues,
+        Coin totalAmountRequested
+    ) throws IOException {
+        PegoutsWaitingForConfirmations pegoutsWaitingForConfirmations = bridgeStorageProvider.getPegoutsWaitingForConfirmations();
+        assertPegoutWasAddedToPegoutsWaitingForConfirmations(pegoutsWaitingForConfirmations, releaseTransaction.getHash(), releaseCreationTxHash, executionBlock, ACTIVATIONS_LOVELL);
+        assertPegoutTxSigHashWasSaved(bridgeStorageProvider, releaseTransaction);
+        assertFederationsPendingBtcUTXOsWereNotSaved(federationSupport, releaseTransaction);
+        assertLogReleaseRequested(logs, releaseCreationTxHash, releaseTransaction.getHash(), totalAmountRequested);
+        assertLogPegoutTransactionCreated(logs, releaseTransaction, expectedOutpointsValues);
+    }
+
+    public static void assertReleaseWasSettledForReed(
+        Repository repository,
+        BridgeStorageProvider bridgeStorageProvider,
+        FederationSupport federationSupport,
+        List<LogInfo> logs,
+        long executionBlock,
+        Keccak256 releaseCreationTxHash,
+        BtcTransaction releaseTransaction,
+        List<Coin> expectedOutpointsValues,
+        Coin totalAmountRequested
+    ) throws IOException {
+        PegoutsWaitingForConfirmations pegoutsWaitingForConfirmations = bridgeStorageProvider.getPegoutsWaitingForConfirmations();
+        assertPegoutWasAddedToPegoutsWaitingForConfirmations(pegoutsWaitingForConfirmations, releaseTransaction.getHash(), releaseCreationTxHash, executionBlock, ACTIVATIONS_REED);
+        assertPegoutTxSigHashWasSaved(bridgeStorageProvider, releaseTransaction);
+        assertFederationsPendingBtcUTXOsWereNotSaved(federationSupport, releaseTransaction);
         assertLogReleaseRequested(logs, releaseCreationTxHash, releaseTransaction.getHash(), totalAmountRequested);
         assertReleaseTransactionInfoWasProcessed(repository, bridgeStorageProvider, logs, releaseTransaction, expectedOutpointsValues);
     }

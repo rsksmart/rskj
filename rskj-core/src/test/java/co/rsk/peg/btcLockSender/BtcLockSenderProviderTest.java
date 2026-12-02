@@ -98,9 +98,8 @@ class BtcLockSenderProviderTest {
         private final BtcECKey senderKey = BitcoinTestUtils.getBtcEcKeyFromSeed("coinbaseSender");
 
         @Test
-        void gets_p2pkh_sender_from_coinbase_with_height_and_public_key() {
-            Script scriptSig = BitcoinTestUtils.createCoinbaseScriptSigWithP2pkhSender(BTC_BLOCK_HEIGHT, senderKey);
-            BtcTransaction coinbaseTx = BitcoinTestUtils.createCoinbaseTransaction(params, scriptSig);
+        void tryGetBtcLockSender_coinbaseWithP2pkhSender_returnsP2pkhSender() {
+            BtcTransaction coinbaseTx = BitcoinTestUtils.createCoinbaseTransactionWithP2pkhSender(params, BTC_BLOCK_HEIGHT, senderKey);
 
             Optional<BtcLockSender> result = provider.tryGetBtcLockSender(coinbaseTx);
 
@@ -112,10 +111,9 @@ class BtcLockSenderProviderTest {
         }
 
         @Test
-        void gets_p2sh_multisig_sender_from_coinbase_ending_with_multisig_redeem_script() {
+        void tryGetBtcLockSender_coinbaseWithP2shMultisigSender_returnsP2shMultisigSender() {
             Script redeemScript = ScriptBuilder.createRedeemScript(1, List.of(senderKey));
-            Script scriptSig = BitcoinTestUtils.createCoinbaseScriptSigWithP2shMultisigSender(BTC_BLOCK_HEIGHT, redeemScript);
-            BtcTransaction coinbaseTx = BitcoinTestUtils.createCoinbaseTransaction(params, scriptSig);
+            BtcTransaction coinbaseTx = BitcoinTestUtils.createCoinbaseTransactionWithP2shMultisigSender(params, BTC_BLOCK_HEIGHT, redeemScript);
 
             Optional<BtcLockSender> result = provider.tryGetBtcLockSender(coinbaseTx);
 
@@ -127,29 +125,26 @@ class BtcLockSenderProviderTest {
         }
 
         @Test
-        void gets_no_sender_from_mining_pool_coinbase() {
-            Script scriptSig = BitcoinTestUtils.createCoinbaseScriptSigWithoutSender(BTC_BLOCK_HEIGHT);
-            BtcTransaction coinbaseTx = BitcoinTestUtils.createCoinbaseTransaction(params, scriptSig);
+        void tryGetBtcLockSender_coinbaseWithoutSender_returnsEmpty() {
+            BtcTransaction coinbaseTx = BitcoinTestUtils.createCoinbaseTransactionWithoutSender(params, BTC_BLOCK_HEIGHT);
 
             assertFalse(provider.tryGetBtcLockSender(coinbaseTx).isPresent());
         }
 
         @Test
-        void gets_no_sender_from_segwit_coinbase() {
+        void tryGetBtcLockSender_segwitCoinbaseWithoutSender_returnsEmpty() {
             // A segwit coinbase input holds only the witness reserved value. The segwit sender
             // types need two or more witness items, and the Bridge has no native segwit sender type.
-            Script scriptSig = BitcoinTestUtils.createCoinbaseScriptSigWithoutSender(BTC_BLOCK_HEIGHT);
-            BtcTransaction coinbaseTx = BitcoinTestUtils.createCoinbaseTransaction(params, scriptSig);
+            BtcTransaction coinbaseTx = BitcoinTestUtils.createCoinbaseTransactionWithoutSender(params, BTC_BLOCK_HEIGHT);
             BitcoinTestUtils.addWitnessReservedValue(coinbaseTx);
 
             assertFalse(provider.tryGetBtcLockSender(coinbaseTx).isPresent());
         }
 
         @Test
-        void gets_p2pkh_sender_from_segwit_coinbase_with_height_and_public_key() {
+        void tryGetBtcLockSender_segwitCoinbaseWithP2pkhSender_returnsP2pkhSender() {
             // The scriptSig alone matches a P2PKH sender, so the witness does not change the result.
-            Script scriptSig = BitcoinTestUtils.createCoinbaseScriptSigWithP2pkhSender(BTC_BLOCK_HEIGHT, senderKey);
-            BtcTransaction coinbaseTx = BitcoinTestUtils.createCoinbaseTransaction(params, scriptSig);
+            BtcTransaction coinbaseTx = BitcoinTestUtils.createCoinbaseTransactionWithP2pkhSender(params, BTC_BLOCK_HEIGHT, senderKey);
             BitcoinTestUtils.addWitnessReservedValue(coinbaseTx);
 
             Optional<BtcLockSender> result = provider.tryGetBtcLockSender(coinbaseTx);

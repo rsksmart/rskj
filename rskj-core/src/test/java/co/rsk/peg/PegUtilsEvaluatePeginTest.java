@@ -307,7 +307,7 @@ class PegUtilsEvaluatePeginTest {
             Optional.empty()
         ));
         private static final Optional<Script> MALFORMED_V1_PAYLOAD =
-            Optional.of(PegTestUtils.createOpReturnScriptForRskWithCustomPayload(1, new byte[]{}));
+            Optional.of(PegTestUtils.createOpReturnScriptForRskWithMalformedPayload());
 
         private static Stream<Arguments> coinbasePeginArgs() {
             return Stream.of(
@@ -325,7 +325,7 @@ class PegUtilsEvaluatePeginTest {
 
         @ParameterizedTest
         @MethodSource("coinbasePeginArgs")
-        void evaluatePegin_coinbaseToActiveFed(
+        void evaluatePegin_coinbaseToActiveFed_returnsExpectedPeginEvaluationResult(
             Script coinbaseScriptSig,
             Optional<Script> payload,
             PeginProcessAction expectedPeginProcessAction,
@@ -353,8 +353,8 @@ class PegUtilsEvaluatePeginTest {
         }
 
         @Test
-        void evaluatePegin_coinbaseBelowMinimumToActiveFed_cannotBeProcessedWithInvalidAmount() {
-            BtcTransaction coinbaseTx = BitcoinTestUtils.createCoinbaseTransaction(networkParameters, P2PKH_SENDER_SCRIPT_SIG);
+        void evaluatePegin_coinbaseBelowMinimumToActiveFed_returnsNoRefundWithInvalidAmount() {
+            BtcTransaction coinbaseTx = BitcoinTestUtils.createCoinbaseTransactionWithP2pkhSender(networkParameters, BTC_BLOCK_HEIGHT, SENDER_KEY);
             coinbaseTx.addOutput(minimumPegInTxValue.minus(Coin.SATOSHI), activeFederation.getAddress());
             PeginInformation peginInformation = new PeginInformation(
                 new BtcLockSenderProvider(),
