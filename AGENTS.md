@@ -34,9 +34,10 @@ docs live. Before your first Java edit, also read `coding-principles.md` and
 ### Bridge tests (`co.rsk.peg`)
 
 Bridge tests are integration tests: they run the Bridge as it runs on mainnet and check
-everything the call changes, not one method alone. Readability comes first. When two rules
-conflict, choose the test that is easier to read, and prefer repeated code to shared flows
-with branches.
+everything the call changes, not one method alone. Mainnet is the default behavior under
+test. Add testnet tests only for scenarios that exist only on testnet. Readability comes
+first. When two rules conflict, choose the test that is easier to read. Repeat code instead
+of sharing a flow: tests must not have branches.
 
 Copy the setup of `BridgeSupportProcessFundsMigrationTest`,
 `BridgeSupportGetEstimatedFeesTest`, `BridgeSupportSvpTest` and
@@ -48,8 +49,9 @@ Copy the setup of `BridgeSupportProcessFundsMigrationTest`,
   checked with the `assertLog*` helpers. A mock that only gives the RSK transaction a hash
   is acceptable.
 - Do not put `if` statements or loops in tests or assert helpers, and do not parameterize
-  tests over activations. Write one `@Nested` class per network upgrade, even if code
-  repeats. Parameterizing over data values is acceptable.
+  tests over activations. Group `@Nested` classes by network upgrade, even if code
+  repeats. If a different grouping makes the tests easier to read, suggest it before you
+  write the tests. Parameterizing over data values is acceptable.
 - Reach the state under test through public Bridge methods, for example
   `registerBtcTransaction` with a partial merkle tree. Do not inject UTXOs directly.
 - Use mainnet constants. Use testnet or regtest constants only for behavior that exists
@@ -58,14 +60,25 @@ Copy the setup of `BridgeSupportProcessFundsMigrationTest`,
 - Use federation types that can exist for the activations under test (see "Federation
   types by network upgrade"). Do not write combinations that cannot happen.
 - Name tests `method_scenario_shouldResult` and mark the arrange, act and assert parts.
-- Before you add a helper, search `BridgeSupportTestUtil`, `BitcoinTestUtils`,
-  `BitcoinTestAssertions` and `PegTestUtils`. Put shared helpers there, and use them to
-  keep the setup of each test short. Name an assert helper for the outcome it checks, and
-  do not pass activations to it.
-- Assert every effect of the call, with exact values: federation balances, UTXOs added and
-  removed, peg-outs added to or removed from each list, other storage changes, and each
-  event with its data. Also assert what must not change, for example that no event was
-  emitted or no UTXO was registered.
+- Before you add a helper, search for one that already exists, for example in
+  `BridgeSupportTestUtil`, `BitcoinTestUtils`, `BitcoinTestAssertions` or `PegTestUtils`
+  (see the list below). Put shared helpers in these classes, and use them to keep the setup
+  of each test short. Name an assert helper for the outcome it checks, and do not pass
+  activations to it.
+- Assert every effect of the call, with exact values:
+  - federation balances, and the UTXOs added to and removed from the active and retiring
+    federations;
+  - the peg-out request queue, and the peg-outs added to or removed from the
+    waiting-for-confirmations and waiting-for-signatures lists;
+  - other storage, such as processed BTC transaction hashes
+    (`getHeightIfBtcTxhashIsAlreadyProcessed`), the next peg-out height and release
+    outpoint values;
+  - each event: its name and the value of each field.
+
+  Also assert what must not change, for example that no event was emitted or no UTXO was
+  registered.
+- Write expected values as literals or take them from an independent source (see the rule
+  above). For example, assert `multiply(2, 3)` is `6`, not `2 * 3`.
 
 Test helpers, by purpose (search them before you write a new one):
 
@@ -98,7 +111,10 @@ builds an older type again.
 | reed800 (RSKIP305)   | P2SH-P2WSH ERP (segwit) |
 
 The retiring federation can be one type older than the active one, and only until the
-migration ends. No legacy (non-segwit) federation remains on mainnet at cardamom1000.
+migration ends. For example, after the first federation change with iris300 active, and
+after its migration ends, no standard multisig federation remains. After the first
+federation change with reed800 active, and after its migration ends, no legacy
+(non-segwit) federation remains.
 
 - A feature that activates with upgrade X must support only the federation types that can
   be active or retiring at X. Do not ask for, add or test support for older types.
