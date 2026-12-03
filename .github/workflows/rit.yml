@@ -86,6 +86,27 @@ jobs:
             echo "$1" | grep -qx "$ALLOWED_BRANCH_CHARACTERS\\{1,\\}"
           }
 
+          # A push to a *-rc release branch must be tested against the release branch of the
+          # same name in the sibling repo, so the three repos are validated as one release.
+          release_branch_or_default()
+          {
+            _repo=$1
+            _branch=$2
+            _default=$3
+
+            case "$_branch" in
+              *-rc) ;;
+              *) echo "$_default"; return ;;
+            esac
+
+            if ! git ls-remote --exit-code --heads "https://github.com/rsksmart/$_repo.git" "$_branch" >/dev/null; then
+              echo "::error::$_repo has no branch $_branch. Create it before pushing to the $_branch release branch." >&2
+              return 1
+            fi
+
+            echo "$_branch"
+          }
+
           if [ "$github_event_name" = workflow_dispatch ]; then
             RSKJ_BRANCH=$github_ref_name
             POWPEG_BRANCH=${github_event_inputs_powpeg_branch:-$default_powpeg_branch}
@@ -108,11 +129,9 @@ jobs:
             TEST_SUITE=$(get_branch_from_description test-suite)
             : ${TEST_SUITE:=short}
           elif [ "$github_event_name" = push ]; then
-            # A push targets a specific branch (master or a *-rc release branch), so test
-            # against that branch rather than defaulting to master.
             RSKJ_BRANCH=$github_ref_name
-            POWPEG_BRANCH=$default_powpeg_branch
-            RIT_BRANCH=$default_rit_branch
+            POWPEG_BRANCH=$(release_branch_or_default powpeg-node "$github_ref_name" "$default_powpeg_branch") || exit 1
+            RIT_BRANCH=$(release_branch_or_default rootstock-integration-tests "$github_ref_name" "$default_rit_branch") || exit 1
             TEST_SUITE=$default_test_suite
           else
             RSKJ_BRANCH=$default_rskj_branch
