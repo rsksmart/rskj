@@ -461,6 +461,40 @@ class EthModuleType4CallSimulationTest {
     }
 
     @Test
+    void call_type4WithForeignOuterChainId_isRejected() {
+        byte foreignChainId = (byte) (CHAIN_ID + 1);
+        SetCodeAuthorization auth = Rskip545TestSupport.createSignedAuthorization(authorityA.getEcKey(), const42, BigInteger.ZERO, foreignChainId);
+        CallArgumentsParam params = callArgumentsParamWithChainId(authorityA.getAddress(), List.of(auth), foreignChainId);
+        BlockIdentifierParam latest = new BlockIdentifierParam("latest");
+
+        RskJsonRpcRequestException ex = assertThrows(RskJsonRpcRequestException.class, () -> eth.call(params, latest));
+
+        assertEquals(-32602, ex.getCode());
+    }
+
+    @Test
+    void estimateGas_type4WithForeignOuterChainId_isRejected() {
+        byte foreignChainId = (byte) (CHAIN_ID + 1);
+        SetCodeAuthorization auth = Rskip545TestSupport.createSignedAuthorization(authorityA.getEcKey(), const42, BigInteger.ZERO, foreignChainId);
+        CallArgumentsParam params = callArgumentsParamWithChainId(authorityA.getAddress(), List.of(auth), foreignChainId);
+        BlockIdentifierParam latest = new BlockIdentifierParam("latest");
+
+        RskJsonRpcRequestException ex = assertThrows(RskJsonRpcRequestException.class, () -> ethGas.estimateGas(params, latest));
+
+        assertEquals(-32602, ex.getCode());
+    }
+
+    @Test
+    void call_type4WithTheNodeChainId_appliesDelegation() {
+        SetCodeAuthorization auth = Rskip545TestSupport.createSignedAuthorization(authorityA.getEcKey(), const42, SELF_SPONSORED_NONCE, CHAIN_ID);
+        CallArgumentsParam params = callArgumentsParamWithChainId(authorityA.getAddress(), List.of(auth), CHAIN_ID);
+
+        String result = eth.call(params, new BlockIdentifierParam("latest"));
+
+        assertEquals("0x" + "00".repeat(31) + "2a", result, "an explicit chainId matching the node's must still simulate the delegation");
+    }
+
+    @Test
     void call_type4_authorizationNonceMismatch_doesNotMutateAuthority() {
         SetCodeAuthorization invalidNonce = Rskip545TestSupport.createSignedAuthorization(authorityA.getEcKey(), const42, BigInteger.TWO, CHAIN_ID);
 
@@ -665,6 +699,20 @@ class EthModuleType4CallSimulationTest {
         if (accessList != null) {
             args.setAccessList(accessList);
         }
+        return TransactionFactoryHelper.toCallArgumentsParam(args);
+    }
+
+    private CallArgumentsParam callArgumentsParamWithChainId(RskAddress authority,
+                                                             List<SetCodeAuthorization> authorizationList,
+                                                             byte chainId) {
+        CallArguments args = new CallArguments();
+        args.setFrom(authority.toJsonString());
+        args.setTo(authority.toJsonString());
+        args.setGas("0x5B8D80");
+        args.setData("0x");
+        args.setType("0x4");
+        args.setChainId(toHex(BigInteger.valueOf(Byte.toUnsignedInt(chainId))));
+        args.setAuthorizationList(authorizationList.stream().map(this::toEntry).toList());
         return TransactionFactoryHelper.toCallArgumentsParam(args);
     }
 
