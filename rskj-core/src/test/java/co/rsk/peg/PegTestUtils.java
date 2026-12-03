@@ -196,6 +196,14 @@ public final class PegTestUtils {
         return ScriptBuilder.createOpReturnScript(payloadBytes);
     }
 
+    /**
+     * A peg-in v1 OP_RETURN with the RSK prefix and the protocol version but nothing after them,
+     * so its peg-in instructions cannot be parsed.
+     */
+    public static Script createOpReturnScriptForRskWithMalformedPayload() {
+        return createOpReturnScriptForRskWithCustomPayload(1, new byte[]{});
+    }
+
     public static Script createOpReturnScriptForRskWithCustomPayload(int protocolVersion, byte[] customPayload) {
         int index = 0;
         int payloadLength = customPayload.length;
