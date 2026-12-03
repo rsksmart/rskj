@@ -1199,12 +1199,13 @@ public class BlockExecutorTest {
         Assertions.assertFalse(executor.executeAndValidate(block, parent.getHeader()));
     }
 
-    @Test
-    void executeAndFillBlockWithIndependentLegacyAndType4Transactions() {
-        doReturn(true).when(activationConfig).isActive(eq(RSKIP144), anyLong());
+    @ParameterizedTest
+    @ValueSource(booleans = { true, false })
+    void executeAndFillBlockWithIndependentLegacyAndType4Transactions(boolean activeRskip144) {
+        doReturn(activeRskip144).when(activationConfig).isActive(eq(RSKIP144), anyLong());
 
         byte chainId = config.getNetworkConstants().getChainId();
-        BlockExecutor executor = buildBlockExecutor(trieStore, true, RSKIP_126_IS_ACTIVE);
+        BlockExecutor executor = buildBlockExecutor(trieStore, activeRskip144, RSKIP_126_IS_ACTIVE);
 
         Repository track = repository.startTracking();
         Account legacySender = createAccount("legacySender", track, Coin.valueOf(600_000));
@@ -1240,8 +1241,8 @@ public class BlockExecutorTest {
         Assertions.assertNotSame(BlockResult.INTERRUPTED_EXECUTION_BLOCK_RESULT, result);
         Assertions.assertEquals(2, result.getExecutedTransactions().size());
 
-        Assertions.assertArrayEquals(new short[] { 1, 2 }, result.getTxEdges());
-        Assertions.assertArrayEquals(new short[] { 1, 2 }, block.getHeader().getTxExecutionSublistsEdges());
+        Assertions.assertArrayEquals(activeRskip144 ? new short[] { 1, 2 } : null, result.getTxEdges());
+        Assertions.assertArrayEquals(activeRskip144 ? new short[] { 1, 2 } : null, block.getHeader().getTxExecutionSublistsEdges());
 
         Assertions.assertEquals(legacyTx, result.getExecutedTransactions().get(0));
         Assertions.assertEquals(type4Tx, result.getExecutedTransactions().get(1));
@@ -1250,12 +1251,13 @@ public class BlockExecutorTest {
                 block.getReceiptsRoot());
     }
 
-    @Test
-    void executeAndFillBlockWithLegacyAndType4DependencyKeepsBothTxsInSameSublist() {
-        doReturn(true).when(activationConfig).isActive(eq(RSKIP144), anyLong());
+    @ParameterizedTest
+    @ValueSource(booleans = { true, false })
+    void executeAndFillBlockWithLegacyAndType4DependencyKeepsBothTxsInSameSublist(boolean activeRskip144) {
+        doReturn(activeRskip144).when(activationConfig).isActive(eq(RSKIP144), anyLong());
 
         byte chainId = config.getNetworkConstants().getChainId();
-        BlockExecutor executor = buildBlockExecutor(trieStore, true, RSKIP_126_IS_ACTIVE);
+        BlockExecutor executor = buildBlockExecutor(trieStore, activeRskip144, RSKIP_126_IS_ACTIVE);
 
         Repository track = repository.startTracking();
         Account authorityAndLegacySender = createAccount("authorityAndLegacySender", track, Coin.valueOf(1_000_000));
@@ -1303,8 +1305,8 @@ public class BlockExecutorTest {
         Assertions.assertNotSame(BlockResult.INTERRUPTED_EXECUTION_BLOCK_RESULT, result);
         Assertions.assertEquals(3, result.getExecutedTransactions().size());
 
-        Assertions.assertArrayEquals(new short[] { 2, 3 }, result.getTxEdges());
-        Assertions.assertArrayEquals(new short[] { 2, 3 }, block.getHeader().getTxExecutionSublistsEdges());
+        Assertions.assertArrayEquals(activeRskip144 ? new short[] { 2, 3 } : null, result.getTxEdges());
+        Assertions.assertArrayEquals(activeRskip144 ? new short[] { 2, 3 } : null, block.getHeader().getTxExecutionSublistsEdges());
 
         List<Transaction> executed = result.getExecutedTransactions();
 
@@ -1395,12 +1397,13 @@ public class BlockExecutorTest {
         Assertions.assertTrue(executed.get(4).isRemascTransaction(4, 5));
     }
 
-    @Test
-    void executeAndFillBlockWithTwoType4SameAuthorityGoToSameParallelSublist() {
-        doReturn(true).when(activationConfig).isActive(eq(RSKIP144), anyLong());
+    @ParameterizedTest
+    @ValueSource(booleans = { true, false })
+    void executeAndFillBlockWithTwoType4SameAuthorityGoToSameParallelSublist(boolean activeRskip144) {
+        doReturn(activeRskip144).when(activationConfig).isActive(eq(RSKIP144), anyLong());
 
         byte chainId = config.getNetworkConstants().getChainId();
-        BlockExecutor executor = buildBlockExecutor(trieStore, true, RSKIP_126_IS_ACTIVE);
+        BlockExecutor executor = buildBlockExecutor(trieStore, activeRskip144, RSKIP_126_IS_ACTIVE);
 
         Repository track = repository.startTracking();
 
@@ -1445,8 +1448,8 @@ public class BlockExecutorTest {
         Assertions.assertNotSame(BlockResult.INTERRUPTED_EXECUTION_BLOCK_RESULT, result);
         Assertions.assertEquals(2, result.getExecutedTransactions().size());
 
-        Assertions.assertArrayEquals(new short[] { 2 }, result.getTxEdges());
-        Assertions.assertArrayEquals(new short[] { 2 }, block.getHeader().getTxExecutionSublistsEdges());
+        Assertions.assertArrayEquals(activeRskip144 ? new short[] { 2 } : null, result.getTxEdges());
+        Assertions.assertArrayEquals(activeRskip144 ? new short[] { 2 } : null, block.getHeader().getTxExecutionSublistsEdges());
 
         List<Transaction> executed = result.getExecutedTransactions();
 
@@ -1454,12 +1457,13 @@ public class BlockExecutorTest {
         Assertions.assertEquals(type4TxB, executed.get(1));
     }
 
-    @Test
-    void executeAndFillBlockWithTwoType4DifferentAuthoritiesSameOuterSenderGoToSameSublist() {
-        doReturn(true).when(activationConfig).isActive(eq(RSKIP144), anyLong());
+    @ParameterizedTest
+    @ValueSource(booleans = { true, false })
+    void executeAndFillBlockWithTwoType4DifferentAuthoritiesSameOuterSenderGoToSameSublist(boolean activeRskip144) {
+        doReturn(activeRskip144).when(activationConfig).isActive(eq(RSKIP144), anyLong());
 
         byte chainId = config.getNetworkConstants().getChainId();
-        BlockExecutor executor = buildBlockExecutor(trieStore, true, RSKIP_126_IS_ACTIVE);
+        BlockExecutor executor = buildBlockExecutor(trieStore, activeRskip144, RSKIP_126_IS_ACTIVE);
 
         Repository track = repository.startTracking();
 
@@ -1504,8 +1508,8 @@ public class BlockExecutorTest {
         Assertions.assertNotSame(BlockResult.INTERRUPTED_EXECUTION_BLOCK_RESULT, result);
         Assertions.assertEquals(2, result.getExecutedTransactions().size());
 
-        Assertions.assertArrayEquals(new short[] { 2 }, result.getTxEdges());
-        Assertions.assertArrayEquals(new short[] { 2 }, block.getHeader().getTxExecutionSublistsEdges());
+        Assertions.assertArrayEquals(activeRskip144 ? new short[] { 2 } : null, result.getTxEdges());
+        Assertions.assertArrayEquals(activeRskip144 ? new short[] { 2 } : null, block.getHeader().getTxExecutionSublistsEdges());
 
         List<Transaction> executed = result.getExecutedTransactions();
 
@@ -1513,12 +1517,13 @@ public class BlockExecutorTest {
         Assertions.assertEquals(type4TxB, executed.get(1));
     }
 
-    @Test
-    void type4ThatDoesNotFitParallelSublistFallsBackToSequentialSublist() {
-        doReturn(true).when(activationConfig).isActive(eq(RSKIP144), anyLong());
+    @ParameterizedTest
+    @ValueSource(booleans = { true, false })
+    void type4ThatDoesNotFitParallelSublistFallsBackToSequentialSublist(boolean activeRskip144) {
+        doReturn(activeRskip144).when(activationConfig).isActive(eq(RSKIP144), anyLong());
 
         byte chainId = config.getNetworkConstants().getChainId();
-        BlockExecutor executor = buildBlockExecutor(trieStore, true, RSKIP_126_IS_ACTIVE);
+        BlockExecutor executor = buildBlockExecutor(trieStore, activeRskip144, RSKIP_126_IS_ACTIVE);
 
         Repository track = repository.startTracking();
         Account legacySender = createAccount("parallelLegacySender", track, Coin.valueOf(1_000_000));
@@ -1596,8 +1601,8 @@ public class BlockExecutorTest {
         Assertions.assertNotSame(BlockResult.INTERRUPTED_EXECUTION_BLOCK_RESULT, result);
         Assertions.assertEquals(2, result.getExecutedTransactions().size());
 
-        Assertions.assertArrayEquals(new short[] { 1 }, result.getTxEdges());
-        Assertions.assertArrayEquals(new short[] { 1 }, block.getHeader().getTxExecutionSublistsEdges());
+        Assertions.assertArrayEquals(activeRskip144 ? new short[] { 1 } : null, result.getTxEdges());
+        Assertions.assertArrayEquals(activeRskip144 ? new short[] { 1 } : null, block.getHeader().getTxExecutionSublistsEdges());
 
         List<Transaction> executed = result.getExecutedTransactions();
 
@@ -1605,12 +1610,13 @@ public class BlockExecutorTest {
         Assertions.assertEquals(hugeType4Tx, executed.get(1));
     }
 
-    @Test
-    void twoType4WithDifferentAuthoritiesAndSameReceiverGoToSameParallelSublist() {
-        doReturn(true).when(activationConfig).isActive(eq(RSKIP144), anyLong());
+    @ParameterizedTest
+    @ValueSource(booleans = { true, false })
+    void twoType4WithDifferentAuthoritiesAndSameReceiverGoToSameParallelSublist(boolean activeRskip144) {
+        doReturn(activeRskip144).when(activationConfig).isActive(eq(RSKIP144), anyLong());
 
         byte chainId = config.getNetworkConstants().getChainId();
-        BlockExecutor executor = buildBlockExecutor(trieStore, true, RSKIP_126_IS_ACTIVE);
+        BlockExecutor executor = buildBlockExecutor(trieStore, activeRskip144, RSKIP_126_IS_ACTIVE);
 
         Repository track = repository.startTracking();
 
@@ -1652,8 +1658,8 @@ public class BlockExecutorTest {
         Assertions.assertNotSame(BlockResult.INTERRUPTED_EXECUTION_BLOCK_RESULT, result);
         Assertions.assertEquals(2, result.getExecutedTransactions().size());
 
-        Assertions.assertArrayEquals(new short[] { 2 }, result.getTxEdges());
-        Assertions.assertArrayEquals(new short[] { 2 }, block.getHeader().getTxExecutionSublistsEdges());
+        Assertions.assertArrayEquals(activeRskip144 ? new short[] { 2 } : null, result.getTxEdges());
+        Assertions.assertArrayEquals(activeRskip144 ? new short[] { 2 } : null, block.getHeader().getTxExecutionSublistsEdges());
 
         List<Transaction> executed = result.getExecutedTransactions();
 
@@ -1661,12 +1667,13 @@ public class BlockExecutorTest {
         Assertions.assertEquals(type4TxB, executed.get(1));
     }
 
-    @Test
-    void type4WithMultipleAuthoritiesShouldGroupLegacyTxsDependingOnAnyAuthority() {
-        doReturn(true).when(activationConfig).isActive(eq(RSKIP144), anyLong());
+    @ParameterizedTest
+    @ValueSource(booleans = { true, false })
+    void type4WithMultipleAuthoritiesShouldGroupLegacyTxsDependingOnAnyAuthority(boolean activeRskip144) {
+        doReturn(activeRskip144).when(activationConfig).isActive(eq(RSKIP144), anyLong());
 
         byte chainId = config.getNetworkConstants().getChainId();
-        BlockExecutor executor = buildBlockExecutor(trieStore, true, RSKIP_126_IS_ACTIVE);
+        BlockExecutor executor = buildBlockExecutor(trieStore, activeRskip144, RSKIP_126_IS_ACTIVE);
 
         Repository track = repository.startTracking();
         Account type4Sender = createAccount("multiAuthType4Sender", track, Coin.valueOf(2_000_000));
@@ -1729,8 +1736,8 @@ public class BlockExecutorTest {
         Assertions.assertNotSame(BlockResult.INTERRUPTED_EXECUTION_BLOCK_RESULT, result);
         Assertions.assertEquals(3, result.getExecutedTransactions().size());
 
-        Assertions.assertArrayEquals(new short[] { 3 }, result.getTxEdges());
-        Assertions.assertArrayEquals(new short[] { 3 }, block.getHeader().getTxExecutionSublistsEdges());
+        Assertions.assertArrayEquals(activeRskip144 ? new short[] { 3 } : null, result.getTxEdges());
+        Assertions.assertArrayEquals(activeRskip144 ? new short[] { 3 } : null, block.getHeader().getTxExecutionSublistsEdges());
 
         List<Transaction> executed = result.getExecutedTransactions();
         Assertions.assertEquals(type4Tx, executed.get(0));
@@ -1738,12 +1745,13 @@ public class BlockExecutorTest {
         Assertions.assertEquals(legacyDependingOnAuthorityB, executed.get(2));
     }
 
-    @Test
-    void type4AuthorityThatWasPreviousOuterSenderShouldStayInSameSublist() {
-        doReturn(true).when(activationConfig).isActive(eq(RSKIP144), anyLong());
+    @ParameterizedTest
+    @ValueSource(booleans = { true, false })
+    void type4AuthorityThatWasPreviousOuterSenderShouldStayInSameSublist(boolean activeRskip144) {
+        doReturn(activeRskip144).when(activationConfig).isActive(eq(RSKIP144), anyLong());
 
         byte chainId = config.getNetworkConstants().getChainId();
-        BlockExecutor executor = buildBlockExecutor(trieStore, true, RSKIP_126_IS_ACTIVE);
+        BlockExecutor executor = buildBlockExecutor(trieStore, activeRskip144, RSKIP_126_IS_ACTIVE);
 
         Repository track = repository.startTracking();
         Account sharedAccount = createAccount("outerSenderThenAuthority", track, Coin.valueOf(2_000_000));
@@ -1782,20 +1790,21 @@ public class BlockExecutorTest {
         Assertions.assertNotSame(BlockResult.INTERRUPTED_EXECUTION_BLOCK_RESULT, result);
         Assertions.assertEquals(2, result.getExecutedTransactions().size());
 
-        Assertions.assertArrayEquals(new short[] { 2 }, result.getTxEdges());
-        Assertions.assertArrayEquals(new short[] { 2 }, block.getHeader().getTxExecutionSublistsEdges());
+        Assertions.assertArrayEquals(activeRskip144 ? new short[] { 2 } : null, result.getTxEdges());
+        Assertions.assertArrayEquals(activeRskip144 ? new short[] { 2 } : null, block.getHeader().getTxExecutionSublistsEdges());
 
         List<Transaction> executed = result.getExecutedTransactions();
         Assertions.assertEquals(firstType4Tx, executed.get(0));
         Assertions.assertEquals(secondType4Tx, executed.get(1));
     }
 
-    @Test
-    void legacyAndType4WithSameReceiverShouldStayInSameParallelSublist() {
-        doReturn(true).when(activationConfig).isActive(eq(RSKIP144), anyLong());
+    @ParameterizedTest
+    @ValueSource(booleans = { true, false })
+    void legacyAndType4WithSameReceiverShouldStayInSameParallelSublist(boolean activeRskip144) {
+        doReturn(activeRskip144).when(activationConfig).isActive(eq(RSKIP144), anyLong());
 
         byte chainId = config.getNetworkConstants().getChainId();
-        BlockExecutor executor = buildBlockExecutor(trieStore, true, RSKIP_126_IS_ACTIVE);
+        BlockExecutor executor = buildBlockExecutor(trieStore, activeRskip144, RSKIP_126_IS_ACTIVE);
 
         Repository track = repository.startTracking();
         Account legacySender = createAccount("receiverCollisionLegacySender", track, Coin.valueOf(1_000_000));
@@ -1838,8 +1847,8 @@ public class BlockExecutorTest {
         Assertions.assertNotSame(BlockResult.INTERRUPTED_EXECUTION_BLOCK_RESULT, result);
         Assertions.assertEquals(3, result.getExecutedTransactions().size());
 
-        Assertions.assertArrayEquals(new short[] { 2, 3 }, result.getTxEdges());
-        Assertions.assertArrayEquals(new short[] { 2, 3 }, block.getHeader().getTxExecutionSublistsEdges());
+        Assertions.assertArrayEquals(activeRskip144 ? new short[] { 2, 3 } : null, result.getTxEdges());
+        Assertions.assertArrayEquals(activeRskip144 ? new short[] { 2, 3 } : null, block.getHeader().getTxExecutionSublistsEdges());
 
         List<Transaction> executed = result.getExecutedTransactions();
         Assertions.assertEquals(legacyTx, executed.get(0));
@@ -1847,12 +1856,13 @@ public class BlockExecutorTest {
         Assertions.assertEquals(independentLegacyTx, executed.get(2));
     }
 
-    @Test
-    void type4MiningScheduleShouldBeValidForParallelExecution() {
-        doReturn(true).when(activationConfig).isActive(eq(RSKIP144), anyLong());
+    @ParameterizedTest
+    @ValueSource(booleans = { true, false })
+    void type4MiningScheduleShouldBeValidForParallelExecution(boolean activeRskip144) {
+        doReturn(activeRskip144).when(activationConfig).isActive(eq(RSKIP144), anyLong());
 
         byte chainId = config.getNetworkConstants().getChainId();
-        BlockExecutor executor = buildBlockExecutor(trieStore, true, RSKIP_126_IS_ACTIVE);
+        BlockExecutor executor = buildBlockExecutor(trieStore, activeRskip144, RSKIP_126_IS_ACTIVE);
 
         Repository track = repository.startTracking();
         Account authority = createAccount("scheduleAuthority", track, Coin.valueOf(1_000_000));
@@ -1899,7 +1909,7 @@ public class BlockExecutorTest {
         BlockResult miningResult = executor.executeAndFill(block, parent.getHeader());
 
         Assertions.assertNotSame(BlockResult.INTERRUPTED_EXECUTION_BLOCK_RESULT, miningResult);
-        Assertions.assertArrayEquals(new short[] { 2, 3 }, block.getHeader().getTxExecutionSublistsEdges());
+        Assertions.assertArrayEquals(activeRskip144 ? new short[] { 2, 3 } : null, block.getHeader().getTxExecutionSublistsEdges());
 
         List<Transaction> minedTransactions = miningResult.getExecutedTransactions();
         Assertions.assertEquals(type4Tx, minedTransactions.get(0));
@@ -1935,12 +1945,13 @@ public class BlockExecutorTest {
                 parallelResult.getFinalState().getHash().getBytes());
     }
 
-    @Test
-    void type4WithPartiallyInvalidAuthorizationListShouldStillTrackValidAuthorityDependency() {
-        doReturn(true).when(activationConfig).isActive(eq(RSKIP144), anyLong());
+    @ParameterizedTest
+    @ValueSource(booleans = { true, false })
+    void type4WithPartiallyInvalidAuthorizationListShouldStillTrackValidAuthorityDependency(boolean activeRskip144) {
+        doReturn(activeRskip144).when(activationConfig).isActive(eq(RSKIP144), anyLong());
 
         byte chainId = config.getNetworkConstants().getChainId();
-        BlockExecutor executor = buildBlockExecutor(trieStore, true, RSKIP_126_IS_ACTIVE);
+        BlockExecutor executor = buildBlockExecutor(trieStore, activeRskip144, RSKIP_126_IS_ACTIVE);
 
         Repository track = repository.startTracking();
         Account type4Sender = createAccount("partialInvalidType4Sender", track, Coin.valueOf(2_000_000));
@@ -1993,19 +2004,20 @@ public class BlockExecutorTest {
         Assertions.assertNotSame(BlockResult.INTERRUPTED_EXECUTION_BLOCK_RESULT, result);
         Assertions.assertEquals(2, result.getExecutedTransactions().size());
 
-        Assertions.assertArrayEquals(new short[] { 2 }, result.getTxEdges());
-        Assertions.assertArrayEquals(new short[] { 2 }, block.getHeader().getTxExecutionSublistsEdges());
+        Assertions.assertArrayEquals(activeRskip144 ? new short[] { 2 } : null, result.getTxEdges());
+        Assertions.assertArrayEquals(activeRskip144 ? new short[] { 2 } : null, block.getHeader().getTxExecutionSublistsEdges());
 
         Assertions.assertEquals(type4Tx, result.getExecutedTransactions().get(0));
         Assertions.assertEquals(legacyDependingOnValidAuthority, result.getExecutedTransactions().get(1));
     }
 
-    @Test
-    void type4ClearingDelegationShouldCollideWithLegacyFromAuthority() {
-        doReturn(true).when(activationConfig).isActive(eq(RSKIP144), anyLong());
+    @ParameterizedTest
+    @ValueSource(booleans = { true, false })
+    void type4ClearingDelegationShouldCollideWithLegacyFromAuthority(boolean activeRskip144) {
+        doReturn(activeRskip144).when(activationConfig).isActive(eq(RSKIP144), anyLong());
 
         byte chainId = config.getNetworkConstants().getChainId();
-        BlockExecutor executor = buildBlockExecutor(trieStore, true, RSKIP_126_IS_ACTIVE);
+        BlockExecutor executor = buildBlockExecutor(trieStore, activeRskip144, RSKIP_126_IS_ACTIVE);
 
         Repository track = repository.startTracking();
         Account authority = createAccount("clearDelegationAuthority", track, Coin.valueOf(1_000_000));
@@ -2038,18 +2050,19 @@ public class BlockExecutorTest {
         BlockResult result = executor.executeAndFill(block, parent.getHeader());
 
         Assertions.assertNotSame(BlockResult.INTERRUPTED_EXECUTION_BLOCK_RESULT, result);
-        Assertions.assertArrayEquals(new short[] { 2 }, result.getTxEdges());
+        Assertions.assertArrayEquals(activeRskip144 ? new short[] { 2 } : null, result.getTxEdges());
 
         Assertions.assertEquals(type4ClearingDelegation, result.getExecutedTransactions().get(0));
         Assertions.assertEquals(legacyDependingOnAuthority, result.getExecutedTransactions().get(1));
     }
 
-    @Test
-    void type4WithRepeatedSameAuthorityInAuthorizationListShouldKeepAllDependentTxsTogether() {
-        doReturn(true).when(activationConfig).isActive(eq(RSKIP144), anyLong());
+    @ParameterizedTest
+    @ValueSource(booleans = { true, false })
+    void type4WithRepeatedSameAuthorityInAuthorizationListShouldKeepAllDependentTxsTogether(boolean activeRskip144) {
+        doReturn(activeRskip144).when(activationConfig).isActive(eq(RSKIP144), anyLong());
 
         byte chainId = config.getNetworkConstants().getChainId();
-        BlockExecutor executor = buildBlockExecutor(trieStore, true, RSKIP_126_IS_ACTIVE);
+        BlockExecutor executor = buildBlockExecutor(trieStore, activeRskip144, RSKIP_126_IS_ACTIVE);
 
         Repository track = repository.startTracking();
         Account authority = createAccount("repeatedAuthority", track, Coin.valueOf(1_000_000));
@@ -2101,7 +2114,7 @@ public class BlockExecutorTest {
         Assertions.assertNotSame(BlockResult.INTERRUPTED_EXECUTION_BLOCK_RESULT, result);
         Assertions.assertEquals(2, result.getExecutedTransactions().size());
 
-        Assertions.assertArrayEquals(new short[] { 2 }, result.getTxEdges());
+        Assertions.assertArrayEquals(activeRskip144 ? new short[] { 2 } : null, result.getTxEdges());
         Assertions.assertEquals(type4Tx, result.getExecutedTransactions().get(0));
         Assertions.assertEquals(legacyDependingOnAuthority, result.getExecutedTransactions().get(1));
     }
@@ -2163,12 +2176,13 @@ public class BlockExecutorTest {
         Assertions.assertSame(BlockResult.INTERRUPTED_EXECUTION_BLOCK_RESULT, result);
     }
 
-    @Test
-    void type4WithAlreadyDelegatedAuthorityShouldStillCollideWithLegacyFromAuthority() {
-        doReturn(true).when(activationConfig).isActive(eq(RSKIP144), anyLong());
+    @ParameterizedTest
+    @ValueSource(booleans = { true, false })
+    void type4WithAlreadyDelegatedAuthorityShouldStillCollideWithLegacyFromAuthority(boolean activeRskip144) {
+        doReturn(activeRskip144).when(activationConfig).isActive(eq(RSKIP144), anyLong());
 
         byte chainId = config.getNetworkConstants().getChainId();
-        BlockExecutor executor = buildBlockExecutor(trieStore, true, RSKIP_126_IS_ACTIVE);
+        BlockExecutor executor = buildBlockExecutor(trieStore, activeRskip144, RSKIP_126_IS_ACTIVE);
 
         Repository track = repository.startTracking();
         Account authority = createAccount("alreadyDelegatedAuthority", track, Coin.valueOf(1_000_000));
@@ -2208,17 +2222,18 @@ public class BlockExecutorTest {
         Assertions.assertNotSame(BlockResult.INTERRUPTED_EXECUTION_BLOCK_RESULT, result);
         Assertions.assertEquals(2, result.getExecutedTransactions().size());
 
-        Assertions.assertArrayEquals(new short[] { 2 }, result.getTxEdges());
+        Assertions.assertArrayEquals(activeRskip144 ? new short[] { 2 } : null, result.getTxEdges());
         Assertions.assertEquals(type4Tx, result.getExecutedTransactions().get(0));
         Assertions.assertEquals(legacyDependingOnAuthority, result.getExecutedTransactions().get(1));
     }
 
-    @Test
-    void invalidType4DiscardedShouldNotForceLaterTransactionsIntoSameSublist() {
-        doReturn(true).when(activationConfig).isActive(eq(RSKIP144), anyLong());
+    @ParameterizedTest
+    @ValueSource(booleans = { true, false })
+    void invalidType4DiscardedShouldNotForceLaterTransactionsIntoSameSublist(boolean activeRskip144) {
+        doReturn(activeRskip144).when(activationConfig).isActive(eq(RSKIP144), anyLong());
 
         byte chainId = config.getNetworkConstants().getChainId();
-        BlockExecutor executor = buildBlockExecutor(trieStore, true, RSKIP_126_IS_ACTIVE);
+        BlockExecutor executor = buildBlockExecutor(trieStore, activeRskip144, RSKIP_126_IS_ACTIVE);
 
         Repository track = repository.startTracking();
         Account invalidType4Sender = createAccount("discardedInvalidType4Sender", track, Coin.valueOf(0));
@@ -2274,15 +2289,16 @@ public class BlockExecutorTest {
         Assertions.assertEquals(legacyFromSameAuthority, result.getExecutedTransactions().get(0));
         Assertions.assertEquals(independentLegacyTx, result.getExecutedTransactions().get(1));
 
-        Assertions.assertArrayEquals(new short[] { 1, 2 }, result.getTxEdges());
+        Assertions.assertArrayEquals(activeRskip144 ? new short[] { 1, 2 } : null, result.getTxEdges());
     }
 
-    @Test
-    void validOuterType4WithInvalidAuthorizationShouldStillTrackAuthorityReadDependency() {
-        doReturn(true).when(activationConfig).isActive(eq(RSKIP144), anyLong());
+    @ParameterizedTest
+    @ValueSource(booleans = { true, false })
+    void validOuterType4WithInvalidAuthorizationShouldStillTrackAuthorityReadDependency(boolean activeRskip144) {
+        doReturn(activeRskip144).when(activationConfig).isActive(eq(RSKIP144), anyLong());
 
         byte chainId = config.getNetworkConstants().getChainId();
-        BlockExecutor executor = buildBlockExecutor(trieStore, true, RSKIP_126_IS_ACTIVE);
+        BlockExecutor executor = buildBlockExecutor(trieStore, activeRskip144, RSKIP_126_IS_ACTIVE);
 
         Repository track = repository.startTracking();
         Account type4Sender = createAccount("validOuterInvalidAuthoritySender", track, Coin.valueOf(1_000_000));
@@ -2324,19 +2340,20 @@ public class BlockExecutorTest {
         Assertions.assertNotSame(BlockResult.INTERRUPTED_EXECUTION_BLOCK_RESULT, result);
         Assertions.assertEquals(3, result.getExecutedTransactions().size());
 
-        Assertions.assertArrayEquals(new short[] { 2, 3 }, result.getTxEdges());
+        Assertions.assertArrayEquals(activeRskip144 ? new short[] { 2, 3 } : null, result.getTxEdges());
 
         Assertions.assertEquals(type4Tx, result.getExecutedTransactions().get(0));
         Assertions.assertEquals(legacyFromAuthority, result.getExecutedTransactions().get(1));
         Assertions.assertEquals(independentLegacyTx, result.getExecutedTransactions().get(2));
     }
 
-    @Test
-    void type4WithValidAndInvalidAuthorizationsShouldTrackBothWriteAndReadDependencies() {
-        doReturn(true).when(activationConfig).isActive(eq(RSKIP144), anyLong());
+    @ParameterizedTest
+    @ValueSource(booleans = { true, false })
+    void type4WithValidAndInvalidAuthorizationsShouldTrackBothWriteAndReadDependencies(boolean activeRskip144) {
+        doReturn(activeRskip144).when(activationConfig).isActive(eq(RSKIP144), anyLong());
 
         byte chainId = config.getNetworkConstants().getChainId();
-        BlockExecutor executor = buildBlockExecutor(trieStore, true, RSKIP_126_IS_ACTIVE);
+        BlockExecutor executor = buildBlockExecutor(trieStore, activeRskip144, RSKIP_126_IS_ACTIVE);
 
         Repository track = repository.startTracking();
         Account type4Sender = createAccount("mixedAuthType4Sender", track, Coin.valueOf(2_000_000));
@@ -2398,19 +2415,20 @@ public class BlockExecutorTest {
         Assertions.assertNotSame(BlockResult.INTERRUPTED_EXECUTION_BLOCK_RESULT, result);
         Assertions.assertEquals(3, result.getExecutedTransactions().size());
 
-        Assertions.assertArrayEquals(new short[] { 3 }, result.getTxEdges());
+        Assertions.assertArrayEquals(activeRskip144 ? new short[] { 3 } : null, result.getTxEdges());
 
         Assertions.assertEquals(type4Tx, result.getExecutedTransactions().get(0));
         Assertions.assertEquals(legacyFromValidAuthority, result.getExecutedTransactions().get(1));
         Assertions.assertEquals(legacyFromInvalidAuthority, result.getExecutedTransactions().get(2));
     }
 
-    @Test
-    void type4DependencyGroupShouldRemainParallelAndRemascShouldRemainSequential() {
-        doReturn(true).when(activationConfig).isActive(eq(RSKIP144), anyLong());
+    @ParameterizedTest
+    @ValueSource(booleans = { true, false })
+    void type4DependencyGroupShouldRemainParallelAndRemascShouldRemainSequential(boolean activeRskip144) {
+        doReturn(activeRskip144).when(activationConfig).isActive(eq(RSKIP144), anyLong());
 
         byte chainId = config.getNetworkConstants().getChainId();
-        BlockExecutor executor = buildBlockExecutor(trieStore, true, RSKIP_126_IS_ACTIVE);
+        BlockExecutor executor = buildBlockExecutor(trieStore, activeRskip144, RSKIP_126_IS_ACTIVE);
 
         Repository track = repository.startTracking();
         Account authority = createAccount("type4RemascAuthority", track, Coin.valueOf(1_000_000));
@@ -2449,8 +2467,8 @@ public class BlockExecutorTest {
         Assertions.assertNotSame(BlockResult.INTERRUPTED_EXECUTION_BLOCK_RESULT, result);
         Assertions.assertEquals(3, result.getExecutedTransactions().size());
 
-        Assertions.assertArrayEquals(new short[] { 2 }, result.getTxEdges());
-        Assertions.assertArrayEquals(new short[] { 2 }, block.getHeader().getTxExecutionSublistsEdges());
+        Assertions.assertArrayEquals(activeRskip144 ? new short[] { 2 } : null, result.getTxEdges());
+        Assertions.assertArrayEquals(activeRskip144 ? new short[] { 2 } : null, block.getHeader().getTxExecutionSublistsEdges());
 
         Assertions.assertEquals(type4Tx, result.getExecutedTransactions().get(0));
         Assertions.assertEquals(legacyDependingOnAuthority, result.getExecutedTransactions().get(1));
@@ -2512,12 +2530,13 @@ public class BlockExecutorTest {
         Assertions.assertSame(BlockResult.INTERRUPTED_EXECUTION_BLOCK_RESULT, result);
     }
 
-    @Test
-    void parallelExecutionWithInvalidAuthorizationReadDependencyShouldMatchMiningState() {
-        doReturn(true).when(activationConfig).isActive(eq(RSKIP144), anyLong());
+    @ParameterizedTest
+    @ValueSource(booleans = { true, false })
+    void parallelExecutionWithInvalidAuthorizationReadDependencyShouldMatchMiningState(boolean activeRskip144) {
+        doReturn(activeRskip144).when(activationConfig).isActive(eq(RSKIP144), anyLong());
 
         byte chainId = config.getNetworkConstants().getChainId();
-        BlockExecutor executor = buildBlockExecutor(trieStore, true, RSKIP_126_IS_ACTIVE);
+        BlockExecutor executor = buildBlockExecutor(trieStore, activeRskip144, RSKIP_126_IS_ACTIVE);
 
         Repository track = repository.startTracking();
         Account type4Sender = createAccount("parallelInvalidAuthType4Sender", track, Coin.valueOf(1_000_000));
@@ -2563,7 +2582,7 @@ public class BlockExecutorTest {
         BlockResult miningResult = executor.executeAndFill(block, parent.getHeader());
 
         Assertions.assertNotSame(BlockResult.INTERRUPTED_EXECUTION_BLOCK_RESULT, miningResult);
-        Assertions.assertArrayEquals(new short[] { 2, 3 }, miningResult.getTxEdges());
+        Assertions.assertArrayEquals(activeRskip144 ? new short[] { 2, 3 } : null, miningResult.getTxEdges());
 
         BlockResult parallelResult = executor.execute(
                 null,
@@ -2584,12 +2603,13 @@ public class BlockExecutorTest {
                 parallelResult.getFinalState().getHash().getBytes());
     }
 
-    @Test
-    void parallelExecutionWithRepeatedAuthorityAuthorizationsShouldMatchMiningState() {
-        doReturn(true).when(activationConfig).isActive(eq(RSKIP144), anyLong());
+    @ParameterizedTest
+    @ValueSource(booleans = { true, false })
+    void parallelExecutionWithRepeatedAuthorityAuthorizationsShouldMatchMiningState(boolean activeRskip144) {
+        doReturn(activeRskip144).when(activationConfig).isActive(eq(RSKIP144), anyLong());
 
         byte chainId = config.getNetworkConstants().getChainId();
-        BlockExecutor executor = buildBlockExecutor(trieStore, true, RSKIP_126_IS_ACTIVE);
+        BlockExecutor executor = buildBlockExecutor(trieStore, activeRskip144, RSKIP_126_IS_ACTIVE);
 
         Repository track = repository.startTracking();
         Account authority = createAccount("parallelRepeatedAuthority", track, Coin.valueOf(1_000_000));
@@ -2643,7 +2663,7 @@ public class BlockExecutorTest {
         BlockResult miningResult = executor.executeAndFill(block, parent.getHeader());
 
         Assertions.assertNotSame(BlockResult.INTERRUPTED_EXECUTION_BLOCK_RESULT, miningResult);
-        Assertions.assertArrayEquals(new short[] { 2 }, miningResult.getTxEdges());
+        Assertions.assertArrayEquals(activeRskip144 ? new short[] { 2 } : null, miningResult.getTxEdges());
 
         BlockResult parallelResult = executor.execute(
                 null,
@@ -2664,12 +2684,13 @@ public class BlockExecutorTest {
                 parallelResult.getFinalState().getHash().getBytes());
     }
 
-    @Test
-    void type4ThatDoesNotFitParallelSublistAndRemascShouldBothExecuteSequentially() {
-        doReturn(true).when(activationConfig).isActive(eq(RSKIP144), anyLong());
+    @ParameterizedTest
+    @ValueSource(booleans = { true, false })
+    void type4ThatDoesNotFitParallelSublistAndRemascShouldBothExecuteSequentially(boolean activeRskip144) {
+        doReturn(activeRskip144).when(activationConfig).isActive(eq(RSKIP144), anyLong());
 
         byte chainId = config.getNetworkConstants().getChainId();
-        BlockExecutor executor = buildBlockExecutor(trieStore, true, RSKIP_126_IS_ACTIVE);
+        BlockExecutor executor = buildBlockExecutor(trieStore, activeRskip144, RSKIP_126_IS_ACTIVE);
 
         Repository track = repository.startTracking();
         Account legacySender = createAccount("parallelLegacyBeforeHugeType4", track, Coin.valueOf(1_000_000));
@@ -2745,8 +2766,8 @@ public class BlockExecutorTest {
         Assertions.assertNotSame(BlockResult.INTERRUPTED_EXECUTION_BLOCK_RESULT, result);
         Assertions.assertEquals(3, result.getExecutedTransactions().size());
 
-        Assertions.assertArrayEquals(new short[] { 1 }, result.getTxEdges());
-        Assertions.assertArrayEquals(new short[] { 1 }, block.getHeader().getTxExecutionSublistsEdges());
+        Assertions.assertArrayEquals(activeRskip144 ? new short[] { 1 } : null, result.getTxEdges());
+        Assertions.assertArrayEquals(activeRskip144 ? new short[] { 1 } : null, block.getHeader().getTxExecutionSublistsEdges());
 
         Assertions.assertEquals(parallelLegacyTx, result.getExecutedTransactions().get(0));
         Assertions.assertEquals(hugeType4Tx, result.getExecutedTransactions().get(1));
