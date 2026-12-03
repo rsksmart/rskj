@@ -372,7 +372,7 @@ public class EthModule
         }
     }
 
-    private static ReversibleTransactionExecutor.ReversibleTransactionParams buildParams(CallArgumentsToByteArray hexArgs, byte[] gasLimit, byte defaultChainId) {
+    private static ReversibleTransactionExecutor.ReversibleTransactionParams buildParams(CallArgumentsToByteArray hexArgs, byte[] gasLimit, byte nodeChainId) {
         TransactionType type = hexArgs.resolveType();
         return new ReversibleTransactionExecutor.ReversibleTransactionParams(
                 hexArgs.getGasPrice(),
@@ -382,7 +382,7 @@ public class EthModule
                 hexArgs.getData(),
                 hexArgs.getFromAddress(),
                 hexArgs.getAuthorizationList(),
-                hexArgs.getChainId(type, defaultChainId),
+                hexArgs.getChainId(type, nodeChainId),
                 type,
                 hexArgs.getAccessListBytes(),
                 hexArgs.getMaxPriorityFeePerGasBytes(),
