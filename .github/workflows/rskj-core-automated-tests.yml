@@ -144,6 +144,7 @@ jobs:
           SYNC_TOKEN: ${{ steps.sync-app-token.outputs.token }}
           EVENT: ${{ github.event_name }}
           HEAD_REF: ${{ github.head_ref }}
+          BASE_REF: ${{ github.base_ref }}
           REF_NAME: ${{ github.ref_name }}
           IN_RSKJ: ${{ inputs.rskj_branch }}
           IN_JSONRPC: ${{ inputs.jsonrpc_branch }}
@@ -170,6 +171,13 @@ jobs:
             *[!A-Za-z0-9._/-]*) echo "::error::rskj ref has disallowed characters: '$RSKJ_REF'"; exit 1;;
           esac
 
+          # The PR's target branch, tried when no test branch matches the PR branch.
+          # A manual run has none. It goes into the same REST path, so same check.
+          [ "$EVENT" != "workflow_dispatch" ] || BASE_REF=""
+          case "$BASE_REF" in
+            *..*|*[!A-Za-z0-9._/-]*) echo "::error::PR base ref has disallowed characters: '$BASE_REF'"; exit 1;;
+          esac
+
           # The branch inputs get the same character check. Each input goes,
           # as typed, into $GITHUB_OUTPUT below. A newline in an input adds a line
           # there, which fails this job or adds an output. An empty input is
@@ -189,25 +197,38 @@ jobs:
           echo "rskj ref: $RSKJ_REF"
 
           # Matching branch: if a test repo has a branch with the rskj ref's name,
-          # the suite runs that branch (for companion test changes). If not, the
-          # suite runs main. A branch input always wins.
+          # the suite runs that branch (for companion test changes). If not, on a
+          # PR, a branch with the PR's target name (so a PR into a release branch
+          # such as X-rc runs the test repo's X-rc). If neither, main. A branch
+          # input always wins.
           #
-          # Only a 404 (no such branch) gives main. Any other API error (rate limit,
-          # auth, outage) fails the job, because main can give a false green.
-          # resolve_ref sets RESOLVED instead of printing, because an `exit` inside
-          # $(...) only leaves the subshell. So `return 1` reaches `set -e`.
+          # Only a 404 (no such branch) moves on to the next name. Any other API
+          # error (rate limit, auth, outage) fails the job, because main can give a
+          # false green. resolve_ref sets RESOLVED instead of printing, because an
+          # `exit` inside $(...) only leaves the subshell. So `return 1` reaches
+          # `set -e`.
+          #
+          # RESOLVED is the name the API returns, not the name asked for. The test
+          # repos renamed master to main, and GitHub redirects the old name: asking
+          # for "master" answers with the "main" branch. Dispatching on "master"
+          # then fails ("No ref found").
           resolve_ref() {
             repo="$1"; override="$2"
             if [ -n "$override" ]; then
               RESOLVED="$override"; return 0
             fi
-            if err=$(gh api "repos/$repo/branches/$RSKJ_REF" 2>&1 >/dev/null); then
-              RESOLVED="$RSKJ_REF"; return 0
-            fi
-            case "$err" in
-              *"HTTP 404"*) RESOLVED="main"; return 0;;
-              *) echo "::error::could not check for branch '$RSKJ_REF' in $repo (non-404 API error; refusing to fall back to main): $err"; return 1;;
-            esac
+            for candidate in "$RSKJ_REF" "$BASE_REF"; do
+              [ -n "$candidate" ] || continue
+              if out=$(gh api "repos/$repo/branches/$candidate" --jq .name 2>&1); then
+                RESOLVED="$out"; return 0
+              fi
+              err="$out"
+              case "$err" in
+                *"HTTP 404"*) ;;
+                *) echo "::error::could not check for branch '$candidate' in $repo (non-404 API error; refusing to fall back to main): $err"; return 1;;
+              esac
+            done
+            RESOLVED="main"
           }
 
           resolve_ref rsksmart/rskj-json-rpc-tests "$IN_JSONRPC"; JSONRPC_REF="$RESOLVED"
