@@ -755,7 +755,6 @@ class ProgramTest {
 
         when(repository.isExist(delegate)).thenReturn(true);
         when(repository.getCode(delegate)).thenReturn(delegateCode);
-        when(repository.hasDelegationAuthority(delegate)).thenReturn(true);
 
         when(repository.getBalance(any(RskAddress.class))).thenReturn(Coin.valueOf(20L));
         when(repository.addBalance(any(RskAddress.class), any(Coin.class))).thenReturn(Coin.valueOf(20L));

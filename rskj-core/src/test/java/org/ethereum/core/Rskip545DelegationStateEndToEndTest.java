@@ -21,9 +21,11 @@ import co.rsk.config.TestSystemProperties;
 import co.rsk.core.Coin;
 import co.rsk.core.RskAddress;
 import co.rsk.db.RepositorySnapshot;
+import co.rsk.rpc.modules.trace.TraceModuleImpl;
 import co.rsk.test.World;
 import co.rsk.test.builders.AccountBuilder;
 import co.rsk.test.builders.BlockBuilder;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.typesafe.config.ConfigValueFactory;
 import org.bouncycastle.util.encoders.Hex;
 import org.ethereum.config.Constants;
@@ -53,6 +55,7 @@ class Rskip545DelegationStateEndToEndTest {
     private static final byte CHAIN_ID = Constants.REGTEST_CHAIN_ID;
     // slot0 += 1
     private static final byte[] COUNTER_RUNTIME = Hex.decode("60005460010160005500");
+    private static final long CALL_GAS_LIMIT = 100_000L;
 
     @Test
     void type4Delegation_isVisibleToExtcodehash_andStoresTheAuthorityFlag() {
@@ -105,7 +108,14 @@ class Rskip545DelegationStateEndToEndTest {
         assertArrayEquals(DelegationCodeResolver.createDelegatedCode(counter), before.getCode(lookalike));
         assertFalse(before.hasDelegationAuthority(lookalike), "the lookalike never signed an authorization");
 
-        connect(world, legacyCall(sponsor, 2, lookalike));
+        Transaction call = legacyCall(sponsor, 2, lookalike);
+        Block block = connect(world, call);
+
+        TransactionReceipt receipt = receipt(world, block, call);
+        assertFalse(receipt.isSuccessful(), "the designator bytes must be executed as code, and 0xEF halts the call");
+        assertEquals(CALL_GAS_LIMIT, ByteUtil.byteArrayToLong(receipt.getGasUsed()), "an invalid opcode consumes the whole gas limit, unlike a revert");
+        assertTrue(traceError(world, call).contains("Invalid operation code: opcode[ef]"),
+                "the halt must come from the 0xEF of the designator, not from any other failure");
 
         RepositorySnapshot after = snapshotAtBest(world);
         assertNotEquals(DataWord.ONE, after.getStorageValue(lookalike, DataWord.ZERO),
@@ -140,7 +150,7 @@ class Rskip545DelegationStateEndToEndTest {
         Transaction tx = Transaction.builder()
                 .nonce(BigInteger.valueOf(nonce))
                 .gasPrice(BigInteger.ONE)
-                .gasLimit(BigInteger.valueOf(100_000))
+                .gasLimit(BigInteger.valueOf(CALL_GAS_LIMIT))
                 .receiveAddress(to)
                 .value(Coin.ZERO)
                 .chainId(CHAIN_ID)
@@ -149,7 +159,7 @@ class Rskip545DelegationStateEndToEndTest {
         return tx;
     }
 
-    private static void connect(World world, Transaction tx) {
+    private static Block connect(World world, Transaction tx) {
         Block best = world.getBlockChain().getBestBlock();
         Block block = new BlockBuilder(world.getBlockChain(), world.getBridgeSupportFactory(), world.getBlockStore())
                 .trieStore(world.getTrieStore())
@@ -158,6 +168,24 @@ class Rskip545DelegationStateEndToEndTest {
                 .build(world.getConfig());
         assertEquals(1, block.getTransactionsList().size());
         assertEquals(ImportResult.IMPORTED_BEST, world.getBlockChain().tryToConnect(block));
+        return block;
+    }
+
+    private static TransactionReceipt receipt(World world, Block block, Transaction tx) {
+        assertArrayEquals(tx.getHash().getBytes(), block.getTransactionsList().get(0).getHash().getBytes());
+        return world.getReceiptStore()
+                .getInMainChain(tx.getHash().getBytes(), world.getBlockStore())
+                .orElseThrow()
+                .getReceipt();
+    }
+
+    private static String traceError(World world, Transaction tx) {
+        TraceModuleImpl traceModule = new TraceModuleImpl(world.getBlockChain(), world.getBlockStore(),
+                world.getReceiptStore(), world.getBlockExecutor(), null, world.getBlockTxSignatureCache(),
+                world.getConfig());
+        JsonNode traces = traceModule.traceTransaction(tx.getHash().toJsonString());
+        assertEquals(1, traces.size(), "the call must leave a single frame: nothing was delegated to");
+        return traces.get(0).get("error").asText();
     }
 
     private static World newWorld(long rskip544Activation) {
