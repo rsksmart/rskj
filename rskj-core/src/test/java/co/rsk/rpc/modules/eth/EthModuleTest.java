@@ -22,7 +22,6 @@ import co.rsk.core.Coin;
 import co.rsk.core.ReversibleTransactionExecutor;
 import co.rsk.core.RskAddress;
 import co.rsk.core.Wallet;
-import co.rsk.core.bc.PendingState;
 import co.rsk.crypto.Keccak256;
 import co.rsk.db.RepositoryLocator;
 import co.rsk.db.RepositorySnapshot;
@@ -46,7 +45,6 @@ import org.ethereum.rpc.CallArguments;
 import org.ethereum.rpc.exception.RskJsonRpcRequestException;
 import org.ethereum.rpc.parameters.BlockIdentifierParam;
 import org.ethereum.rpc.parameters.CallArgumentsParam;
-import org.ethereum.rpc.parameters.HexAddressParam;
 import org.ethereum.rpc.parameters.HexDataParam;
 import org.ethereum.util.ByteUtil;
 import org.ethereum.util.TransactionFactoryHelper;
@@ -54,7 +52,6 @@ import org.ethereum.vm.DataWord;
 import org.ethereum.vm.OverrideablePrecompiledContracts;
 import org.ethereum.vm.PrecompiledContracts;
 import org.ethereum.vm.program.ProgramResult;
-import org.hamcrest.MatcherAssert;
 import org.hamcrest.Matchers;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
@@ -74,6 +71,10 @@ import static org.mockito.Mockito.*;
 class EthModuleTest {
 
     public static final String TEST_DATA = "0x603d80600c6000396000f3007c01000000000000000000000000000000000000000000000000000000006000350463c6888fa18114602d57005b6007600435028060005260206000f3";
+
+    // secp256k1 curve order n, as published in SEC 2 (Recommended Elliptic Curve Domain Parameters)
+    private static final BigInteger SECP256K1N =
+            new BigInteger("fffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141", 16);
 
     private final TestSystemProperties config = new TestSystemProperties();
     private final SignatureCache signatureCache = new BlockTxSignatureCache(new ReceivedTxSignatureCache());
@@ -105,7 +106,6 @@ class EthModuleTest {
         EthModule eth = new EthModule(
                 null,
                 (byte) 1,
-                null,
                 null,
                 executor,
                 retriever,
@@ -161,7 +161,6 @@ class EthModuleTest {
                 null,
                 (byte) 1,
                 null,
-                null,
                 executor,
                 retriever,
                 repositoryLocator,
@@ -196,7 +195,6 @@ class EthModuleTest {
         EthModule eth = new EthModule(
                 null,
                 (byte) 1,
-                null,
                 null,
                 null,
                 null,
@@ -265,7 +263,6 @@ class EthModuleTest {
         EthModule eth = spy(new EthModule(
                 null,
                 (byte) 1,
-                null,
                 null,
                 null,
                 executionBlockRetrieverMock,
@@ -351,7 +348,6 @@ class EthModuleTest {
                 (byte) 1,
                 null,
                 null,
-                null,
                 executionBlockRetrieverMock,
                 null,
                 null,
@@ -414,7 +410,6 @@ class EthModuleTest {
                 null,
                 (byte) 1,
                 null,
-                null,
                 executor,
                 retriever,
                 repositoryLocator,
@@ -462,7 +457,6 @@ class EthModuleTest {
         EthModule eth = new EthModule(
                 null,
                 (byte) 1,
-                null,
                 null,
                 executor,
                 retriever,
@@ -517,7 +511,6 @@ class EthModuleTest {
                 null,
                 (byte) 1,
                 null,
-                null,
                 executor,
                 retriever,
                 null,
@@ -571,7 +564,6 @@ class EthModuleTest {
         EthModule eth = new EthModule(
                 null,
                 (byte) 0,
-                null,
                 null,
                 executor,
                 retriever,
@@ -693,6 +685,122 @@ class EthModuleTest {
     }
 
     @Test
+    void sendRawTransaction_highS_reportsInvalidSignature() {
+        Transaction tx = signedLegacyTransaction(Constants.regtest().getChainId());
+        ECDSASignature signature = tx.getSignature();
+        byte flippedV = signature.getV() == 27 ? (byte) 28 : (byte) 27;
+        replaceSignature(tx, signature.getR(), SECP256K1N.subtract(signature.getS()), flippedV);
+
+        assertSendRawTransactionRejected(tx, "Invalid transaction signature");
+    }
+
+    @Test
+    void sendRawTransaction_rEqualToCurveOrder_reportsInvalidSignature() {
+        Transaction tx = signedLegacyTransaction(Constants.regtest().getChainId());
+        ECDSASignature signature = tx.getSignature();
+        replaceSignature(tx, SECP256K1N, signature.getS(), signature.getV());
+
+        assertSendRawTransactionRejected(tx, "Invalid transaction signature");
+    }
+
+    @Test
+    void sendRawTransaction_sEqualToCurveOrder_reportsInvalidSignature() {
+        Transaction tx = signedLegacyTransaction(Constants.regtest().getChainId());
+        ECDSASignature signature = tx.getSignature();
+        replaceSignature(tx, signature.getR(), SECP256K1N, signature.getV());
+
+        assertSendRawTransactionRejected(tx, "Invalid transaction signature");
+    }
+
+    @Test
+    void sendRawTransaction_zeroR_reportsInvalidSignature() {
+        assertSendRawTransactionRejected(ZeroSignatureComponentTransactions.ZERO_R_HEX, "Invalid transaction signature");
+    }
+
+    @Test
+    void sendRawTransaction_zeroS_reportsInvalidSignature() {
+        assertSendRawTransactionRejected(ZeroSignatureComponentTransactions.ZERO_S_HEX, "Invalid transaction signature");
+    }
+
+    @Test
+    void sendRawTransaction_validSignatureWrongChainId_reportsInvalidChainId() {
+        Transaction tx = signedLegacyTransaction((byte) 31);
+
+        assertSendRawTransactionRejected(tx, "Invalid chainId: 31");
+    }
+
+    @Test
+    void sendRawTransaction_badSignatureAndWrongChainId_reportsInvalidSignature() {
+        Transaction tx = signedLegacyTransaction((byte) 31);
+        ECDSASignature signature = tx.getSignature();
+        replaceSignature(tx, signature.getR(), SECP256K1N, signature.getV());
+
+        assertSendRawTransactionRejected(tx, "Invalid transaction signature");
+    }
+
+    @Test
+    void sendRawTransaction_unsigned_reportsInvalidSignature() {
+        Transaction tx = unsignedLegacyTransaction((byte) 0);
+
+        assertSendRawTransactionRejected(tx, "Invalid transaction signature");
+    }
+
+    @Test
+    void sendRawTransaction_validSignatureAndChainId_isAdded() {
+        Transaction tx = signedLegacyTransaction(Constants.regtest().getChainId());
+        TransactionPoolAddResult added = mock(TransactionPoolAddResult.class);
+        when(added.transactionsWereAdded()).thenReturn(true);
+        TransactionGateway transactionGateway = mock(TransactionGateway.class);
+        when(transactionGateway.receiveTransaction(any(Transaction.class))).thenReturn(added);
+        EthModuleTransactionBase ethModuleTransaction = new EthModuleTransactionBase(
+                Constants.regtest(), new Wallet(new HashMapDB()), mock(TransactionPool.class), transactionGateway);
+
+        String hash = ethModuleTransaction.sendRawTransaction(new HexDataParam(ByteUtil.toHexString(tx.getEncoded())));
+
+        assertEquals(tx.getHash().toJsonString(), hash);
+        verify(transactionGateway).receiveTransaction(any(Transaction.class));
+    }
+
+    private static Transaction unsignedLegacyTransaction(byte chainId) {
+        return Transaction.builder()
+                .nonce(BigInteger.ONE)
+                .gasPrice(BigInteger.valueOf(1_000_000_000L))
+                .gasLimit(BigInteger.valueOf(21_000))
+                .destination(new RskAddress("0x0000000000000000000000000000000000001234"))
+                .value(BigInteger.ONE)
+                .chainId(chainId)
+                .build();
+    }
+
+    private static Transaction signedLegacyTransaction(byte chainId) {
+        Transaction tx = unsignedLegacyTransaction(chainId);
+        tx.sign(ECKey.fromPrivate(BigInteger.valueOf(0xC0FFEE)).getPrivKeyBytes());
+        return tx;
+    }
+
+    private static void replaceSignature(Transaction tx, BigInteger r, BigInteger s, byte v) {
+        tx.setSignature(new ECDSASignature(r, s, v));
+    }
+
+    private static void assertSendRawTransactionRejected(Transaction tx, String expectedMessage) {
+        assertSendRawTransactionRejected(ByteUtil.toHexString(tx.getEncoded()), expectedMessage);
+    }
+
+    private static void assertSendRawTransactionRejected(String rawTransactionHex, String expectedMessage) {
+        TransactionGateway transactionGateway = mock(TransactionGateway.class);
+        EthModuleTransactionBase ethModuleTransaction = new EthModuleTransactionBase(
+                Constants.regtest(), new Wallet(new HashMapDB()), mock(TransactionPool.class), transactionGateway);
+        HexDataParam rawData = new HexDataParam(rawTransactionHex);
+
+        RskJsonRpcRequestException e = assertThrows(RskJsonRpcRequestException.class,
+                () -> ethModuleTransaction.sendRawTransaction(rawData));
+
+        assertEquals(-32602, e.getCode());
+        assertEquals(expectedMessage, e.getMessage());
+        verify(transactionGateway, never()).receiveTransaction(any(Transaction.class));
+    }
+
+    @Test
     void sendTransaction_invalidSenderAccount_throwsRskJsonRpcRequestException() {
         // Given
         Constants constants = Constants.regtest();
@@ -717,49 +825,12 @@ class EthModuleTest {
     }
 
     @Test
-    void getCode() {
-        byte[] expectedCode = new byte[]{1, 2, 3};
-
-        TransactionPool mockTransactionPool = mock(TransactionPool.class);
-        PendingState mockPendingState = mock(PendingState.class);
-
-        doReturn(expectedCode).when(mockPendingState).getCode(any(RskAddress.class));
-        doReturn(mockPendingState).when(mockTransactionPool).getPendingState();
-
-        BridgeSupportFactory bridgeSupportFactory = new BridgeSupportFactory(null, null, null, signatureCache);
-
-        EthModule eth = new EthModule(
-                null,
-                (byte) 0,
-                null,
-                mockTransactionPool,
-                null,
-                null,
-                null,
-                null,
-                null,
-                bridgeSupportFactory,
-                config.getGasEstimationCap(),
-                config.getCallGasCap(),
-                config.getActivationConfig(),
-                new PrecompiledContracts(config, bridgeSupportFactory, signatureCache),
-                false,
-                null
-        );
-
-        HexAddressParam addressParam = new HexAddressParam(TestUtils.generateAddress("addr").toHexString());
-        String addr = eth.getCode(addressParam, "pending");
-        MatcherAssert.assertThat(Hex.decode(addr.substring("0x".length())), is(expectedCode));
-    }
-
-    @Test
     void chainId() {
         BridgeSupportFactory bridgeSupportFactoryMock = mock(BridgeSupportFactory.class);
         EthModule eth = new EthModule(
                 mock(BridgeConstants.class),
                 (byte) 33,
                 mock(Blockchain.class),
-                mock(TransactionPool.class),
                 mock(ReversibleTransactionExecutor.class),
                 mock(ExecutionBlockRetriever.class),
                 mock(RepositoryLocator.class),
@@ -801,7 +872,6 @@ class EthModuleTest {
         EthModule eth = new EthModule(
                 null,
                 (byte) 1,
-                null,
                 null,
                 executor,
                 retriever,
@@ -852,7 +922,6 @@ class EthModuleTest {
         EthModule eth = new EthModule(
                 null,
                 (byte) 1,
-                null,
                 null,
                 executor,
                 retriever,
@@ -905,7 +974,6 @@ class EthModuleTest {
                 null,
                 (byte) 1,
                 null,
-                null,
                 executor,
                 retriever,
                 null,
@@ -957,7 +1025,6 @@ class EthModuleTest {
                 null,
                 Constants.REGTEST_CHAIN_ID,
                 blockchain,
-                null,
                 reversibleTransactionExecutor,
                 retriever,
                 mock(RepositoryLocator.class),
@@ -1007,7 +1074,6 @@ class EthModuleTest {
                 null,
                 Constants.REGTEST_CHAIN_ID,
                 blockchain,
-                null,
                 reversibleTransactionExecutor,
                 retriever,
                 mock(RepositoryLocator.class),
@@ -1055,7 +1121,6 @@ class EthModuleTest {
                 null,
                 Constants.REGTEST_CHAIN_ID,
                 blockchain,
-                null,
                 reversibleTransactionExecutor,
                 retriever,
                 mock(RepositoryLocator.class),
@@ -1106,7 +1171,6 @@ class EthModuleTest {
                 null,
                 Constants.REGTEST_CHAIN_ID,
                 blockchain,
-                null,
                 reversibleTransactionExecutor,
                 retriever,
                 mock(RepositoryLocator.class),
@@ -1253,7 +1317,6 @@ class EthModuleTest {
                 null,
                 Constants.REGTEST_CHAIN_ID,
                 blockchain,
-                transactionPoolMock,
                 reversibleTransactionExecutor,
                 retriever,
                 mock(RepositoryLocator.class),
@@ -1287,7 +1350,6 @@ class EthModuleTest {
                 null,
                 Constants.REGTEST_CHAIN_ID,
                 blockchain,
-                transactionPoolMock,
                 reversibleTransactionExecutor,
                 retriever,
                 mock(RepositoryLocator.class),
@@ -1329,7 +1391,6 @@ class EthModuleTest {
                 null,
                 Constants.REGTEST_CHAIN_ID,
                 blockchain,
-                transactionPoolMock,
                 reversibleTransactionExecutor,
                 retriever,
                 mock(RepositoryLocator.class),
@@ -1357,7 +1418,6 @@ class EthModuleTest {
 
     @Test
     void pendingTransactionsWithWalletDisabled() {
-        TransactionPool transactionPoolMock = mock(TransactionPool.class);
         EthModuleWalletDisabled ethModuleWallet = new EthModuleWalletDisabled();
         ExecutionBlockRetriever retriever = mock(ExecutionBlockRetriever.class);
         Blockchain blockchain = mock(Blockchain.class);
@@ -1369,7 +1429,6 @@ class EthModuleTest {
                 null,
                 Constants.REGTEST_CHAIN_ID,
                 blockchain,
-                transactionPoolMock,
                 reversibleTransactionExecutor,
                 retriever,
                 mock(RepositoryLocator.class),
