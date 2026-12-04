@@ -23,6 +23,7 @@ public class AllocatedAccount {
     String balance;
     String nonce;
     Contract contract;
+    boolean delegatedAuthority;
 
     public AllocatedAccount() {
     }
@@ -45,5 +46,14 @@ public class AllocatedAccount {
 
     public void setContract(Contract contract) {
         this.contract = contract;
+    }
+
+
+    public boolean isDelegatedAuthority() {
+        return delegatedAuthority;
+    }
+
+    public void setDelegatedAuthority(boolean delegatedAuthority) {
+        this.delegatedAuthority = delegatedAuthority;
     }
 }

@@ -46,6 +46,7 @@ import java.io.InputStream;
 import java.math.BigInteger;
 import java.nio.file.Files;
 import java.nio.file.Paths;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -171,11 +172,17 @@ public class GenesisLoaderImpl implements GenesisLoader {
                 }
 
                 AccountState acctState = new AccountState(accountNonce, balance);
+
+                if (accountEntry.getValue().isDelegatedAuthority()) {
+                    acctState.setDelegationAuthority();
+                }
+
                 Contract contract = accountEntry.getValue().getContract();
 
                 RskAddress address = new RskAddress(accountEntry.getKey());
                 if (contract != null) {
                     byte[] code = Hex.decode(contract.getCode());
+                    validateCodeHash(address, contract.getCodeHash(), code);
                     codes.put(address, code);
                     Map<DataWord, byte[]> storage = new HashMap<>(contract.getData().size());
                     for (Map.Entry<String, String> storageData : contract.getData().entrySet()) {
@@ -205,6 +212,19 @@ public class GenesisLoaderImpl implements GenesisLoader {
                 coinbase);
 
         return new Genesis(isRskip126Enabled, accounts, codes, storages, header);
+    }
+
+
+    private static void validateCodeHash(RskAddress address, String declaredCodeHash, byte[] code) {
+        if (declaredCodeHash == null) {
+            return;
+        }
+
+        byte[] actualCodeHash = HashUtil.keccak256(code);
+
+        if (!Arrays.equals(actualCodeHash, Utils.parseData(declaredCodeHash))) {
+            throw new GenesisLoaderException(String.format("Account %s declares codeHash %s but its code hashes to %s", address, declaredCodeHash, ByteUtil.toHexString(actualCodeHash)));
+        }
     }
 
     private Trie loadGenesisTrie(Genesis genesis) {
