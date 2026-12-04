@@ -68,7 +68,10 @@ public class TransactionInfo {
     /* [receipt, blockHash, index] */
     public byte[] getEncoded() {
 
-        byte[] receiptRLP = RLP.encodeElement(this.receipt.getEncoded());
+        // A legacy receipt is an RLP list: store it inline, so builds without typed transactions can read it.
+        // A typed receipt is its type byte followed by an RLP list, not a single RLP item: store it as a byte string.
+        byte[] encodedReceipt = this.receipt.getEncoded();
+        byte[] receiptRLP = (encodedReceipt[0] & 0xFF) >= 0xC0 ? encodedReceipt : RLP.encodeElement(encodedReceipt);
         byte[] blockHashRLP = RLP.encodeElement(blockHash);
         byte[] indexRLP = RLP.encodeInt(index);
 
