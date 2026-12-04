@@ -35,6 +35,7 @@ import java.nio.charset.StandardCharsets;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 
 class GenesisCodeHashTest {
@@ -69,6 +70,35 @@ class GenesisCodeHashTest {
                 """.formatted(EMPTY_CODE_HASH));
 
         assertArrayEquals(new byte[0], genesis.getCodes().get(CONTRACT));
+    }
+
+    @Test
+    void alloc_codeHashPrefixedWith0x_loadsTheCode() {
+        final String CODE_HASH = "0x8a40f6cce2f77a995f523fbd2c8c0a861b1888e16cbe7d49f3ef1406d4c15e7c";
+        Genesis genesis = loadContract("""
+                "code": "%s", "codeHash": "%s"
+                """.formatted(CODE, CODE_HASH));
+
+        assertArrayEquals(Hex.decode(CODE), genesis.getCodes().get(CONTRACT));
+    }
+
+    @Test
+    void alloc_codeHashNotMatchingTheCode_isRejected() {
+        final String OTHER_CODE_HASH = "c5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470";
+        GenesisLoaderException exception = assertThrows(GenesisLoaderException.class, () -> loadContract("""
+                "code": "%s", "codeHash": "%s"
+                """.formatted(CODE, OTHER_CODE_HASH)));
+
+        assertTrue(exception.getMessage().contains(OTHER_CODE_HASH));
+        assertTrue(exception.getMessage().contains("8a40f6cce2f77a995f523fbd2c8c0a861b1888e16cbe7d49f3ef1406d4c15e7c"));
+    }
+
+    @Test
+    void alloc_emptyCodeWithANonEmptyCodeHash_isRejected() {
+        final String CODE_HASH = "8a40f6cce2f77a995f523fbd2c8c0a861b1888e16cbe7d49f3ef1406d4c15e7c";
+        assertThrows(GenesisLoaderException.class, () -> loadContract("""
+                "code": "", "codeHash": "%s"
+                """.formatted(CODE_HASH)));
     }
 
     @Test
