@@ -21,24 +21,30 @@ package co.rsk.peg;
 
 import static co.rsk.RskTestUtils.createRepository;
 import static co.rsk.RskTestUtils.createRskBlock;
+import static co.rsk.peg.BridgeEventsTestUtils.assertEventWasNotEmitted;
+import static co.rsk.peg.BridgeEventsTestUtils.assertLogPegoutTransactionCreated;
+import static co.rsk.peg.BridgeEventsTestUtils.assertLogReleaseBtc;
+import static co.rsk.peg.BridgeEventsTestUtils.assertLogReleaseRequested;
 import static co.rsk.peg.BridgeStorageIndexKey.RELEASE_REQUEST_QUEUE_WITH_TXHASH;
 import static co.rsk.peg.BridgeSupport.BTC_TRANSACTION_CONFIRMATION_INCONSISTENT_BLOCK_ERROR_CODE;
 import static co.rsk.peg.BridgeSupportTestUtil.assertFederatorSigning;
-import static co.rsk.peg.BridgeSupportTestUtil.assertLogPegoutTransactionCreated;
-import static co.rsk.peg.BridgeSupportTestUtil.assertLogReleaseBtc;
-import static co.rsk.peg.BridgeSupportTestUtil.assertLogReleaseRequested;
 import static co.rsk.peg.BridgeSupportTestUtil.assertPegoutTxSigHashWasSaved;
 import static co.rsk.peg.BridgeSupportTestUtil.assertPegoutWasAddedToPegoutsWaitingForConfirmations;
 import static co.rsk.peg.BridgeSupportTestUtil.assertReleaseRejectionWasSettled;
+import static co.rsk.peg.BridgeSupportTestUtil.assertReleaseWasRegistered;
 import static co.rsk.peg.BridgeSupportTestUtil.assertReleaseWasSettled;
+import static co.rsk.peg.BridgeSupportTestUtil.assertReleaseWasSettledForVetiver;
 import static co.rsk.peg.BridgeSupportTestUtil.assertScriptSigHasExpectedInputRedeemData;
 import static co.rsk.peg.BridgeSupportTestUtil.assertTransactionWasProcessed;
 import static co.rsk.peg.BridgeSupportTestUtil.assertWitnessAndScriptSigHaveExpectedInputRedeemData;
+import static co.rsk.peg.BridgeSupportTestUtil.buildExpectedUtxosRegistered;
+import static co.rsk.peg.BridgeSupportTestUtil.buildPMTAndRecreateChainForTxIdRegistration;
 import static co.rsk.peg.BridgeSupportTestUtil.createValidPmtForTransactions;
 import static co.rsk.peg.BridgeSupportTestUtil.getReleaseFromPegoutsWFC;
 import static co.rsk.peg.BridgeSupportTestUtil.getStorageKeyForReleaseOutpointsValues;
 import static co.rsk.peg.BridgeSupportTestUtil.mockChainOfStoredBlocks;
 import static co.rsk.peg.BridgeSupportTestUtil.recreateChainFromPmt;
+import static co.rsk.peg.bitcoin.BitcoinTestAssertions.assertUtxosAreEqual;
 import static co.rsk.peg.bitcoin.BitcoinTestUtils.createHash;
 import static co.rsk.peg.bitcoin.BitcoinTestUtils.generateSignerEncodedSignatures;
 import static co.rsk.peg.bitcoin.BitcoinTestUtils.generateTransactionInputsSigHashes;
@@ -50,14 +56,7 @@ import static org.ethereum.vm.PrecompiledContracts.BRIDGE_ADDR;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.lessThanOrEqualTo;
 import static org.hamcrest.core.Is.is;
-import static org.junit.jupiter.api.Assertions.assertArrayEquals;
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNotEquals;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
-import static org.junit.jupiter.api.Assertions.assertNull;
-import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.Mockito.anyBoolean;
@@ -88,14 +87,12 @@ import co.rsk.bitcoinj.core.Sha256Hash;
 import co.rsk.bitcoinj.core.StoredBlock;
 import co.rsk.bitcoinj.core.TransactionInput;
 import co.rsk.bitcoinj.core.TransactionOutPoint;
-import co.rsk.bitcoinj.core.TransactionOutput;
 import co.rsk.bitcoinj.core.TransactionWitness;
 import co.rsk.bitcoinj.core.UTXO;
 import co.rsk.bitcoinj.core.VerificationException;
 import co.rsk.bitcoinj.script.Script;
 import co.rsk.bitcoinj.script.ScriptBuilder;
 import co.rsk.bitcoinj.store.BlockStoreException;
-import co.rsk.bitcoinj.wallet.Wallet;
 import co.rsk.blockchain.utils.BlockGenerator;
 import co.rsk.core.RskAddress;
 import co.rsk.crypto.Keccak256;
@@ -182,9 +179,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
-import java.util.Set;
 import java.util.SortedMap;
-import java.util.TreeMap;
 import java.util.stream.Stream;
 import javax.annotation.Nullable;
 import org.bouncycastle.util.encoders.Hex;
@@ -240,6 +235,7 @@ class BridgeSupportTest {
 
     private static final ActivationConfig.ForBlock genesisActivations = ActivationConfigsForTest.genesis().forBlock(0);
     private static final ActivationConfig.ForBlock allActivations = ActivationConfigsForTest.all().forBlock(0);
+    private static final ActivationConfig.ForBlock vetiverActivations = ActivationConfigsForTest.vetiver900().forBlock(0);
     private static Federation activeFederation = P2shErpFederationBuilder.builder().build();
 
     private final BridgeConstants bridgeConstantsRegtest = new BridgeRegTestConstants();
@@ -3052,593 +3048,6 @@ class BridgeSupportTest {
     }
 
     @Test
-    void rskTxWaitingForSignature_uses_updateCollection_rskTxHash_before_rskip_146_activation() throws IOException {
-        ActivationConfig.ForBlock activations = mock(ActivationConfig.ForBlock.class);
-        when(activations.isActive(ConsensusRule.RSKIP146)).thenReturn(false);
-
-        BridgeConstants spiedBridgeConstants = spy(new BridgeRegTestConstants());
-        doReturn(1).when(spiedBridgeConstants).getRsk2BtcMinimumAcceptableConfirmations();
-
-        BridgeStorageProvider provider = mock(BridgeStorageProvider.class);
-        BtcTransaction btcTx = mock(BtcTransaction.class);
-        Set<PegoutsWaitingForConfirmations.Entry> pegoutsWaitingForConfirmations = new HashSet<>();
-        pegoutsWaitingForConfirmations.add(new PegoutsWaitingForConfirmations.Entry(btcTx, 1L)); // no rsk tx hash
-        when(provider.getPegoutsWaitingForConfirmations()).thenReturn(new PegoutsWaitingForConfirmations(pegoutsWaitingForConfirmations));
-        when(provider.getReleaseRequestQueue()).thenReturn(new ReleaseRequestQueue(Collections.emptyList()));
-        when(provider.getPegoutsWaitingForSignatures()).thenReturn(new TreeMap<>());
-
-        Block executionBlock = mock(Block.class);
-        when(executionBlock.getNumber()).thenReturn(2L);
-
-        federationSupport = federationSupportBuilder
-            .withFederationConstants(federationConstantsRegtest)
-            .withRskExecutionBlock(executionBlock)
-            .withActivations(activations)
-            .build();
-
-        bridgeSupport = bridgeSupportBuilder
-            .withBridgeConstants(spiedBridgeConstants)
-            .withProvider(provider)
-            .withExecutionBlock(executionBlock)
-            .withActivations(activations)
-            .withFederationSupport(federationSupport)
-            .build();
-        bridgeSupport.updateCollections(tx);
-
-        assertEquals(btcTx, provider.getPegoutsWaitingForSignatures().get(tx.getHash()));
-        assertEquals(0, provider.getPegoutsWaitingForConfirmations().getEntries(allActivations).size());
-    }
-
-    @Test
-    void rskTxWaitingForSignature_postRSKIP326_emitNewPegoutConfirmedEvent() throws IOException {
-        ActivationConfig.ForBlock activations = mock(ActivationConfig.ForBlock.class);
-        when(activations.isActive(ConsensusRule.RSKIP326)).thenReturn(true);
-
-        BridgeConstants spiedBridgeConstants = spy(new BridgeRegTestConstants());
-        doReturn(1).when(spiedBridgeConstants).getRsk2BtcMinimumAcceptableConfirmations();
-
-        BridgeStorageProvider provider = mock(BridgeStorageProvider.class);
-        BtcTransaction btcTx = mock(BtcTransaction.class);
-        Set<PegoutsWaitingForConfirmations.Entry> pegoutsWaitingForConfirmations = new HashSet<>();
-        long rskBlockNumber = 1L;
-        pegoutsWaitingForConfirmations.add(new PegoutsWaitingForConfirmations.Entry(btcTx, rskBlockNumber)); // no rsk tx hash
-        when(provider.getPegoutsWaitingForConfirmations()).thenReturn(new PegoutsWaitingForConfirmations(pegoutsWaitingForConfirmations));
-        when(provider.getReleaseRequestQueue()).thenReturn(new ReleaseRequestQueue(Collections.emptyList()));
-        when(provider.getPegoutsWaitingForSignatures()).thenReturn(new TreeMap<>());
-
-        Block executionBlock = mock(Block.class);
-        when(executionBlock.getNumber()).thenReturn(2L);
-
-        BridgeEventLogger eventLogger = mock(BridgeEventLogger.class);
-
-        federationSupport = federationSupportBuilder
-            .withFederationConstants(federationConstantsRegtest)
-            .withRskExecutionBlock(executionBlock)
-            .withActivations(activations)
-            .build();
-
-        bridgeSupport = bridgeSupportBuilder
-            .withBridgeConstants(spiedBridgeConstants)
-            .withProvider(provider)
-            .withExecutionBlock(executionBlock)
-            .withActivations(activations)
-            .withEventLogger(eventLogger)
-            .withFederationSupport(federationSupport)
-            .build();
-        bridgeSupport.updateCollections(tx);
-
-        verify(eventLogger).logPegoutConfirmed(btcTx.getHash(), rskBlockNumber);
-
-    }
-
-    @Test
-    void rskTxWaitingForSignature_preRSKIP326_noPegoutConfirmedEventEmitted() throws IOException {
-        ActivationConfig.ForBlock activations = mock(ActivationConfig.ForBlock.class);
-        when(activations.isActive(ConsensusRule.RSKIP326)).thenReturn(false);
-
-        BridgeConstants spiedBridgeConstants = spy(new BridgeRegTestConstants());
-        doReturn(1).when(spiedBridgeConstants).getRsk2BtcMinimumAcceptableConfirmations();
-
-        BridgeStorageProvider provider = mock(BridgeStorageProvider.class);
-        BtcTransaction btcTx = mock(BtcTransaction.class);
-        Set<PegoutsWaitingForConfirmations.Entry> pegoutsWaitingForConfirmations = new HashSet<>();
-        long rskBlockNumber = 1L;
-        pegoutsWaitingForConfirmations.add(new PegoutsWaitingForConfirmations.Entry(btcTx, rskBlockNumber)); // no rsk tx hash
-        when(provider.getPegoutsWaitingForConfirmations()).thenReturn(new PegoutsWaitingForConfirmations(pegoutsWaitingForConfirmations));
-        when(provider.getReleaseRequestQueue()).thenReturn(new ReleaseRequestQueue(Collections.emptyList()));
-        when(provider.getPegoutsWaitingForSignatures()).thenReturn(new TreeMap<>());
-
-        Block executionBlock = mock(Block.class);
-        when(executionBlock.getNumber()).thenReturn(2L);
-
-        BridgeEventLogger eventLogger = mock(BridgeEventLogger.class);
-
-        federationSupport = federationSupportBuilder
-            .withFederationConstants(federationConstantsRegtest)
-            .withRskExecutionBlock(executionBlock)
-            .withActivations(activations)
-            .build();
-
-        bridgeSupport = bridgeSupportBuilder
-            .withBridgeConstants(spiedBridgeConstants)
-            .withProvider(provider)
-            .withExecutionBlock(executionBlock)
-            .withActivations(activations)
-            .withEventLogger(eventLogger)
-            .withFederationSupport(federationSupport)
-            .build();
-        bridgeSupport.updateCollections(tx);
-
-        verify(eventLogger, times(0)).logPegoutConfirmed(btcTx.getHash(), rskBlockNumber);
-
-    }
-
-    @Test
-    void rskTxWaitingForSignature_postRSKIP326NoTxWithEnoughConfirmation_pegoutConfirmedEventNotEmitted() throws IOException {
-        ActivationConfig.ForBlock activations = mock(ActivationConfig.ForBlock.class);
-        when(activations.isActive(ConsensusRule.RSKIP326)).thenReturn(true);
-
-        BridgeConstants spiedBridgeConstants = spy(new BridgeRegTestConstants());
-        doReturn(1).when(spiedBridgeConstants).getRsk2BtcMinimumAcceptableConfirmations();
-
-        BridgeStorageProvider provider = mock(BridgeStorageProvider.class);
-        BtcTransaction btcTx = mock(BtcTransaction.class);
-        when(provider.getPegoutsWaitingForConfirmations()).thenReturn(new PegoutsWaitingForConfirmations(new HashSet<>()));
-        when(provider.getReleaseRequestQueue()).thenReturn(new ReleaseRequestQueue(Collections.emptyList()));
-        when(provider.getPegoutsWaitingForSignatures()).thenReturn(new TreeMap<>());
-
-        Block executionBlock = mock(Block.class);
-        when(executionBlock.getNumber()).thenReturn(2L);
-
-        BridgeEventLogger eventLogger = mock(BridgeEventLogger.class);
-
-        federationSupport = federationSupportBuilder
-            .withFederationConstants(federationConstantsRegtest)
-            .withRskExecutionBlock(executionBlock)
-            .withActivations(activations)
-            .build();
-
-        bridgeSupport = bridgeSupportBuilder
-            .withBridgeConstants(spiedBridgeConstants)
-            .withProvider(provider)
-            .withExecutionBlock(executionBlock)
-            .withActivations(activations)
-            .withEventLogger(eventLogger)
-            .withFederationSupport(federationSupport)
-            .build();
-        bridgeSupport.updateCollections(tx);
-
-        verify(eventLogger, times(0)).logPegoutConfirmed(btcTx.getHash(), 1L);
-    }
-
-    @Test
-    void rskTxWaitingForSignature_uses_updateCollection_rskTxHash_after_rskip_146_activation_if_release_transaction_doesnt_have_rstTxHash() throws IOException {
-        ActivationConfig.ForBlock activations = mock(ActivationConfig.ForBlock.class);
-        when(activations.isActive(ConsensusRule.RSKIP146)).thenReturn(true);
-
-        BridgeConstants spiedBridgeConstants = spy(new BridgeRegTestConstants());
-        doReturn(1).when(spiedBridgeConstants).getRsk2BtcMinimumAcceptableConfirmations();
-
-        BridgeStorageProvider provider = mock(BridgeStorageProvider.class);
-        BtcTransaction btcTx = mock(BtcTransaction.class);
-        Set<PegoutsWaitingForConfirmations.Entry> pegoutsWaitingForConfirmations = new HashSet<>();
-        pegoutsWaitingForConfirmations.add(new PegoutsWaitingForConfirmations.Entry(btcTx, 1L)); // no rsk tx hash
-        when(provider.getPegoutsWaitingForConfirmations()).thenReturn(new PegoutsWaitingForConfirmations(pegoutsWaitingForConfirmations));
-        when(provider.getReleaseRequestQueue()).thenReturn(new ReleaseRequestQueue(Collections.emptyList()));
-        when(provider.getPegoutsWaitingForSignatures()).thenReturn(new TreeMap<>());
-
-        Block executionBlock = mock(Block.class);
-        when(executionBlock.getNumber()).thenReturn(2L);
-
-        federationSupport = federationSupportBuilder
-            .withFederationConstants(federationConstantsRegtest)
-            .withRskExecutionBlock(executionBlock)
-            .withActivations(activations)
-            .build();
-
-        bridgeSupport = bridgeSupportBuilder
-            .withBridgeConstants(spiedBridgeConstants)
-            .withProvider(provider)
-            .withExecutionBlock(executionBlock)
-            .withActivations(activations)
-            .withFederationSupport(federationSupport)
-            .build();
-        bridgeSupport.updateCollections(tx);
-
-        assertEquals(btcTx, provider.getPegoutsWaitingForSignatures().get(tx.getHash()));
-        assertEquals(0, provider.getPegoutsWaitingForConfirmations().getEntries(allActivations).size());
-    }
-
-    @Test
-    void rskTxWaitingForSignature_uses_release_transaction_rstTxHash_after_rskip_146_activation() throws IOException {
-        ActivationConfig.ForBlock activations = mock(ActivationConfig.ForBlock.class);
-        when(activations.isActive(ConsensusRule.RSKIP146)).thenReturn(true);
-
-        BridgeConstants spiedBridgeConstants = spy(new BridgeRegTestConstants());
-        doReturn(1).when(spiedBridgeConstants).getRsk2BtcMinimumAcceptableConfirmations();
-
-        BridgeStorageProvider provider = mock(BridgeStorageProvider.class);
-        BtcTransaction btcTx = mock(BtcTransaction.class);
-        Set<PegoutsWaitingForConfirmations.Entry> pegoutsWaitingForConfirmations = new HashSet<>();
-        Keccak256 rskTxHash = Keccak256.ZERO_HASH;
-        pegoutsWaitingForConfirmations.add(new PegoutsWaitingForConfirmations.Entry(btcTx, 1L, rskTxHash)); // HAS rsk tx hash
-        when(provider.getPegoutsWaitingForConfirmations()).thenReturn(new PegoutsWaitingForConfirmations(pegoutsWaitingForConfirmations));
-        when(provider.getReleaseRequestQueue()).thenReturn(new ReleaseRequestQueue(Collections.emptyList()));
-        when(provider.getPegoutsWaitingForSignatures()).thenReturn(new TreeMap<>());
-
-        Block executionBlock = mock(Block.class);
-        when(executionBlock.getNumber()).thenReturn(2L);
-
-        federationSupport = federationSupportBuilder
-            .withFederationConstants(federationConstantsRegtest)
-            .withRskExecutionBlock(executionBlock)
-            .withActivations(activations)
-            .build();
-
-        bridgeSupport = bridgeSupportBuilder
-            .withBridgeConstants(spiedBridgeConstants)
-            .withProvider(provider)
-            .withExecutionBlock(executionBlock)
-            .withActivations(activations)
-            .withFederationSupport(federationSupport)
-            .build();
-        bridgeSupport.updateCollections(tx);
-
-        assertEquals(btcTx, provider.getPegoutsWaitingForSignatures().get(rskTxHash));
-        assertEquals(0, provider.getPegoutsWaitingForConfirmations().getEntries(allActivations).size());
-    }
-
-    @Test
-    void rskTxWaitingForSignature_uses_updateCollection_rskTxHash_after_rskip_176_activation() throws IOException {
-        ActivationConfig.ForBlock activations = mock(ActivationConfig.ForBlock.class);
-        when(activations.isActive(ConsensusRule.RSKIP146)).thenReturn(true);
-        when(activations.isActive(ConsensusRule.RSKIP176)).thenReturn(true);
-
-        BridgeConstants spiedBridgeConstants = spy(new BridgeRegTestConstants());
-        doReturn(1).when(spiedBridgeConstants).getRsk2BtcMinimumAcceptableConfirmations();
-
-        BridgeStorageProvider provider = mock(BridgeStorageProvider.class);
-        BtcTransaction btcTx = mock(BtcTransaction.class);
-        Set<PegoutsWaitingForConfirmations.Entry> pegoutsWaitingForConfirmations = new HashSet<>();
-        Keccak256 rskTxHash = Keccak256.ZERO_HASH;
-        pegoutsWaitingForConfirmations.add(new PegoutsWaitingForConfirmations.Entry(btcTx, 1L, rskTxHash)); // HAS rsk tx hash
-        when(provider.getPegoutsWaitingForConfirmations()).thenReturn(new PegoutsWaitingForConfirmations(pegoutsWaitingForConfirmations));
-        when(provider.getReleaseRequestQueue()).thenReturn(new ReleaseRequestQueue(Collections.emptyList()));
-        when(provider.getPegoutsWaitingForSignatures()).thenReturn(new TreeMap<>());
-
-        Block executionBlock = mock(Block.class);
-        when(executionBlock.getNumber()).thenReturn(2L);
-
-        federationSupport = federationSupportBuilder
-            .withFederationConstants(federationConstantsRegtest)
-            .withRskExecutionBlock(executionBlock)
-            .withActivations(activations)
-            .build();
-
-        bridgeSupport = bridgeSupportBuilder
-            .withBridgeConstants(spiedBridgeConstants)
-            .withProvider(provider)
-            .withExecutionBlock(executionBlock)
-            .withActivations(activations)
-            .withFederationSupport(federationSupport)
-            .build();
-        bridgeSupport.updateCollections(tx);
-
-        assertEquals(btcTx, provider.getPegoutsWaitingForSignatures().get(tx.getHash()));
-        assertEquals(0, provider.getPegoutsWaitingForConfirmations().getEntries(allActivations).size());
-    }
-
-    private static Stream<BridgeConstants> provideBridgeConstants() {
-        return Stream.of(new BridgeRegTestConstants(), BridgeTestNetConstants.getInstance(), BridgeMainNetConstants.getInstance());
-    }
-
-    @Test
-    void rskTxWaitingForSignature_fail_adding_an_already_existing_key_after_rskip_375() throws IOException {
-        // Arrange
-        BridgeConstants bridgeConstants = new BridgeRegTestConstants();
-        ActivationConfig.ForBlock fingerrootActivations = ActivationConfigsForTest.fingerroot500().forBlock(0);
-
-        // Set state to make concur a pegout migration tx and pegout batch creation on the same updateCollection
-        Federation oldFederation = FederationTestUtils.getGenesisFederationLegacy(federationConstantsRegtest);
-        FederationArgs newFederationArgs = new FederationArgs(FederationTestUtils.getFederationMembers(1),
-            Instant.EPOCH,
-            5L,
-            bridgeConstants.getBtcParams()
-        );
-        Federation newFederation = FederationFactory.buildStandardMultiSigFederation(
-            newFederationArgs
-        );
-
-        BridgeStorageProvider provider = mock(BridgeStorageProvider.class);
-        FederationStorageProvider federationStorageProviderMock = mock(FederationStorageProvider.class);
-
-        when(feePerKbSupport.getFeePerKb()).thenReturn(Coin.MILLICOIN);
-        when(provider.getReleaseRequestQueue()).thenReturn(new ReleaseRequestQueue(PegTestUtils.createReleaseRequestQueueEntries(3)));
-
-        PegoutsWaitingForConfirmations pegoutsWaitingForConfirmations = new PegoutsWaitingForConfirmations(new HashSet<>());
-        when(provider.getPegoutsWaitingForConfirmations()).thenReturn(pegoutsWaitingForConfirmations);
-
-        SortedMap<Keccak256, BtcTransaction> pegoutWaitingForSignatures = new TreeMap<>();
-        when(provider.getPegoutsWaitingForSignatures()).thenReturn(pegoutWaitingForSignatures);
-
-        // Federation change on going
-        when(federationStorageProviderMock.getOldFederation(any(), any()))
-            .thenReturn(oldFederation);
-        when(federationStorageProviderMock.getNewFederation(any(), any()))
-            .thenReturn(newFederation);
-
-        // Utxos to migrate
-        int numberOfUtxos = 10;
-        List<UTXO> utxos = UTXOBuilder.builder()
-            .withScriptPubKey(oldFederation.getP2SHScript())
-            .buildMany(numberOfUtxos, i -> createHash(i + 1));
-        when(federationStorageProviderMock.getOldFederationBtcUTXOs())
-            .thenReturn(utxos);
-
-        List<UTXO> utxosNew = UTXOBuilder.builder()
-            .withScriptPubKey(newFederation.getP2SHScript())
-            .buildMany(numberOfUtxos, i -> createHash(i + 1));
-        when(federationStorageProviderMock.getNewFederationBtcUTXOs(any(), any()))
-            .thenReturn(utxosNew);
-
-        // Advance blockchain to migration phase
-        BlockGenerator blockGenerator = new BlockGenerator();
-        org.ethereum.core.Block rskCurrentBlock = blockGenerator.createBlock(180, 1);
-
-        federationSupport = federationSupportBuilder
-            .withFederationConstants(bridgeConstants.getFederationConstants())
-            .withFederationStorageProvider(federationStorageProviderMock)
-            .withRskExecutionBlock(rskCurrentBlock)
-            .withActivations(fingerrootActivations)
-            .build();
-
-        bridgeSupport = bridgeSupportBuilder
-            .withBridgeConstants(bridgeConstants)
-            .withProvider(provider)
-            .withExecutionBlock(rskCurrentBlock)
-            .withActivations(fingerrootActivations)
-            .withFederationSupport(federationSupport)
-            .withFeePerKbSupport(feePerKbSupport)
-            .build();
-        bridgeSupport.updateCollections(tx);
-
-        // Assert two transactions are added to pegoutsWaitingForConfirmations, one pegout batch and one migration tx
-        assertEquals(2, pegoutsWaitingForConfirmations.getEntries(allActivations).size());
-
-        // Get new fed wallet to identify the migration tx
-        Wallet newFedWallet = BridgeUtils.getFederationNoSpendWallet(
-            new Context(bridgeConstants.getBtcParams()),
-            newFederation,
-            false,
-            null
-        );
-
-        PegoutsWaitingForConfirmations.Entry migrationTx = null;
-        PegoutsWaitingForConfirmations.Entry pegoutBatchTx = null;
-
-        // If all outputs are sent to the active fed then it's the migration tx; if not, it's the peg-out batch
-        for (PegoutsWaitingForConfirmations.Entry entry : pegoutsWaitingForConfirmations.getEntries(allActivations)) {
-            List<TransactionOutput> walletOutputs = entry.getBtcTransaction().getWalletOutputs(newFedWallet);
-            if (walletOutputs.size() == entry.getBtcTransaction().getOutputs().size()) {
-                migrationTx = entry;
-            } else {
-                pegoutBatchTx = entry;
-            }
-        }
-
-        // Assert the two added pegouts have the same pegoutCreationRskTxHash
-        assertEquals(migrationTx.getPegoutCreationRskTxHash(), pegoutBatchTx.getPegoutCreationRskTxHash());
-
-        // Assert no pegouts were moved to pegoutsWaitingForSignatures
-        assertEquals(0, pegoutWaitingForSignatures.size());
-
-        // Advance blockchain to the height where both pegouts have enough confirmations to be moved to waitingForSignature
-        rskCurrentBlock = blockGenerator.createBlock(184, 1);
-        bridgeSupport = bridgeSupportBuilder
-            .withBridgeConstants(bridgeConstants)
-            .withProvider(provider)
-            .withExecutionBlock(rskCurrentBlock)
-            .withActivations(fingerrootActivations)
-            .withFeePerKbSupport(feePerKbSupport)
-            .build();
-        bridgeSupport.updateCollections(tx);
-
-        // Get the transaction that was confirmed and the one that stayed unconfirmed
-        PegoutsWaitingForConfirmations.Entry unconfirmedEntry = pegoutsWaitingForConfirmations.getEntries(allActivations).iterator().next();
-        BtcTransaction firstTransactionConfirmed = pegoutWaitingForSignatures.get(pegoutWaitingForSignatures.firstKey());
-
-        // Since only one pegout per updateCollection call is move to pegoutsWaitingForSignatures
-        // assert one of the two pegout get moved to pegoutsWaitingForSignatures and one is left on pegoutsWaitingForConfirmation
-        assertEquals(1, pegoutsWaitingForConfirmations.getEntries(allActivations).size());
-        assertEquals(1, pegoutWaitingForSignatures.size());
-
-        /*
-            Advance blockchain one block so the bridge now will attempt to move the pegoutBatchTx to pegoutsWaitingForSignatures
-            but will fail due to there's already an entry using that pegoutCreationRskTx as key. It's not allowed to
-            overwrite pegoutsWaitingForSignatures entries.
-         */
-        rskCurrentBlock = blockGenerator.createBlock(185, 1);
-        BridgeSupport bridgeSupportForFailingTx = bridgeSupportBuilder
-            .withBridgeConstants(bridgeConstants)
-            .withProvider(provider)
-            .withExecutionBlock(rskCurrentBlock)
-            .withActivations(fingerrootActivations)
-            .withFeePerKbSupport(feePerKbSupport)
-            .build();
-
-        Transaction throwsExceptionTx = Transaction
-            .builder()
-            .nonce(NONCE)
-            .gasPrice(GAS_PRICE)
-            .gasLimit(GAS_LIMIT)
-            .destination(Hex.decode(TO_ADDRESS))
-            .data(Hex.decode(DATA))
-            .chainId(Constants.REGTEST_CHAIN_ID)
-            .value(DUST_AMOUNT)
-            .build();
-        throwsExceptionTx.sign(senderKey.getPrivKeyBytes());
-
-        assertThrows(IllegalStateException.class, () -> bridgeSupportForFailingTx.updateCollections(throwsExceptionTx));
-
-        // assert both collections still without any change
-        assertEquals(1, pegoutsWaitingForConfirmations.getEntries(allActivations).size());
-        assertTrue(pegoutsWaitingForConfirmations.getEntries(allActivations).contains(unconfirmedEntry));
-        assertEquals(1, pegoutWaitingForSignatures.size());
-        assertEquals(firstTransactionConfirmed, pegoutWaitingForSignatures.get(pegoutWaitingForSignatures.firstKey()));
-
-        // Now we remove the confirmed transaction from pegoutsWaitingForSignatures pretending it was signed,
-        // to assert that in the next updateCollections call the unconfirmed transaction will be confirmed
-        pegoutWaitingForSignatures.remove(pegoutWaitingForSignatures.firstKey());
-
-        rskCurrentBlock = blockGenerator.createBlock(186, 1);
-        bridgeSupport = bridgeSupportBuilder
-            .withBridgeConstants(bridgeConstants)
-            .withProvider(provider)
-            .withExecutionBlock(rskCurrentBlock)
-            .withActivations(fingerrootActivations)
-            .withFeePerKbSupport(feePerKbSupport)
-            .build();
-
-        bridgeSupport.updateCollections(tx);
-
-        assertEquals(0, pegoutsWaitingForConfirmations.getEntries(allActivations).size());
-        assertEquals(1, pegoutWaitingForSignatures.size());
-        assertEquals(unconfirmedEntry.getBtcTransaction(), pegoutWaitingForSignatures.get(pegoutWaitingForSignatures.firstKey()));
-    }
-
-    @ParameterizedTest
-    @MethodSource("provideBridgeConstants")
-    void rskTxWaitingForSignature_uses_pegoutCreation_rskTxHash_after_rskip_375_activation(BridgeConstants bridgeConstants) throws IOException {
-        ActivationConfig.ForBlock activations = mock(ActivationConfig.ForBlock.class);
-        when(activations.isActive(ConsensusRule.RSKIP146)).thenReturn(true);
-        when(activations.isActive(ConsensusRule.RSKIP176)).thenReturn(true);
-        when(activations.isActive(ConsensusRule.RSKIP375)).thenReturn(true);
-
-        BridgeStorageProvider provider = mock(BridgeStorageProvider.class);
-        BtcTransaction btcTx = mock(BtcTransaction.class);
-        Set<PegoutsWaitingForConfirmations.Entry> pegoutsWaitingForConfirmations = new HashSet<>();
-        Keccak256 pegoutCreationRskTxHash = Keccak256.ZERO_HASH;
-        pegoutsWaitingForConfirmations.add(new PegoutsWaitingForConfirmations.Entry(btcTx, 1L, pegoutCreationRskTxHash));
-        when(provider.getPegoutsWaitingForConfirmations()).thenReturn(new PegoutsWaitingForConfirmations(pegoutsWaitingForConfirmations));
-        when(provider.getReleaseRequestQueue()).thenReturn(new ReleaseRequestQueue(Collections.emptyList()));
-        when(provider.getPegoutsWaitingForSignatures()).thenReturn(new TreeMap<>());
-
-        Block executionBlock = mock(Block.class);
-        when(executionBlock.getNumber()).thenReturn(2L + bridgeConstants.getRsk2BtcMinimumAcceptableConfirmations());
-
-        federationSupport = federationSupportBuilder
-            .withFederationConstants(bridgeConstants.getFederationConstants())
-            .withRskExecutionBlock(executionBlock)
-            .withActivations(activations)
-            .build();
-
-        bridgeSupport = bridgeSupportBuilder
-            .withBridgeConstants(bridgeConstants)
-            .withProvider(provider)
-            .withExecutionBlock(executionBlock)
-            .withActivations(activations)
-            .withFederationSupport(federationSupport)
-            .build();
-        bridgeSupport.updateCollections(tx);
-
-        assertNull(provider.getPegoutsWaitingForSignatures().get(tx.getHash()));
-        assertEquals(btcTx, provider.getPegoutsWaitingForSignatures().get(pegoutCreationRskTxHash));
-        assertEquals(0, provider.getPegoutsWaitingForConfirmations().getEntries(allActivations).size());
-    }
-
-    @ParameterizedTest
-    @MethodSource("provideBridgeConstants")
-    void rskTxWaitingForSignature_override_entry_is_allowed_before_rskip_375_activation(BridgeConstants bridgeConstants) throws IOException {
-        ActivationConfig.ForBlock activations = mock(ActivationConfig.ForBlock.class);
-        when(activations.isActive(ConsensusRule.RSKIP146)).thenReturn(true);
-        when(activations.isActive(ConsensusRule.RSKIP176)).thenReturn(true);
-        when(activations.isActive(ConsensusRule.RSKIP375)).thenReturn(false);
-
-        BridgeStorageProvider provider = mock(BridgeStorageProvider.class);
-        BtcTransaction btcTxNewEntryValue = mock(BtcTransaction.class);
-        Set<PegoutsWaitingForConfirmations.Entry> pegoutsWaitingForConfirmations = new HashSet<>();
-        Keccak256 pegoutCreationRskTxHash = Keccak256.ZERO_HASH;
-        pegoutsWaitingForConfirmations.add(new PegoutsWaitingForConfirmations.Entry(btcTxNewEntryValue, 1L, pegoutCreationRskTxHash));
-        when(provider.getPegoutsWaitingForConfirmations()).thenReturn(new PegoutsWaitingForConfirmations(pegoutsWaitingForConfirmations));
-        when(provider.getReleaseRequestQueue()).thenReturn(new ReleaseRequestQueue(Collections.emptyList()));
-
-        Block executionBlock = mock(Block.class);
-        when(executionBlock.getNumber()).thenReturn(2L + bridgeConstants.getRsk2BtcMinimumAcceptableConfirmations());
-
-        federationSupport = federationSupportBuilder
-            .withFederationConstants(bridgeConstants.getFederationConstants())
-            .withRskExecutionBlock(executionBlock)
-            .withActivations(activations)
-            .build();
-
-        bridgeSupport = bridgeSupportBuilder
-            .withBridgeConstants(bridgeConstants)
-            .withProvider(provider)
-            .withExecutionBlock(executionBlock)
-            .withActivations(activations)
-            .withFederationSupport(federationSupport)
-            .build();
-
-        TreeMap<Keccak256, BtcTransaction> txsWaitingForSignatures = new TreeMap<>();
-        BtcTransaction existingBtcTxEntryValue = mock(BtcTransaction.class);
-        txsWaitingForSignatures.put(tx.getHash(), existingBtcTxEntryValue);
-        when(provider.getPegoutsWaitingForSignatures()).thenReturn(txsWaitingForSignatures);
-
-        bridgeSupport.updateCollections(tx);
-
-        BtcTransaction updatedBtcTxEntryValue = provider.getPegoutsWaitingForSignatures().get(tx.getHash());
-
-        assertEquals(btcTxNewEntryValue, updatedBtcTxEntryValue);
-        assertNotEquals(existingBtcTxEntryValue, updatedBtcTxEntryValue);
-        assertNull(provider.getPegoutsWaitingForSignatures().get(pegoutCreationRskTxHash));
-        assertEquals(1, provider.getPegoutsWaitingForSignatures().size());
-        assertEquals(0, provider.getPegoutsWaitingForConfirmations().getEntries(allActivations).size());
-    }
-
-    @Test()
-    void rskTxWaitingForSignature_override_entry_attempt_after_rskip_375_activation() throws IOException {
-        ActivationConfig.ForBlock activations = mock(ActivationConfig.ForBlock.class);
-        when(activations.isActive(ConsensusRule.RSKIP146)).thenReturn(true);
-        when(activations.isActive(ConsensusRule.RSKIP176)).thenReturn(true);
-        when(activations.isActive(ConsensusRule.RSKIP375)).thenReturn(true);
-
-        BridgeConstants spiedBridgeConstants = spy(new BridgeRegTestConstants());
-        doReturn(1).when(spiedBridgeConstants).getRsk2BtcMinimumAcceptableConfirmations();
-
-        BridgeStorageProvider provider = mock(BridgeStorageProvider.class);
-        BtcTransaction btcTx = mock(BtcTransaction.class);
-        Set<PegoutsWaitingForConfirmations.Entry> pegoutsWaitingForConfirmations = new HashSet<>();
-        Keccak256 pegoutCreationRskTxHash = Keccak256.ZERO_HASH;
-        pegoutsWaitingForConfirmations.add(new PegoutsWaitingForConfirmations.Entry(btcTx, 1L, pegoutCreationRskTxHash));
-        when(provider.getPegoutsWaitingForConfirmations()).thenReturn(new PegoutsWaitingForConfirmations(pegoutsWaitingForConfirmations));
-        when(provider.getReleaseRequestQueue()).thenReturn(new ReleaseRequestQueue(Collections.emptyList()));
-
-        TreeMap<Keccak256, BtcTransaction> txsWaitingForSignatures = new TreeMap<>();
-
-        txsWaitingForSignatures.put(pegoutCreationRskTxHash, btcTx);
-        when(provider.getPegoutsWaitingForSignatures()).thenReturn(txsWaitingForSignatures);
-
-        Block executionBlock = mock(Block.class);
-        when(executionBlock.getNumber()).thenReturn(2L);
-
-        federationSupport = federationSupportBuilder
-            .withFederationConstants(federationConstantsRegtest)
-            .withRskExecutionBlock(executionBlock)
-            .withActivations(activations)
-            .build();
-
-        bridgeSupport = bridgeSupportBuilder
-            .withBridgeConstants(spiedBridgeConstants)
-            .withProvider(provider)
-            .withExecutionBlock(executionBlock)
-            .withActivations(activations)
-            .withFederationSupport(federationSupport)
-            .build();
-
-        assertThrows(IllegalStateException.class, () -> bridgeSupport.updateCollections(tx));
-    }
-
-    @Test
     void when_registerBtcTransaction_sender_not_recognized_before_rskip170_no_lock_and_no_refund() throws Exception {
         ActivationConfig.ForBlock activations = mock(ActivationConfig.ForBlock.class);
         when(activations.isActive(ConsensusRule.RSKIP143)).thenReturn(true);
@@ -5788,7 +5197,7 @@ class BridgeSupportTest {
         Sha256Hash merkleRoot = BitcoinTestUtils.createHash(1);
         BtcBlock btcBlock = mock(BtcBlock.class);
         when(btcBlock.getMerkleRoot()).thenReturn(merkleRoot);
-        assertTrue(bridgeSupport.isBlockMerkleRootValid(merkleRoot, btcBlock));
+        assertDoesNotThrow(() -> bridgeSupport.validateBlockMerkleRoot(merkleRoot, btcBlock));
     }
 
     @Test
@@ -5811,7 +5220,7 @@ class BridgeSupportTest {
         Sha256Hash merkleRoot = BitcoinTestUtils.createHash(1);
         BtcBlock btcBlock = mock(BtcBlock.class);
         when(btcBlock.getMerkleRoot()).thenReturn(Sha256Hash.ZERO_HASH);
-        assertFalse(bridgeSupport.isBlockMerkleRootValid(merkleRoot, btcBlock));
+        assertThrows(InvalidMerkleRootException.class, () -> bridgeSupport.validateBlockMerkleRoot(merkleRoot, btcBlock));
     }
 
     @Test
@@ -5839,7 +5248,7 @@ class BridgeSupportTest {
         when(btcBlock.getMerkleRoot()).thenReturn(Sha256Hash.ZERO_HASH);
         when(btcBlock.getHash()).thenReturn(Sha256Hash.ZERO_HASH);
 
-        assertFalse(bridgeSupport.isBlockMerkleRootValid(BitcoinTestUtils.createHash(1), btcBlock));
+        assertThrows(InvalidMerkleRootException.class, () -> bridgeSupport.validateBlockMerkleRoot(BitcoinTestUtils.createHash(1), btcBlock));
     }
 
     @Test
@@ -5868,7 +5277,7 @@ class BridgeSupportTest {
         when(btcBlock.getMerkleRoot()).thenReturn(Sha256Hash.ZERO_HASH);
         when(btcBlock.getHash()).thenReturn(Sha256Hash.ZERO_HASH);
 
-        assertFalse(bridgeSupport.isBlockMerkleRootValid(BitcoinTestUtils.createHash(2), btcBlock));
+        assertThrows(InvalidMerkleRootException.class, () -> bridgeSupport.validateBlockMerkleRoot(BitcoinTestUtils.createHash(2), btcBlock));
     }
 
     @Test
@@ -5898,7 +5307,7 @@ class BridgeSupportTest {
         when(btcBlock.getMerkleRoot()).thenReturn(Sha256Hash.ZERO_HASH);
         when(btcBlock.getHash()).thenReturn(Sha256Hash.ZERO_HASH);
 
-        assertTrue(bridgeSupport.isBlockMerkleRootValid(merkleRoot, btcBlock));
+        assertDoesNotThrow(() -> bridgeSupport.validateBlockMerkleRoot(merkleRoot, btcBlock));
     }
 
     @Test
@@ -6906,7 +6315,7 @@ class BridgeSupportTest {
 
         byte[] data = Hex.decode("ab");
 
-        assertFalse(bridgeSupport.validationsForRegisterBtcTransaction(peginTx.getHash(), -1, data, data));
+        assertThrows(RegisterBtcTransactionException.class, () -> bridgeSupport.validateBtcTxRegistration(peginTx.getHash(), -1, data, data));
     }
 
     @Test
@@ -6928,7 +6337,7 @@ class BridgeSupportTest {
 
         byte[] data = Hex.decode("ab");
 
-        assertFalse(bridgeSupport.validationsForRegisterBtcTransaction(peginTx.getHash(), 100, data, data));
+        assertThrows(RegisterBtcTransactionException.class, () -> bridgeSupport.validateBtcTxRegistration(peginTx.getHash(), 100, data, data));
     }
 
     @Test
@@ -6959,7 +6368,7 @@ class BridgeSupportTest {
             .withBtcBlockStoreFactory(mockFactory)
             .build();
 
-        assertThrows(BridgeIllegalArgumentException.class, () -> bridgeSupport.validationsForRegisterBtcTransaction(
+        assertThrows(BridgeIllegalArgumentException.class, () -> bridgeSupport.validateBtcTxRegistration(
             btcTx.getHash(),
             btcTxHeight,
             pmtSerialized,
@@ -6998,7 +6407,7 @@ class BridgeSupportTest {
             .withBtcBlockStoreFactory(mockFactory)
             .build();
 
-        assertFalse(bridgeSupport.validationsForRegisterBtcTransaction(btcTx.getHash(), 0, pmt.bitcoinSerialize(), btcTx.bitcoinSerialize()));
+        assertThrows(RegisterBtcTransactionException.class, () -> bridgeSupport.validateBtcTxRegistration(btcTx.getHash(), 0, pmt.bitcoinSerialize(), btcTx.bitcoinSerialize()));
     }
 
     @Test
@@ -7030,7 +6439,7 @@ class BridgeSupportTest {
             .build();
 
         assertThrows(BridgeIllegalArgumentException.class,
-            () -> bridgeSupport.validationsForRegisterBtcTransaction(btcTx.getHash(), 0, pmt.bitcoinSerialize(), btcTx.bitcoinSerialize()));
+            () -> bridgeSupport.validateBtcTxRegistration(btcTx.getHash(), 0, pmt.bitcoinSerialize(), btcTx.bitcoinSerialize()));
     }
 
 
@@ -7072,7 +6481,7 @@ class BridgeSupportTest {
         Sha256Hash hash = btcTx.getHash();
         byte[] pmtSerialized = pmt.bitcoinSerialize();
         byte[] btcTxSerialized = btcTx.bitcoinSerialize();
-        assertThrows(VerificationException.class, () -> bridgeSupport.validationsForRegisterBtcTransaction(
+        assertThrows(VerificationException.class, () -> bridgeSupport.validateBtcTxRegistration(
             hash,
             btcTxHeight,
             pmtSerialized,
@@ -7118,7 +6527,7 @@ class BridgeSupportTest {
         Sha256Hash hash = btcTx.getHash();
         byte[] pmtSerialized = pmt.bitcoinSerialize();
         byte[] decode = Hex.decode("00000000000100");
-        assertThrows(VerificationException.class, () -> bridgeSupport.validationsForRegisterBtcTransaction(
+        assertThrows(VerificationException.class, () -> bridgeSupport.validateBtcTxRegistration(
             hash,
             0,
             pmtSerialized,
@@ -7175,7 +6584,7 @@ class BridgeSupportTest {
             signatureCache
         );
 
-        assertFalse(bridgeSupport.validationsForRegisterBtcTransaction(peginTx.getHash(), height, pmt.bitcoinSerialize(), peginTx.bitcoinSerialize()));
+        assertThrows(RegisterBtcTransactionException.class, () -> bridgeSupport.validateBtcTxRegistration(peginTx.getHash(), height, pmt.bitcoinSerialize(), peginTx.bitcoinSerialize()));
     }
 
     @Test
@@ -7239,7 +6648,7 @@ class BridgeSupportTest {
             .withSignatureCache(signatureCache)
             .build();
 
-        assertTrue(bridgeSupport.validationsForRegisterBtcTransaction(
+        assertDoesNotThrow(() -> bridgeSupport.validateBtcTxRegistration(
             peginTx.getHash(),
             height,
             pmt.bitcoinSerialize(),
@@ -7483,8 +6892,8 @@ class BridgeSupportTest {
         bridgeSupport.receiveHeader(btcBlock2);
 
         verify(btcBlockStore).put(storedBlock2);
-        verify(provider).getReceiveHeadersLastTimestamp();
-        verify(provider).setReceiveHeadersLastTimestamp(anyLong());
+        verify(provider).getReceiveHeadersLastTimestampInSeconds();
+        verify(provider).setReceiveHeadersLastTimestampInSeconds(anyLong());
     }
 
     @Test
@@ -7516,7 +6925,7 @@ class BridgeSupportTest {
         );
 
         long timeStampOld = executionBlockMock.getTimestamp() - (bridgeConstantsRegtest.getMinSecondsBetweenCallsToReceiveHeader() * 2L);
-        doReturn(Optional.of(timeStampOld)).when(provider).getReceiveHeadersLastTimestamp();
+        doReturn(Optional.of(timeStampOld)).when(provider).getReceiveHeadersLastTimestampInSeconds();
 
         StoredBlock storedBlock2 = mock(StoredBlock.class);
         when(storedBlock.build(btcBlock2)).thenReturn(storedBlock2);
@@ -7524,7 +6933,7 @@ class BridgeSupportTest {
         bridgeSupport.receiveHeader(btcBlock2);
 
         verify(btcBlockStore).put(storedBlock2);
-        verify(provider).setReceiveHeadersLastTimestamp(anyLong());
+        verify(provider).setReceiveHeadersLastTimestampInSeconds(anyLong());
     }
 
     @Test
@@ -7556,15 +6965,15 @@ class BridgeSupportTest {
         );
 
         long timeStampOld = executionBlockMock.getTimestamp() - (bridgeConstantsRegtest.getMinSecondsBetweenCallsToReceiveHeader() / 2L);
-        doReturn(Optional.of(timeStampOld)).when(provider).getReceiveHeadersLastTimestamp();
+        doReturn(Optional.of(timeStampOld)).when(provider).getReceiveHeadersLastTimestampInSeconds();
 
         int result = bridgeSupport.receiveHeader(btcBlock2);
 
         StoredBlock storedBlock2 = storedBlock.build(btcBlock2);
 
         verify(btcBlockStore, never()).put(storedBlock2);
-        verify(provider, never()).setReceiveHeadersLastTimestamp(anyLong());
-        assertEquals(-1, result);
+        verify(provider, never()).setReceiveHeadersLastTimestampInSeconds(anyLong());
+        assertEquals(ReceiveHeaderResponseCode.CALLED_TOO_SOON.getCode(), result);
     }
 
     @Test
@@ -7594,9 +7003,9 @@ class BridgeSupportTest {
         int result = bridgeSupport.receiveHeader(btcBlock2);
 
         verify(btcBlockStore, never()).put(storedBlock);
-        verify(provider).getReceiveHeadersLastTimestamp();
-        verify(provider, never()).setReceiveHeadersLastTimestamp(anyLong());
-        assertEquals(-99, result);
+        verify(provider).getReceiveHeadersLastTimestampInSeconds();
+        verify(provider, never()).setReceiveHeadersLastTimestampInSeconds(anyLong());
+        assertEquals(ReceiveHeaderResponseCode.UNEXPECTED_EXCEPTION.getCode(), result);
     }
 
     @Test
@@ -7631,8 +7040,8 @@ class BridgeSupportTest {
 
         // Calls put when is adding the block header. (Saves his storedBlock)
         verify(btcBlockStore, never()).put(storedBlock2);
-        verify(provider, never()).setReceiveHeadersLastTimestamp(anyLong());
-        assertEquals(-3, result);
+        verify(provider, never()).setReceiveHeadersLastTimestampInSeconds(anyLong());
+        assertEquals(ReceiveHeaderResponseCode.CANNOT_FIND_PREVIOUS_BLOCK.getCode(), result);
     }
 
     @Test
@@ -7667,8 +7076,8 @@ class BridgeSupportTest {
         StoredBlock storedBlock2 = storedBlock.build(btcBlock2);
 
         verify(btcBlockStore, never()).put(storedBlock2);
-        verify(provider, never()).setReceiveHeadersLastTimestamp(anyLong());
-        assertEquals(-2, result);
+        verify(provider, never()).setReceiveHeadersLastTimestampInSeconds(anyLong());
+        assertEquals(ReceiveHeaderResponseCode.BLOCK_TOO_OLD.getCode(), result);
     }
 
     @Test
@@ -7701,8 +7110,8 @@ class BridgeSupportTest {
 
         // Calls put when is adding the block header. (Saves his storedBlock)
         verify(btcBlockStore, never()).put(any(StoredBlock.class));
-        verify(provider, never()).setReceiveHeadersLastTimestamp(anyLong());
-        assertEquals(-4, result);
+        verify(provider, never()).setReceiveHeadersLastTimestampInSeconds(anyLong());
+        assertEquals(ReceiveHeaderResponseCode.BLOCK_PREVIOUSLY_SAVED.getCode(), result);
     }
 
     @Nested
@@ -7887,8 +7296,7 @@ class BridgeSupportTest {
             assertEquals(btcBlockStoreWithCachePreRSKIP434.getChainHead().getHeader().getHash(), block849137ToStore.getHeader().getHash());
 
             // assert receive header returns an exception and does not save the block
-            final Integer RECEIVE_HEADER_UNEXPECTED_EXCEPTION = -99;
-            assertThat(bridgeSupportPreRSKIP434.receiveHeader(blockWithTooMuchWork), is(RECEIVE_HEADER_UNEXPECTED_EXCEPTION));
+            assertThat(bridgeSupportPreRSKIP434.receiveHeader(blockWithTooMuchWork), is(ReceiveHeaderResponseCode.UNEXPECTED_EXCEPTION.getCode()));
             assertNull(btcBlockStoreWithCachePreRSKIP434.get(blockWithTooMuchWork.getHash()));
         }
 
@@ -7930,8 +7338,7 @@ class BridgeSupportTest {
             assertEquals(btcBlockStoreWithCachePostRSKIP434.getChainHead().getHeader().getHash(), block849137ToStore.getHeader().getHash());
 
             // assert receive header returns successful response and saves the block
-            final Integer RECEIVE_HEADER_SUCCESSFUL = 0;
-            assertThat(bridgeSupportPostRSKIP434.receiveHeader(blockWithTooMuchWork), is(RECEIVE_HEADER_SUCCESSFUL));
+            assertThat(bridgeSupportPostRSKIP434.receiveHeader(blockWithTooMuchWork), is(ReceiveHeaderResponseCode.SUCCESSFUL.getCode()));
             assertNotNull(btcBlockStoreWithCachePostRSKIP434.get(blockWithTooMuchWork.getHash()));
         }
 
@@ -7987,8 +7394,7 @@ class BridgeSupportTest {
             assertEquals(btcBlockStoreWithCache.getChainHead().getHeader().getHash(), block849137ToStore.getHeader().getHash());
 
             // assert receive header returns successful response and saves the block
-            final Integer RECEIVE_HEADER_SUCCESSFUL = 0;
-            assertThat(bridgeSupport.receiveHeader(blockWithTooMuchWork), is(RECEIVE_HEADER_SUCCESSFUL));
+            assertThat(bridgeSupport.receiveHeader(blockWithTooMuchWork), is(ReceiveHeaderResponseCode.SUCCESSFUL.getCode()));
             assertNotNull(btcBlockStoreWithCache.get(blockWithTooMuchWork.getHash()));
         }
 
@@ -8141,6 +7547,10 @@ class BridgeSupportTest {
         private final Coin requestedValue2 = Coin.valueOf(400_000);
         private final List<Coin> outpointValues = List.of(outpointValue1, outpointValue2, outpointValue3);
         private final Coin totalAmountRequested = requestedValue1.add(requestedValue2);
+        private final List<BtcECKey> signingFedMembersKeys = BitcoinTestUtils.getBtcEcKeysFromSeeds(new String[]{
+            "member01", "member02", "member03", "member04", "member05", "member06", "member07", "member08", "member09", "member10",
+            "member11", "member12", "member13", "member14", "member15", "member16", "member17", "member18", "member19", "member20"
+        }, true);
 
         private List<LogInfo> logs;
         private Block currentBlock;
@@ -8232,7 +7642,7 @@ class BridgeSupportTest {
             Keccak256 releaseCreationTxHash = tx.getHash();
 
             PegoutsWaitingForConfirmations pegoutsWaitingForConfirmations = bridgeStorageProvider.getPegoutsWaitingForConfirmations();
-            assertPegoutWasAddedToPegoutsWaitingForConfirmations(pegoutsWaitingForConfirmations, releaseTransactionHash, releaseCreationTxHash, currentBlock.getNumber());
+            assertPegoutWasAddedToPegoutsWaitingForConfirmations(pegoutsWaitingForConfirmations, releaseTransactionHash, releaseCreationTxHash, currentBlock.getNumber(), lovellActivations);
             assertPegoutTxSigHashWasSaved(bridgeStorageProvider, releaseTransaction);
             assertLogReleaseRequested(logs, releaseCreationTxHash, releaseTransactionHash, totalAmountRequested);
             assertLogPegoutTransactionCreated(logs, releaseTransaction, outpointValues);
@@ -8241,10 +7651,10 @@ class BridgeSupportTest {
         }
 
         @Test
-        void updateCollections_whenReleasesInQueueAndLegacyFed_afterRSKIP305_shouldSetRedeemDataInScriptSigAndProcessReleaseTransactionInfo() throws IOException {
+        void updateCollections_whenReleasesInQueueAndLegacyFed_forVetiver_shouldSetRedeemDataInScriptSigAndProcessReleaseTransactionInfo() throws IOException {
             // Arrange
             setUpReleaseRequests();
-            setUpWithActivations(allActivations);
+            setUpWithActivations(vetiverActivations);
 
             // Act
             bridgeSupport.updateCollections(tx);
@@ -8256,9 +7666,10 @@ class BridgeSupportTest {
             // check the active fed redeem script data is in input script sig
             assertScriptSigHasExpectedInputRedeemData(releaseTransaction.getInput(0), activeFederation.getRedeemScript());
 
-            assertReleaseWasSettled(
+            assertReleaseWasSettledForVetiver(
                 repository,
                 bridgeStorageProvider,
+                federationSupport,
                 logs,
                 currentBlock.getNumber(),
                 tx.getHash(),
@@ -8296,6 +7707,8 @@ class BridgeSupportTest {
             assertReleaseWasSettled(
                 repository,
                 bridgeStorageProvider,
+                federationStorageProvider,
+                federationSupport,
                 logs,
                 currentBlock.getNumber(),
                 tx.getHash(),
@@ -8306,15 +7719,83 @@ class BridgeSupportTest {
         }
 
         @Test
+        void pegoutsFlow_fromAReleaseRequest_toThePegoutChangeBeingCorrectlyRegistered_whenSegwitFed_forVetiver() throws Exception {
+            // arrange
+            activeFederation = P2shP2wshErpFederationBuilder.builder()
+                .withMembersBtcPublicKeys(signingFedMembersKeys)
+                .build();
+            federationStorageProvider.setNewFederation(activeFederation);
+            setUpReleaseRequests();
+
+            currentBlock = createRskBlock(pegoutTxIndexActivationHeight);
+            setUpWithActivations(vetiverActivations);
+
+            // call update collections so release requests are moved to pegouts wfc structure
+            bridgeSupport.updateCollections(tx);
+            bridgeSupport.save();
+
+            // get release from pegouts wfc
+            BtcTransaction releaseTransaction = getReleaseFromPegoutsWFC(bridgeStorageProvider);
+            // assert release transaction was created as expected
+            assertReleaseWasSettledForVetiver(
+                repository,
+                bridgeStorageProvider,
+                federationSupport,
+                logs,
+                currentBlock.getNumber(),
+                tx.getHash(),
+                releaseTransaction,
+                outpointValues,
+                totalAmountRequested
+            );
+            assertWitnessAndScriptSigHaveExpectedInputRedeemData(
+                releaseTransaction.getWitness(0),
+                releaseTransaction.getInput(0),
+                activeFederation.getRedeemScript()
+            );
+
+            confirmPegout(vetiverActivations);
+
+            // get pegout from pegouts wfs
+            SortedMap<Keccak256, BtcTransaction> pegoutsWFS = bridgeStorageProvider.getPegoutsWaitingForSignatures();
+            assertEquals(1, pegoutsWFS.size());
+            Keccak256 rskTxHash = pegoutsWFS.firstKey();
+            BtcTransaction pegoutWFS = pegoutsWFS.get(rskTxHash);
+
+            signPegout(vetiverActivations, rskTxHash, pegoutWFS);
+
+            List<UTXO> activeFedUtxosBeforeRegisteringChange = new ArrayList<>(federationSupport.getActiveFederationBtcUTXOs());
+            // register release change utxo
+            int releaseTxBlockNumber = (int) currentBlock.getNumber();
+            setUpForTransactionRegistration(pegoutWFS, releaseTxBlockNumber, vetiverActivations);
+
+            bridgeSupport.registerBtcTransaction(
+                tx,
+                pegoutWFS.bitcoinSerialize(),
+                releaseTxBlockNumber,
+                pmtWithTransactions.bitcoinSerialize()
+            );
+
+            // assert utxo was registered
+            List<UTXO> activeFederationBtcUTXOsAfterRegisteringChange = federationSupport.getActiveFederationBtcUTXOs();
+            assertEquals(activeFedUtxosBeforeRegisteringChange.size() + 1, activeFederationBtcUTXOsAfterRegisteringChange.size());
+            List<UTXO> expectedActiveFedUtxos = new ArrayList<>(activeFedUtxosBeforeRegisteringChange);
+            List<UTXO> expectedChangeUtxoRegistered = buildExpectedUtxosRegistered(
+                pegoutWFS,
+                activeFederation,
+                0
+            );
+            expectedActiveFedUtxos.addAll(expectedChangeUtxoRegistered);
+            assertUtxosAreEqual(expectedActiveFedUtxos, activeFederationBtcUTXOsAfterRegisteringChange);
+            assertTransactionWasProcessed(bridgeStorageProvider, pegoutWFS.getHash(), releaseTxBlockNumber);
+            assertEventWasNotEmitted(logs, BridgeEvents.UTXOS_REGISTERED.getEvent());
+        }
+
+        @Test
         void pegoutsFlow_fromAReleaseRequest_toThePegoutChangeBeingCorrectlyRegistered_whenSegwitFed() throws Exception {
             // arrange
-            // we need to recreate the federators keys to have the priv keys for signing
-            List<BtcECKey> membersBtcPublicKeys = BitcoinTestUtils.getBtcEcKeysFromSeeds(new String[]{
-                "member01", "member02", "member03", "member04", "member05", "member06", "member07", "member08", "member09", "member10",
-                "member11", "member12", "member13", "member14", "member15", "member16", "member17", "member18", "member19", "member20"
-            }, true);
             activeFederation = P2shP2wshErpFederationBuilder.builder()
-                .withMembersBtcPublicKeys(membersBtcPublicKeys)
+                .withMembersBtcPublicKeys(signingFedMembersKeys)
                 .build();
             federationStorageProvider.setNewFederation(activeFederation);
             setUpReleaseRequests();
@@ -8332,6 +7813,8 @@ class BridgeSupportTest {
             assertReleaseWasSettled(
                 repository,
                 bridgeStorageProvider,
+                federationStorageProvider,
+                federationSupport,
                 logs,
                 currentBlock.getNumber(),
                 tx.getHash(),
@@ -8345,14 +7828,7 @@ class BridgeSupportTest {
                 activeFederation.getRedeemScript()
             );
 
-            // advance blockchain so pegouts have enough confirmations
-            var blockNumber = currentBlock.getNumber() + bridgeMainNetConstants.getRsk2BtcMinimumAcceptableConfirmations();
-            currentBlock = createRskBlock(blockNumber);
-            updateBridgeSupport();
-
-            // call update collections so pegouts are moved from wfc to wfs
-            bridgeSupport.updateCollections(tx);
-            bridgeSupport.save();
+            confirmPegout(allActivations);
 
             // get pegout from pegouts wfs
             SortedMap<Keccak256, BtcTransaction> pegoutsWFS = bridgeStorageProvider.getPegoutsWaitingForSignatures();
@@ -8360,12 +7836,76 @@ class BridgeSupportTest {
             Keccak256 rskTxHash = pegoutsWFS.firstKey();
             BtcTransaction pegoutWFS = pegoutsWFS.get(rskTxHash);
 
+            signPegout(allActivations, rskTxHash, pegoutWFS);
+
+            List<UTXO> activeFedUtxosBeforeRegisteringChange = new ArrayList<>(federationSupport.getActiveFederationBtcUTXOs());
+            // register release change utxo
+            int releaseTxBlockNumber = (int) currentBlock.getNumber();
+            BtcBlockStoreWithCache btcBlockStore = btcBlockStoreFactory.newInstance(
+                repository,
+                bridgeMainNetConstants,
+                bridgeStorageProvider,
+                allActivations
+            );
+            PartialMerkleTree pmtWithReleaseTxId = buildPMTAndRecreateChainForTxIdRegistration(
+                bridgeStorageProvider,
+                bridgeMainNetConstants,
+                releaseTxBlockNumber,
+                pegoutWFS,
+                btcBlockStore
+            );
+
+            bridgeSupport.registerPegoutTransaction(
+                pegoutWFS.getHash(),
+                releaseTxBlockNumber,
+                pmtWithReleaseTxId.bitcoinSerialize()
+            );
+            bridgeSupport.save();
+
+            // assert utxo was registered
+            List<UTXO> activeFederationBtcUTXOsAfterRegisteringChange = federationSupport.getActiveFederationBtcUTXOs();
+            assertEquals(activeFedUtxosBeforeRegisteringChange.size() + 1, activeFederationBtcUTXOsAfterRegisteringChange.size());
+            List<UTXO> expectedActiveFedUtxos = new ArrayList<>(activeFedUtxosBeforeRegisteringChange);
+            List<UTXO> expectedChangeUtxoRegistered = buildExpectedUtxosRegistered(
+                pegoutWFS,
+                activeFederation,
+                releaseTxBlockNumber
+            );
+            expectedActiveFedUtxos.addAll(expectedChangeUtxoRegistered);
+            assertUtxosAreEqual(expectedActiveFedUtxos, activeFederationBtcUTXOsAfterRegisteringChange);
+
+            long outputIndexForPegoutChange = 2;
+            Coin changeValue = pegoutWFS.getOutput(outputIndexForPegoutChange).getValue();
+            assertReleaseWasRegistered(
+                bridgeStorageProvider,
+                federationSupport,
+                logs,
+                releaseTxBlockNumber,
+                pegoutWFS,
+                List.of(changeValue),
+                List.of(outputIndexForPegoutChange),
+                activeFederation.getAddress()
+            );
+        }
+
+        private void confirmPegout(ActivationConfig.ForBlock activations) throws IOException {
+            // advance blockchain so pegouts have enough confirmations
+            var blockNumber = currentBlock.getNumber() + bridgeMainNetConstants.getRsk2BtcMinimumAcceptableConfirmations();
+            currentBlock = createRskBlock(blockNumber);
+            updateBridgeSupportWithActivations(activations);
+
+            // call update collections so pegouts are moved from wfc to wfs
+            bridgeSupport.updateCollections(tx);
+            bridgeSupport.save();
+        }
+
+        private void signPegout(ActivationConfig.ForBlock activations, Keccak256 rskTxHash, BtcTransaction pegoutWFS) throws IOException {
             // advance blockchain to start signing pegout
             var newBlockNumber = currentBlock.getNumber() + 1;
             currentBlock = createRskBlock(newBlockNumber);
-            updateBridgeSupport();
+            updateBridgeSupportWithActivations(activations);
 
-            List<BtcECKey> signers = membersBtcPublicKeys.subList(0, activeFederation.getNumberOfSignaturesRequired());
+            List<BtcECKey> signers = signingFedMembersKeys.subList(0, activeFederation.getNumberOfSignaturesRequired());
             // sign with federators
             List<Sha256Hash> sigHashes = generateTransactionInputsSigHashes(pegoutWFS);
             for (BtcECKey federatorSignerKey : signers) {
@@ -8378,28 +7918,11 @@ class BridgeSupportTest {
                 assertFederatorSigning(rskTxHash.getBytes(), pegoutWFS, sigHashes, activeFederation, federatorSignerKey, logs);
             }
             assertLogReleaseBtc(logs, pegoutWFS, rskTxHash);
-
-            int activeFedUtxosSizeBeforeRegisteringChange = federationSupport.getActiveFederationBtcUTXOs().size();
-            // register release change utxo
-            int releaseTxBlockNumber = (int) currentBlock.getNumber();
-            setUpForTransactionRegistration(pegoutWFS, releaseTxBlockNumber, allActivations);
-
-            bridgeSupport.registerBtcTransaction(
-                tx,
-                pegoutWFS.bitcoinSerialize(),
-                releaseTxBlockNumber,
-                pmtWithTransactions.bitcoinSerialize()
-            );
-
-            // assert utxo was registered
-            assertEquals(activeFedUtxosSizeBeforeRegisteringChange + 1, federationSupport.getActiveFederationBtcUTXOs().size());
-
-            assertTransactionWasProcessed(bridgeStorageProvider, pegoutWFS.getHash(), releaseTxBlockNumber);
         }
 
-        private void updateBridgeSupport() {
+        private void updateBridgeSupportWithActivations(ActivationConfig.ForBlock activations) {
             bridgeSupport = bridgeSupportBuilder
-                .withActivations(allActivations)
+                .withActivations(activations)
                 .withBridgeConstants(bridgeMainNetConstants)
                 .withRepository(repository)
                 .withProvider(bridgeStorageProvider)
@@ -8433,7 +7956,7 @@ class BridgeSupportTest {
             Keccak256 releaseCreationTxHash = tx.getHash();
 
             PegoutsWaitingForConfirmations pegoutsWaitingForConfirmations = bridgeStorageProvider.getPegoutsWaitingForConfirmations();
-            assertPegoutWasAddedToPegoutsWaitingForConfirmations(pegoutsWaitingForConfirmations, releaseTransactionHash, releaseCreationTxHash, currentBlock.getNumber());
+            assertPegoutWasAddedToPegoutsWaitingForConfirmations(pegoutsWaitingForConfirmations, releaseTransactionHash, releaseCreationTxHash, currentBlock.getNumber(), lovellActivations);
             assertLogReleaseRequested(logs, releaseCreationTxHash, releaseTransactionHash, amountToSend);
             assertLogPegoutTransactionCreated(logs, releaseTransaction, List.of(amountToSend));
             assertReleaseOutpointsValuesWereNotSavedInStorage(releaseTransaction);
@@ -8512,6 +8035,19 @@ class BridgeSupportTest {
     @TestInstance(TestInstance.Lifecycle.PER_CLASS)
     @Tag("test migration transaction between different types of feds")
     class MigrationTransaction {
+        private static final Federation segwitActiveFederation = P2shP2wshErpFederationBuilder.builder()
+            .build();
+
+        private static final List<BtcECKey> segwitRetiringMembersBtcKeys = BitcoinTestUtils.getBtcEcKeysFromSeeds(new String[]{
+                "retiring01", "retiring02", "retiring03", "retiring04", "retiring05", "retiring06", "retiring07", "retiring08", "retiring09", "retiring10",
+                "retiring11", "retiring12", "retiring13", "retiring14", "retiring15", "retiring16", "retiring17", "retiring18", "retiring19", "retiring20"
+            },
+            true
+        );
+        private static final Federation segwitRetiringFederation = P2shP2wshErpFederationBuilder.builder()
+            .withMembersBtcPublicKeys(segwitRetiringMembersBtcKeys)
+            .build();
+
         Coin value1 = Coin.valueOf(1_000_000);
         Coin value2 = Coin.valueOf(500_000);
         Coin value3 = Coin.valueOf(300_000);
@@ -8521,7 +8057,7 @@ class BridgeSupportTest {
         List<LogInfo> logs;
         long blockNumber;
 
-        private void setUp(Federation retiringFederation, Federation activeFederation) {
+        private void setUp(Federation retiringFederation, Federation activeFederation, ActivationConfig.ForBlock activations) {
             federationStorageProvider.setOldFederation(retiringFederation);
             Address proposedFederationAddress = retiringFederation.getAddress();
             Script outputScript = ScriptBuilder.createOutputScript(proposedFederationAddress);
@@ -8543,24 +8079,24 @@ class BridgeSupportTest {
 
             federationStorageProvider.setNewFederation(activeFederation);
 
-            blockNumber = federationConstantsMainnet.getFederationActivationAge(allActivations) + federationConstantsMainnet.getFundsMigrationAgeSinceActivationBegin() + activeFederation.getCreationBlockNumber() + 1;
+            blockNumber = federationConstantsMainnet.getFederationActivationAge(activations) + federationConstantsMainnet.getFundsMigrationAgeSinceActivationBegin() + activeFederation.getCreationBlockNumber() + 1;
             Block currentBlock = createRskBlock(blockNumber);
             federationSupport = FederationSupportBuilder.builder()
                 .withFederationConstants(federationConstantsMainnet)
                 .withFederationStorageProvider(federationStorageProvider)
                 .withRskExecutionBlock(currentBlock)
-                .withActivations(allActivations)
+                .withActivations(activations)
                 .build();
 
             logs = new ArrayList<>();
             BridgeEventLogger bridgeEventLogger = new BridgeEventLoggerImpl(
                 bridgeMainNetConstants,
-                allActivations,
+                activations,
                 logs
             );
 
             bridgeSupport = bridgeSupportBuilder
-                .withActivations(allActivations)
+                .withActivations(activations)
                 .withBridgeConstants(bridgeMainNetConstants)
                 .withRepository(repository)
                 .withProvider(bridgeStorageProvider)
@@ -8574,9 +8110,31 @@ class BridgeSupportTest {
 
         @ParameterizedTest
         @MethodSource("federationArgs")
-        void migration_fromLegacyRetiring_toLegacyActiveFed(Federation retiringFederation, Federation activeFederation) throws IOException {
+        void migration_fromRetiring_toActiveFed_forVetiver(Federation retiringFederation, Federation activeFederation) throws IOException {
             // arrange
-            setUp(retiringFederation, activeFederation);
+            setUp(retiringFederation, activeFederation, vetiverActivations);
+
+            bridgeSupport.updateCollections(tx);
+            bridgeSupport.save();
+
+            BtcTransaction migrationTransaction = getReleaseFromPegoutsWFC(bridgeStorageProvider);
+            assertReleaseWasSettledForVetiver(
+                repository,
+                bridgeStorageProvider,
+                federationSupport,
+                logs,
+                blockNumber,
+                tx.getHash(),
+                migrationTransaction,
+                utxos,
+                totalAmountRequested
+            );
+        }
+
+        @Test
+        void migration_fromRetiring_toActiveFed() throws IOException {
+            // arrange
+            setUp(segwitRetiringFederation, segwitActiveFederation, allActivations);
 
             bridgeSupport.updateCollections(tx);
             bridgeSupport.save();
@@ -8585,6 +8143,8 @@ class BridgeSupportTest {
             assertReleaseWasSettled(
                 repository,
                 bridgeStorageProvider,
+                federationStorageProvider,
+                federationSupport,
                 logs,
                 blockNumber,
                 tx.getHash(),
@@ -8602,19 +8162,6 @@ class BridgeSupportTest {
             );
             Federation legacyActiveFederation = P2shErpFederationBuilder.builder()
                 .withMembersBtcPublicKeys(legacyActiveMembersBtcKeys)
-                .build();
-
-            Federation segwitActiveFederation = P2shP2wshErpFederationBuilder.builder()
-                .build();
-
-            List<BtcECKey> segwitRetiringMembersBtcKeys = BitcoinTestUtils.getBtcEcKeysFromSeeds(new String[]{
-                    "retiring01", "retiring02", "retiring03", "retiring04", "retiring05", "retiring06", "retiring07", "retiring08", "retiring09", "retiring10",
-                    "retiring11", "retiring12", "retiring13", "retiring14", "retiring15", "retiring16", "retiring17", "retiring18", "retiring19", "retiring20"
-                },
-                true
-            );
-            Federation segwitRetiringFederation = P2shP2wshErpFederationBuilder.builder()
-                .withMembersBtcPublicKeys(segwitRetiringMembersBtcKeys)
                 .build();
 
             return Stream.of(

@@ -30,10 +30,9 @@ import co.rsk.core.RskAddress;
 import co.rsk.peg.bitcoin.RskAllowUnconfirmedCoinSelector;
 import co.rsk.peg.btcLockSender.BtcLockSender.TxSenderAddressType;
 import co.rsk.peg.federation.Federation;
-import co.rsk.peg.federation.FederationFormatVersion;
 import co.rsk.peg.federation.constants.FederationConstants;
 import co.rsk.peg.feeperkb.constants.FeePerKbConstants;
-import co.rsk.peg.flyover.FlyoverTxResponseCodes;
+import co.rsk.peg.flyover.FlyoverTxResponseCode;
 import co.rsk.peg.utils.BtcTransactionFormatUtils;
 import co.rsk.peg.vote.AddressBasedAuthorizer;
 import co.rsk.peg.whitelist.constants.WhitelistConstants;
@@ -52,7 +51,6 @@ import org.slf4j.LoggerFactory;
 import javax.annotation.Nonnull;
 import java.math.BigInteger;
 import java.util.*;
-import java.util.stream.Collectors;
 
 /**
  * @author Oscar Guindzberg
@@ -166,16 +164,79 @@ public final class BridgeUtils {
         }
     }
 
+    public static List<Coin> calculateMigrationTransactionOutputsValues(Coin expectedMigrationValue, BridgeConstants bridgeConstants) {
+        Coin multipleOutputsThresholdBtcValue = getMultipleOutputsThresholdBtcValue(bridgeConstants);
+        Coin migrationValueForMultipleOutputs = bridgeConstants.getMigrationValueForMultipleOutputs();
+        return expectedMigrationValue.isLessThan(multipleOutputsThresholdBtcValue) ?
+            List.of(expectedMigrationValue) :
+            calculateMigrationTransactionMultipleOutputsValues(expectedMigrationValue, migrationValueForMultipleOutputs, bridgeConstants);
+    }
+
+    private static List<Coin> calculateMigrationTransactionMultipleOutputsValues(
+        Coin expectedMigrationValue,
+        Coin migrationValueForMultipleOutputs,
+        BridgeConstants bridgeConstants
+    ) {
+        Coin largeMultipleOutputsThresholdBtcValue = getLargeMultipleOutputsThresholdBtcValue(bridgeConstants);
+        boolean migrationValueExceedsLargeOutputThreshold = !expectedMigrationValue.isLessThan(largeMultipleOutputsThresholdBtcValue);
+        if (migrationValueExceedsLargeOutputThreshold) {
+            int maxOutputsPerMigrationTransaction = bridgeConstants.getMaxOutputsPerMigrationTransaction();
+            return getEvenlyDistributedMigrationTransactionOutputs(expectedMigrationValue, maxOutputsPerMigrationTransaction);
+        }
+
+        return getFixedValueMigrationTransactionOutputs(expectedMigrationValue, migrationValueForMultipleOutputs);
+    }
+
+    private static List<Coin> getFixedValueMigrationTransactionOutputs(Coin expectedMigrationValue, Coin migrationValueForMultipleOutputs) {
+        if (expectedMigrationValue.isLessThan(migrationValueForMultipleOutputs)) {
+            return List.of(expectedMigrationValue);
+        }
+
+        Coin remaining = expectedMigrationValue;
+        List<Coin> outputs = new ArrayList<>();
+        while (!remaining.isLessThan(migrationValueForMultipleOutputs)) {
+            outputs.add(migrationValueForMultipleOutputs);
+            remaining = remaining.subtract(migrationValueForMultipleOutputs);
+        }
+        if (remaining.isPositive()) {
+            int lastOutputIndex = outputs.size() - 1;
+            Coin lastOutput = outputs.get(lastOutputIndex);
+            outputs.set(lastOutputIndex, lastOutput.add(remaining));
+        }
+        return outputs;
+    }
+
+    private static List<Coin> getEvenlyDistributedMigrationTransactionOutputs(Coin totalValue, int maxOutputsPerMigrationTransaction) {
+        Coin[] outputDistribution = totalValue.divideAndRemainder(maxOutputsPerMigrationTransaction);
+        Coin valuePerOutput = outputDistribution[0];
+        Coin remainder = outputDistribution[1];
+        List<Coin> outputs = new ArrayList<>(maxOutputsPerMigrationTransaction);
+        for (int i = 0; i < maxOutputsPerMigrationTransaction - 1; i++) {
+            outputs.add(valuePerOutput);
+        }
+        outputs.add(valuePerOutput.add(remainder));
+        return outputs;
+    }
+
+    static Coin getMultipleOutputsThresholdBtcValue(BridgeConstants bridgeConstants) {
+        return bridgeConstants.getMigrationValueForMultipleOutputs().multiply(2);
+    }
+
+    static Coin getLargeMultipleOutputsThresholdBtcValue(BridgeConstants bridgeConstants) {
+        int maxOutputsPerMigrationTransaction = bridgeConstants.getMaxOutputsPerMigrationTransaction();
+        return bridgeConstants.getMigrationValueForMultipleOutputs().multiply(maxOutputsPerMigrationTransaction);
+    }
+
     /**
      * @param activations
      * @param bridgeConstants
      * @param btcTx
      * @param addresses
-     * @return {@link FlyoverTxResponseCodes#VALID_TX} if each UTXOs sent to federation isn't less than the minimum,
+     * @return {@link FlyoverTxResponseCode#VALID_TX} if each UTXOs sent to federation isn't less than the minimum,
      * in case any of UTXO is less than the minimum then it returns
-     * {@link FlyoverTxResponseCodes#UNPROCESSABLE_TX_UTXO_AMOUNT_SENT_BELOW_MINIMUM_ERROR}.
+     * {@link FlyoverTxResponseCode#UNPROCESSABLE_TX_UTXO_AMOUNT_SENT_BELOW_MINIMUM_ERROR}.
      */
-    public static FlyoverTxResponseCodes validateFlyoverPeginValue(
+    public static FlyoverTxResponseCode validateFlyoverPeginValue(
         ActivationConfig.ForBlock activations,
         BridgeConstants bridgeConstants,
         Context context,
@@ -192,7 +253,7 @@ public final class BridgeUtils {
 
         if (totalAmount.equals(Coin.ZERO)) {
             logger.debug("[validateFlyoverPeginValue] Amount sent can't be 0");
-            return FlyoverTxResponseCodes.UNPROCESSABLE_TX_VALUE_ZERO_ERROR;
+            return FlyoverTxResponseCode.UNPROCESSABLE_TX_VALUE_ZERO_ERROR;
         }
 
         if (activations.isActive(RSKIP293)){
@@ -207,10 +268,10 @@ public final class BridgeUtils {
                     "[validateFlyoverPeginValue] UTXOs amount sent to federation can't be below the minimum {}.",
                     minimumPegInTxValue
                 );
-                return FlyoverTxResponseCodes.UNPROCESSABLE_TX_UTXO_AMOUNT_SENT_BELOW_MINIMUM_ERROR;
+                return FlyoverTxResponseCode.UNPROCESSABLE_TX_UTXO_AMOUNT_SENT_BELOW_MINIMUM_ERROR;
             }
         }
-        return FlyoverTxResponseCodes.VALID_TX;
+        return FlyoverTxResponseCode.VALID_TX;
     }
 
     /**
@@ -251,11 +312,18 @@ public final class BridgeUtils {
         NetworkParameters networkParameters,
         Context context,
         BtcTransaction btcTx,
+        int btcTxHeight,
         List<Address> addresses
 
     ) {
         if (activations.isActive(RSKIP293)){
-            return getUTXOsSentToAddresses(context, btcTx, addresses);
+            int utxosHeight = getHeightForNewUtxos(activations, btcTxHeight);
+            return getUTXOsSentToAddresses(
+                context,
+                btcTx,
+                utxosHeight,
+                addresses
+            );
         } else {
             return BridgeUtilsLegacy.getUTXOsSentToAddress(
                 activations,
@@ -266,24 +334,47 @@ public final class BridgeUtils {
         }
     }
 
+
+    /**
+     * Before RSKIP643, new UTXOs are stored with height 0. From RSKIP643 on, they keep the
+     * height of the BTC block that includes the transaction creating them.
+     */
+    static int getHeightForNewUtxos(ActivationConfig.ForBlock activations, int btcTxHeight) {
+        if (!activations.isActive(RSKIP643)) {
+            return 0;
+        }
+        return btcTxHeight;
+    }
+
     /**
      * @param context
      * @param btcTx
+     * @param btcTxHeight
      * @param addresses
      * @return the list of UTXOs in the given btcTx sent to the given list of address
      */
-    private static List<UTXO> getUTXOsSentToAddresses(Context context, BtcTransaction btcTx, List<Address> addresses) {
+    private static List<UTXO> getUTXOsSentToAddresses(Context context, BtcTransaction btcTx, int btcTxHeight, List<Address> addresses) {
         Wallet wallet = BridgeUtils.createWatchedBtcWalletFromAddresses(context, addresses);
-        return btcTx.getWalletOutputs(wallet).stream().map(
-            txOutput -> new UTXO(
+        return getUtxosSentToWallet(btcTx, wallet, btcTxHeight);
+    }
+
+    /**
+     * @param btcTx
+     * @param wallet
+     * @param btcTxHeight
+     * @return the list of UTXOs in the given btcTx sent to the given wallet
+     */
+    public static List<UTXO> getUtxosSentToWallet(BtcTransaction btcTx, Wallet wallet, int btcTxHeight) {
+        return btcTx.getWalletOutputs(wallet).stream()
+            .map(output -> new UTXO(
                 btcTx.getHash(),
-                txOutput.getIndex(),
-                txOutput.getValue(),
-                0,
+                output.getIndex(),
+                output.getValue(),
+                btcTxHeight,
                 btcTx.isCoinBase(),
-                txOutput.getScriptPubKey()
-            )
-        ).collect(Collectors.toList());
+                output.getScriptPubKey()
+            ))
+            .toList();
     }
 
     /**
@@ -482,48 +573,51 @@ public final class BridgeUtils {
         return authorizer.isAuthorized(rskTx, signatureCache);
     }
 
-    public static boolean validateHeightAndConfirmations(int height, int btcBestChainHeight, int acceptableConfirmationsAmount, Sha256Hash btcTxHash) throws Exception {
+    public static void validateHeightAndConfirmations(int height, int btcBestChainHeight, BridgeConstants bridgeConstants, Sha256Hash btcTxHash) {
         // Check there are at least N blocks on top of the supplied height
         if (height < 0) {
-            throw new Exception("Height can't be lower than 0");
+            throw new VerificationException("Height can't be lower than 0");
         }
+        int acceptableConfirmationsAmount = bridgeConstants.getBtc2RskMinimumAcceptableConfirmations();
         int confirmations = btcBestChainHeight - height + 1;
         if (confirmations < acceptableConfirmationsAmount) {
             logger.warn(
-                    "Btc Tx {} at least {} confirmations are required, but there are only {} confirmations",
-                    btcTxHash,
-                    acceptableConfirmationsAmount,
-                    confirmations
+                "[validateHeightAndConfirmations] Btc Tx {} at least {} confirmations are required, but there are only {} confirmations",
+                btcTxHash,
+                acceptableConfirmationsAmount,
+                confirmations
             );
-            return false;
+            throw new VerificationException("Not enough confirmations");
         }
-        return true;
     }
 
-    public static Sha256Hash calculateMerkleRoot(NetworkParameters networkParameters, byte[] pmtSerialized, Sha256Hash btcTxHash) throws VerificationException{
+    public static Optional<Sha256Hash> calculateMerkleRoot(NetworkParameters networkParameters, byte[] pmtSerialized, Sha256Hash btcTxHash) throws VerificationException{
         PartialMerkleTree pmt = new PartialMerkleTree(networkParameters, pmtSerialized, 0);
         List<Sha256Hash> hashesInPmt = new ArrayList<>();
         Sha256Hash merkleRoot = pmt.getTxnHashAndMerkleRoot(hashesInPmt);
         if (!hashesInPmt.contains(btcTxHash)) {
-            logger.warn("Supplied Btc Tx {} is not in the supplied partial merkle tree", btcTxHash);
-            return null;
+            logger.warn("[calculateMerkleRoot] Supplied Btc Tx {} is not in the supplied partial merkle tree", btcTxHash);
+            return Optional.empty();
         }
-        return merkleRoot;
+        return Optional.of(merkleRoot);
     }
 
-    public static void validateInputsCount(byte[] btcTxSerialized, boolean isActiveRskip) throws VerificationException.EmptyInputsOrOutputs {
-        if (BtcTransactionFormatUtils.getInputsCount(btcTxSerialized) == 0) {
-            if (isActiveRskip) {
-                if (BtcTransactionFormatUtils.getInputsCountForSegwit(btcTxSerialized) == 0) {
-                    logger.warn("Provided btc segwit tx has no inputs");
-                    // this is the exception thrown by co.rsk.bitcoinj.core.BtcTransaction#verify when there are no inputs.
-                    throw new VerificationException.EmptyInputsOrOutputs();
-                }
-            } else {
-                logger.warn("Provided btc tx has no inputs ");
-                // this is the exception thrown by co.rsk.bitcoinj.core.BtcTransaction#verify when there are no inputs.
-                throw new VerificationException.EmptyInputsOrOutputs();
-            }
+    public static void validateInputsCount(byte[] btcTxSerialized, ActivationConfig.ForBlock activations) throws VerificationException.EmptyInputsOrOutputs {
+        if (BtcTransactionFormatUtils.getInputsCount(btcTxSerialized) != 0) {
+            logger.debug("[validateInputsCount] Btc tx has at least one input");
+            return;
+        }
+
+        if (!activations.isActive(ConsensusRule.RSKIP143)) {
+            logger.warn("[validateInputsCount] Provided btc tx has no inputs ");
+            // this is the exception thrown by co.rsk.bitcoinj.core.BtcTransaction#verify when there are no inputs.
+            throw new VerificationException.EmptyInputsOrOutputs();
+        }
+
+        if (BtcTransactionFormatUtils.getInputsCountForSegwit(btcTxSerialized) == 0) {
+            logger.warn("[validateInputsCount] Provided btc segwit tx has no inputs");
+            // this is the exception thrown by co.rsk.bitcoinj.core.BtcTransaction#verify when there are no inputs.
+            throw new VerificationException.EmptyInputsOrOutputs();
         }
     }
 
@@ -630,7 +724,7 @@ public final class BridgeUtils {
         final int INPUT_MULTIPLIER = 2;
         final int OUTPUT_MULTIPLIER = 2;
 
-        return calculatePegoutTxSize(
+        return simulatePegoutTxSize(
             activations,
             federation,
             INPUT_MULTIPLIER,
@@ -638,68 +732,91 @@ public final class BridgeUtils {
         );
     }
 
-    public static int calculatePegoutTxSize(ActivationConfig.ForBlock activations, Federation federation, int inputsCount, int outputsCount) {
-
+    public static int simulatePegoutTxSize(
+        ActivationConfig.ForBlock activations, 
+        Federation federation, 
+        int inputsCount, 
+        int outputsCount
+    ) {
         if (inputsCount < 1 || outputsCount < 1) {
-            throw new IllegalArgumentException("Inputs or outputs should be more than 1");
+            throw new IllegalArgumentException("Inputs and outputs should be at least 1");
         }
 
-        if (!activations.isActive(ConsensusRule.RSKIP271)) {
-            return BridgeUtilsLegacy.calculatePegoutTxSize(activations, federation, inputsCount, outputsCount);
+        if (!activations.isActive(ConsensusRule.RSKIP378)) {
+            return BridgeUtilsLegacy.simulatePegoutTxSize(activations, federation, inputsCount, outputsCount);
         }
 
-        boolean isSegwit = federation.getFormatVersion() == FederationFormatVersion.P2SH_P2WSH_ERP_FEDERATION.getFormatVersion();
-
-        return isSegwit
-            ? calculateSegwitTxSize(federation, inputsCount, outputsCount)
-            : calculateLegacyTxSize(federation, inputsCount, outputsCount);
+        return simulateSegwitPegoutVSize(federation, inputsCount, outputsCount);
     }
 
-    private static int calculateLegacyTxSize(Federation federation, int inputsCount, int outputsCount) {
+    private static int simulateSegwitPegoutVSize(Federation federation, int inputsCount, int outputsCount) {
         BtcTransaction tx = new BtcTransaction(federation.getBtcParams());
 
+        // add representative inputs to simulate calculation
+        Sha256Hash prevTxHash = Sha256Hash.ZERO_HASH;
+        int outputIndex = 0;
+        int segwitCompatibleScriptSigSize = 36;
+        Script segwitCompatibleScriptSig = new Script(new byte[segwitCompatibleScriptSigSize]);
         for (int i = 0; i < inputsCount; i++) {
-            tx.addInput(Sha256Hash.ZERO_HASH, 0, federation.getRedeemScript());
+            tx.addInput(prevTxHash, outputIndex, segwitCompatibleScriptSig);
         }
-
+        // add representative outputs to simulate calculation
         for (int i = 0; i < outputsCount; i++) {
             tx.addOutput(Coin.ZERO, federation.getAddress());
         }
 
-        int baseSize = calculateTxBaseSize(tx, inputsCount, false);
-        int signingSize = getSigningSize(federation.getNumberOfSignaturesRequired(), inputsCount);
-        return baseSize + signingSize;
+        return estimateUnsignedSegwitTxVSize(tx, federation);
     }
 
-    private static int calculateSegwitTxSize(Federation federation, int inputsCount, int outputsCount) {
-        BtcTransaction tx = new BtcTransaction(federation.getBtcParams());
-
-        for (int i = 0; i < outputsCount; i++) {
-            tx.addOutput(Coin.ZERO, federation.getAddress());
-        }
-
-        int baseSize = calculateTxBaseSize(tx, inputsCount, true);
-        int signingSize = getSigningSize(federation.getNumberOfSignaturesRequired(), inputsCount);
-        int totalSize = baseSize + signingSize + (inputsCount * federation.getRedeemScript().getProgram().length);
-        // As described in BIP141
-        int txWeight = totalSize + (3 * baseSize);
+    public static int estimateUnsignedSegwitTxVSize(BtcTransaction tx, Federation federation) {
+        int txWeight = estimateUnsignedSegwitTxWeight(tx, federation);
         return txWeight / 4;
     }
 
-    private static int getSigningSize(int numberOfSignaturesRequired, int inputsCount) {
-        int signatureSize = 72;
-        return numberOfSignaturesRequired * inputsCount * signatureSize;
+    private static int estimateUnsignedSegwitTxWeight(BtcTransaction tx, Federation federation) {
+        int inputsCount = tx.getInputs().size();
+        int signingSizePerInput = estimateSigningSizePerInput(federation);
+        int witnessData = inputsCount * signingSizePerInput;
+
+        int baseSize = BitcoinUtils.getTransactionWithoutWitness(tx).bitcoinSerialize().length;
+        int totalSize = baseSize + witnessData;
+        // As described in BIP141
+        return totalSize + (3 * baseSize);
     }
 
-    private static int calculateTxBaseSize(BtcTransaction tx, int inputsCount, boolean isSegwit) {
-        int baseSize = tx.bitcoinSerialize().length;
+    private static int estimateSigningSizePerInput(Federation federation) {
+        int numberOfSignaturesRequired = federation.getNumberOfSignaturesRequired();
+        // the following stack will be pushed in each input:
+        // [stack item count]
+        // [OP_0]
+        // [signature 1]
+        // ...
+        // [signature N]
+        // [OP_NOTIF]
+        // [redeem script]
+        // witness stack per input (BIP144): item-count varint, then length-prefixed byte vectors.
+        // 1B empty (OP_CHECKMULTISIG) + N sig pushes + 1B empty (OP_NOTIF selector) + redeemScript push,
+        // so "op0"/"opNotif" are the empty elements' roles in script exec
 
-        if (isSegwit) {
-            final int SEGWIT_COMPATIBLE_SCRIPT_SIG_SIZE = 36;
-            baseSize += inputsCount * SEGWIT_COMPATIBLE_SCRIPT_SIG_SIZE;
-        }
+        long stackItemCount = 1L + numberOfSignaturesRequired + 1L + 1L; // OP_0 + N sigs pushes + OP_NOTIF + rs push
+        int stackItemCountSize = new VarInt(stackItemCount).getSizeInBytes();
 
-        return baseSize;
+        int op0Size = 1; // empty element = single 0x00 length prefix
+
+        int signatureLength = 73; // 73b is the upper bound signature length -without low S, r and s each up to 33 bytes-
+        int signaturePushPrefixSize = new VarInt(signatureLength).getSizeInBytes();
+        int signaturePushSize = signaturePushPrefixSize + signatureLength;
+
+        int opNotifSize = 1; // empty element = single 0x00 length prefix
+
+        int redeemScriptLength = federation.getRedeemScript().getProgram().length;
+        int redeemScriptPushPrefixSize = new VarInt(redeemScriptLength).getSizeInBytes();
+        int redeemScriptPushSize = redeemScriptPushPrefixSize + redeemScriptLength;
+
+        return stackItemCountSize
+            + op0Size
+            + (signaturePushSize * numberOfSignaturesRequired)
+            + opNotifSize
+            + redeemScriptPushSize;
     }
-
 }

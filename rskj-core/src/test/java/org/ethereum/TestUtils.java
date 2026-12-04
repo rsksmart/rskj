@@ -19,11 +19,24 @@
 
 package org.ethereum;
 
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.when;
-
 import co.rsk.core.RskAddress;
 import co.rsk.crypto.Keccak256;
+import java.io.File;
+import java.lang.reflect.Field;
+import java.math.BigInteger;
+import java.net.InetAddress;
+import java.net.UnknownHostException;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.security.SecureRandom;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.Random;
+import javax.annotation.Nonnull;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.commons.lang3.reflect.FieldUtils;
 import org.bouncycastle.util.encoders.Hex;
@@ -36,17 +49,6 @@ import org.ethereum.vm.DataWord;
 import org.junit.jupiter.api.Assertions;
 import org.mapdb.DB;
 import org.mapdb.DBMaker;
-
-import javax.annotation.Nonnull;
-import java.io.File;
-import java.lang.reflect.Field;
-import java.math.BigInteger;
-import java.net.InetAddress;
-import java.net.UnknownHostException;
-import java.nio.ByteBuffer;
-import java.nio.ByteOrder;
-import java.security.SecureRandom;
-import java.util.*;
 
 
 public final class TestUtils {
@@ -209,11 +211,11 @@ public final class TestUtils {
     }
 
     private static class WhiteboxException extends RuntimeException {
-        public WhiteboxException(String message) {
+        WhiteboxException(String message) {
             super(message);
         }
 
-        public WhiteboxException(String message, Throwable cause) {
+        WhiteboxException(String message, Throwable cause) {
             super(message, cause);
         }
     }
@@ -278,12 +280,6 @@ public final class TestUtils {
         }
     }
 
-    public static RskAddress mockAddress(String addr) {
-        RskAddress mock = mock(RskAddress.class);
-        when(mock.getBytes()).thenReturn(Hex.decode(addr));
-        return mock;
-    }
-
     public static String bigIntegerToHex(BigInteger value) {
         return ByteUtil.toHexString(ByteUtil.bigIntegerToBytes(value));
     }
@@ -309,5 +305,21 @@ public final class TestUtils {
         System.arraycopy(data, 0, copiedData, 32 - data.length, dlen);
 
         return copiedData;
+    }
+
+    /**
+     * The rskj-core module directory. Walks up from the working directory, so it works both from Gradle (which runs
+     * tests in rskj-core) and from an IDE that runs them from the repository root.
+     */
+    public static Path moduleRoot() {
+        for (Path dir = Paths.get("").toAbsolutePath(); dir != null; dir = dir.getParent()) {
+            if (Files.isRegularFile(dir.resolve("rskj-core/src/main/resources/reference.conf"))) {
+                return dir.resolve("rskj-core");
+            }
+            if (Files.isRegularFile(dir.resolve("src/main/resources/reference.conf"))) {
+                return dir;
+            }
+        }
+        throw new IllegalStateException("Could not find the rskj-core module above " + Paths.get("").toAbsolutePath());
     }
 }

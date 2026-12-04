@@ -17,11 +17,11 @@
  */
 package co.rsk.peg;
 
-import static co.rsk.peg.BridgeUtils.calculatePegoutTxSize;
-import static co.rsk.peg.BridgeUtils.getRegularPegoutTxSize;
+import static co.rsk.peg.BridgeUtils.*;
 import static co.rsk.peg.PegUtils.*;
 import static co.rsk.peg.bitcoin.BitcoinUtils.BTC_TX_VERSION_2;
 import static co.rsk.peg.bitcoin.BitcoinUtils.*;
+import static co.rsk.peg.bitcoin.UtxoUtils.copyWithBlockHeight;
 import static co.rsk.peg.bitcoin.UtxoUtils.extractOutpointValues;
 import static java.util.Objects.isNull;
 import static org.ethereum.config.blockchain.upgrades.ConsensusRule.*;
@@ -36,13 +36,12 @@ import co.rsk.peg.bitcoin.*;
 import co.rsk.peg.constants.BridgeConstants;
 import co.rsk.core.RskAddress;
 import co.rsk.crypto.Keccak256;
-import co.rsk.panic.PanicProcessor;
 import co.rsk.peg.btcLockSender.BtcLockSender.TxSenderAddressType;
 import co.rsk.peg.btcLockSender.BtcLockSenderProvider;
 import co.rsk.peg.federation.*;
 import co.rsk.peg.feeperkb.FeePerKbSupport;
 import co.rsk.peg.flyover.FlyoverFederationInformation;
-import co.rsk.peg.flyover.FlyoverTxResponseCodes;
+import co.rsk.peg.flyover.FlyoverTxResponseCode;
 import co.rsk.peg.lockingcap.LockingCapIllegalArgumentException;
 import co.rsk.peg.lockingcap.LockingCapSupport;
 import co.rsk.peg.pegin.*;
@@ -78,10 +77,6 @@ import org.ethereum.vm.program.invoke.TransferInvoke;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-/**
- * Helper class to move funds from btc to rsk and rsk to btc
- * @author Oscar Guindzberg
- */
 public class BridgeSupport {
     public static final RskAddress BURN_ADDRESS = new RskAddress("FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF");
 
@@ -93,18 +88,11 @@ public class BridgeSupport {
     public static final Integer BTC_TRANSACTION_CONFIRMATION_BLOCK_TOO_OLD_ERROR_CODE = -4;
     public static final Integer BTC_TRANSACTION_CONFIRMATION_INVALID_MERKLE_BRANCH_ERROR_CODE = -5;
 
-    public static final Integer RECEIVE_HEADER_CALLED_TOO_SOON = -1;
-    public static final Integer RECEIVE_HEADER_BLOCK_TOO_OLD = -2;
-    public static final Integer RECEIVE_HEADER_CANT_FOUND_PREVIOUS_BLOCK = -3;
-    public static final Integer RECEIVE_HEADER_BLOCK_PREVIOUSLY_SAVED = -4;
-    public static final Integer RECEIVE_HEADER_UNEXPECTED_EXCEPTION = -99;
-
     // Enough depth to be able to search backwards one month worth of blocks
     // (6 blocks/hour, 24 hours/day, 30 days/month)
     public static final Integer BTC_TRANSACTION_CONFIRMATION_MAX_DEPTH = 4320;
 
     private static final Logger logger = LoggerFactory.getLogger(BridgeSupport.class);
-    private static final PanicProcessor panicProcessor = new PanicProcessor();
 
     private final BridgeConstants bridgeConstants;
     private final NetworkParameters networkParameters;
@@ -230,32 +218,32 @@ public class BridgeSupport {
         this.ensureBtcBlockChain();
 
         if (btcBlockStore.get(header.getHash()) != null) {
-            return RECEIVE_HEADER_BLOCK_PREVIOUSLY_SAVED;
+            return ReceiveHeaderResponseCode.BLOCK_PREVIOUSLY_SAVED.getCode();
         }
 
-        long diffTimeStamp = bridgeConstants.getMinSecondsBetweenCallsToReceiveHeader();
+        long minSecondsBetweenCallsToReceiveHeader = bridgeConstants.getMinSecondsBetweenCallsToReceiveHeader();
+        long currentTimestampInSeconds = rskExecutionBlock.getTimestamp();
+        Optional<Long> optionalLastTimestamp = provider.getReceiveHeadersLastTimestampInSeconds();
 
-        long currentTimeStamp = rskExecutionBlock.getTimestamp(); //in seconds
-        Optional<Long> optionalLastTimeStamp = provider.getReceiveHeadersLastTimestamp();
-        if (optionalLastTimeStamp.isPresent() && (currentTimeStamp - optionalLastTimeStamp.get() < diffTimeStamp)) {
-            logger.warn("Receive header last TimeStamp less than {} milliseconds", diffTimeStamp);
-            return RECEIVE_HEADER_CALLED_TOO_SOON;
+        if (optionalLastTimestamp.isPresent() && (currentTimestampInSeconds - optionalLastTimestamp.get() < minSecondsBetweenCallsToReceiveHeader)) {
+            logger.warn("[receiveHeader] Receive header last timestamp less than {} seconds", minSecondsBetweenCallsToReceiveHeader);
+            return ReceiveHeaderResponseCode.CALLED_TOO_SOON.getCode();
         }
 
         //Depth
         StoredBlock previousBlock = btcBlockStore.get(header.getPrevBlockHash());
         if (previousBlock == null) {
-            return RECEIVE_HEADER_CANT_FOUND_PREVIOUS_BLOCK;
+            return ReceiveHeaderResponseCode.CANNOT_FIND_PREVIOUS_BLOCK.getCode();
         }
 
         // height of best chain - height of current header block greater than maximum depth accepted
         if ((getBtcBlockchainBestChainHeight() - (previousBlock.getHeight() + 1)) > bridgeConstants.getMaxDepthBlockchainAccepted()) {
-            return RECEIVE_HEADER_BLOCK_TOO_OLD;
+            return ReceiveHeaderResponseCode.BLOCK_TOO_OLD.getCode();
         }
 
         if (cannotProcessNextBlock(previousBlock)) {
             logger.warn("[receiveHeader] Header {} has too much work to be processed", header.getHash());
-            return RECEIVE_HEADER_UNEXPECTED_EXCEPTION;
+            return ReceiveHeaderResponseCode.UNEXPECTED_EXCEPTION.getCode();
         }
 
         try {
@@ -263,11 +251,12 @@ public class BridgeSupport {
         } catch (Exception e) {
             // If we try to add an orphan header bitcoinj throws an exception
             // This catches that case and any other exception that may be thrown
-            logger.warn("Exception adding btc header {}", header.getHash(), e);
-            return RECEIVE_HEADER_UNEXPECTED_EXCEPTION;
+            logger.warn("[receiveHeader] Exception adding btc header {}", header.getHash(), e);
+            return ReceiveHeaderResponseCode.UNEXPECTED_EXCEPTION.getCode();
         }
-        provider.setReceiveHeadersLastTimestamp(currentTimeStamp);
-        return 0;
+        provider.setReceiveHeadersLastTimestampInSeconds(currentTimestampInSeconds);
+
+        return ReceiveHeaderResponseCode.SUCCESSFUL.getCode();
     }
 
     private boolean cannotProcessNextBlock(StoredBlock previousBlock) {
@@ -289,7 +278,7 @@ public class BridgeSupport {
         Federation federation = getActiveFederation();
         List<UTXO> utxos = federationSupport.getActiveFederationBtcUTXOs();
 
-        return BridgeUtils.getFederationSpendWallet(
+        return getFederationSpendWallet(
             btcContext,
             federation,
             utxos,
@@ -324,7 +313,7 @@ public class BridgeSupport {
         }
 
         logger.debug("[getRetiringFederationWallet] Fetching retiring federation spend wallet");
-        Wallet federationWallet = BridgeUtils.getFederationSpendWallet(
+        Wallet federationWallet = getFederationSpendWallet(
             btcContext,
             federation.get(),
             utxos,
@@ -342,7 +331,7 @@ public class BridgeSupport {
      *
      */
     public Wallet getUTXOBasedWalletForLiveFederations(List<UTXO> utxos, boolean isFlyoverCompatible) {
-        return BridgeUtils.getFederationsSpendWallet(
+        return getFederationsSpendWallet(
             btcContext,
             federationSupport.getLiveFederations(),
             utxos,
@@ -356,11 +345,11 @@ public class BridgeSupport {
      * @return A no spend BTC wallet for the currently live federation(s)
      *
      */
-    public Wallet getNoSpendWalletForLiveFederations(boolean isFlyoverCompatible) {
-        return BridgeUtils.getFederationsNoSpendWallet(
+    private Wallet getNoSpendWalletForLiveFederations() {
+        return getFederationsNoSpendWallet(
             btcContext,
             federationSupport.getLiveFederations(),
-            isFlyoverCompatible,
+            false,
             provider
         );
     }
@@ -392,18 +381,22 @@ public class BridgeSupport {
                 throw new RegisterBtcTransactionException("Transaction already processed");
             }
 
-            // Validations for register
-            if (!validationsForRegisterBtcTransaction(btcTxHash, height, pmtSerialized, btcTxSerialized)) {
-                throw new RegisterBtcTransactionException("Could not validate transaction");
-            }
+            validateBtcTxRegistration(btcTxHash, height, pmtSerialized, btcTxSerialized);
 
             BtcTransaction btcTx = new BtcTransaction(networkParameters, btcTxSerialized);
             btcTx.verify();
-            logger.debug("[registerBtcTransaction][rsk tx {}] Btc tx hash without witness {}", rskTxHash, btcTx.getHash(false));
+
+            Sha256Hash btcTxId = btcTx.getHash(false);
+            logger.debug("[registerBtcTransaction][rsk tx {}] Btc tx hash without witness {}", rskTxHash, btcTxId);
 
             // Check again that the tx was not already processed but making sure to use the txid (no witness)
-            if (isAlreadyBtcTxHashProcessed(btcTx.getHash(false))) {
+            if (isAlreadyBtcTxHashProcessed(btcTxId)) {
                 throw new RegisterBtcTransactionException("Transaction already processed");
+            }
+
+            if (shouldUseFederationsPendingBtcUTXOs(btcTxId) && !isTheSvpFundTxHashUnsigned(provider, btcTxId)) {
+                registerNewUTXOsByTxIdAndMarkTxHashAsProcessed(btcTxId, height);
+                return;
             }
 
             FederationContext federationContext = federationSupport.getFederationContext();
@@ -419,9 +412,9 @@ public class BridgeSupport {
             logger.info("[registerBtcTransaction][btctx: {}] This is a {} transaction type", btcTx.getHash(), pegTxType);
             switch (pegTxType) {
                 case PEGIN -> registerPegIn(btcTx, rskTxHash, height);
-                case PEGOUT_OR_MIGRATION -> registerNewUtxos(btcTx);
-                case SVP_FUND_TX -> registerSvpFundTx(btcTx);
-                case SVP_SPEND_TX -> registerSvpSpendTx(btcTx);
+                case PEGOUT_OR_MIGRATION -> registerNewUTXOsAndMarkTxAsProcessed(btcTx, height);
+                case SVP_FUND_TX -> registerSvpFundTx(btcTx, height);
+                case SVP_SPEND_TX -> registerSvpSpendTx(btcTx, height);
                 case UNKNOWN -> logger.warn("[registerBtcTransaction] Unknown peg tx type won't be registered.");
             }
         } catch (RegisterBtcTransactionException e) {
@@ -434,19 +427,67 @@ public class BridgeSupport {
         }
     }
 
-    private void registerSvpFundTx(BtcTransaction btcTx) throws IOException {
-        registerNewUtxos(btcTx); // Need to register the change UTXO
+    private boolean shouldUseFederationsPendingBtcUTXOs(Sha256Hash btcTxId) {
+        return activations.isActive(RSKIP643) && federationSupport.hasFederationsPendingBtcUTXOs(btcTxId);
+    }
+
+    public void registerPegoutTransaction(
+        Sha256Hash btcTxHash,
+        int height,
+        byte[] pmtSerialized
+    ) throws IOException, BlockStoreException, BridgeIllegalArgumentException {
+        Context.propagate(btcContext);
+        try {
+            if (!federationSupport.hasFederationsPendingBtcUTXOs(btcTxHash)) {
+                throw new RegisterBtcTransactionException("Transaction has no pending UTXOs to register");
+            }
+
+            // The SVP fund tx has to be registered through registerBtcTransaction while the SVP is ongoing,
+            // since the full SVP tx is needed to build the SVP spend tx.
+            if (isTheSvpFundTxHashUnsigned(provider, btcTxHash)) {
+                throw new RegisterBtcTransactionException("Transaction is the SVP fund tx");
+            }
+
+            if (isAlreadyBtcTxHashProcessed(btcTxHash)) {
+                throw new RegisterBtcTransactionException("Transaction already processed");
+            }
+
+            validatePegoutTxRegistration(btcTxHash, height, pmtSerialized);
+
+            registerNewUTXOsByTxIdAndMarkTxHashAsProcessed(btcTxHash, height);
+        } catch (RegisterBtcTransactionException e) {
+            logger.warn(
+                "[registerPegoutTransaction] Could not register Btc tx {}. Message: {}",
+                btcTxHash,
+                e.getMessage()
+            );
+        }
+    }
+
+    private void registerNewUTXOsByTxIdAndMarkTxHashAsProcessed(Sha256Hash btcTxHash, int height) throws IOException {
+        logger.debug("[registerNewUTXOsByTxIdAndMarkTxHashAsProcessed] Btc tx hash without witness {} at height {}", btcTxHash, height);
+        registerNewUTXOsByTxId(btcTxHash, height);
+        markBtcTxHashAsProcessed(btcTxHash);
+    }
+
+    private void registerSvpFundTx(BtcTransaction btcTx, int btcTxHeight) throws IOException {
+        Sha256Hash btcTxId = btcTx.getHash(false);
+        if (shouldUseFederationsPendingBtcUTXOs(btcTxId)) {
+            registerNewUTXOsByTxIdAndMarkTxHashAsProcessed(btcTxId, btcTxHeight);
+        } else {
+            registerNewUTXOsAndMarkTxAsProcessed(btcTx, btcTxHeight);
+        }
 
         // If the SVP validation period is over, SVP related values should be cleared in the next call to updateCollections
-        // In that case, the fundTx will be identified as a regular peg-out tx and processed via #registerPegoutOrMigration
+        // In that case, the fundTx will be identified as a regular peg-out tx and processed via #registerPegoutTransaction
         // This covers the case when the fundTx is registered between the validation period end and the next call to updateCollections
         if (isSvpOngoing()) {
             updateSvpFundTransactionValues(btcTx);
         }
     }
 
-    private void registerSvpSpendTx(BtcTransaction btcTx) throws IOException {
-        registerNewUtxos(btcTx);
+    private void registerSvpSpendTx(BtcTransaction btcTx, int btcTxHeight) throws IOException {
+        registerNewUTXOsAndMarkTxAsProcessed(btcTx, btcTxHeight);
         provider.clearSvpSpendTxHashUnsigned();
 
         logger.info("[registerSvpSpendTx] Going to commit the proposed federation.");
@@ -496,7 +537,7 @@ public class BridgeSupport {
             activations
         );
         Coin minimumPeginTxValue = bridgeConstants.getMinimumPeginTxValue(activations);
-        Wallet fedWallet = getNoSpendWalletForLiveFederations(false);
+        Wallet fedWallet = getNoSpendWalletForLiveFederations();
         PeginEvaluationResult peginEvaluationResult = PegUtils.evaluatePegin(
             btcTx,
             peginInformation,
@@ -510,7 +551,12 @@ public class BridgeSupport {
         switch (peginProcessAction) {
             case REGISTER -> {
                 logger.debug("[{}] Peg-in is valid, going to register", METHOD_NAME);
-                executePegIn(btcTx, peginInformation, totalAmount);
+                executePegIn(
+                    btcTx,
+                    peginInformation,
+                    totalAmount,
+                    height
+                );
             }
             case REFUND -> handleRefundablePegin(btcTx, rskTxHash, peginEvaluationResult, peginInformation.getBtcRefundAddress());
             case NO_REFUND -> handleNonRefundablePegin(btcTx, peginInformation.getProtocolVersion(), peginEvaluationResult);
@@ -656,7 +702,7 @@ public class BridgeSupport {
         Address senderBtcAddress = peginInformation.getSenderBtcAddress();
         TxSenderAddressType senderBtcAddressType = peginInformation.getSenderBtcAddressType();
 
-        if (!BridgeUtils.txIsProcessableInLegacyVersion(senderBtcAddressType, activations)) {
+        if (!txIsProcessableInLegacyVersion(senderBtcAddressType, activations)) {
             logger.warn("[processPeginVersionLegacy] [btcTx:{}] Could not get BtcLockSender from Btc tx", btcTx.getHash());
 
             if (activations.isActive(ConsensusRule.RSKIP181)) {
@@ -668,7 +714,12 @@ public class BridgeSupport {
 
         // Confirm we should process this lock
         if (shouldProcessPegInVersionLegacy(senderBtcAddressType, btcTx, senderBtcAddress, totalAmount, height)) {
-            executePegIn(btcTx, peginInformation, totalAmount);
+            executePegIn(
+                btcTx,
+                peginInformation,
+                totalAmount,
+                0
+            );
         } else {
             if (activations.isActive(ConsensusRule.RSKIP181)) {
                 if (!isTxLockableForLegacyVersion(senderBtcAddressType, btcTx, senderBtcAddress)) {
@@ -695,7 +746,12 @@ public class BridgeSupport {
 
         // Confirm we should process this lock
         if (verifyLockDoesNotSurpassLockingCap(btcTx, totalAmount)) {
-            executePegIn(btcTx, peginInformation, totalAmount);
+            executePegIn(
+                btcTx,
+                peginInformation,
+                totalAmount,
+                0
+            );
         } else {
             logger.debug("[processPegInVersion1] Peg-in attempt surpasses locking cap. Amount attempted to lock: {}", totalAmount);
 
@@ -708,7 +764,7 @@ public class BridgeSupport {
         }
     }
 
-    private void executePegIn(BtcTransaction btcTx, PeginInformation peginInformation, Coin amount) throws IOException {
+    private void executePegIn(BtcTransaction btcTx, PeginInformation peginInformation, Coin amount, int btcTxHeight) throws IOException {
         RskAddress rskDestinationAddress = peginInformation.getRskDestinationAddress();
         Address senderBtcAddress = peginInformation.getSenderBtcAddress();
         TxSenderAddressType senderBtcAddressType = peginInformation.getSenderBtcAddressType();
@@ -733,7 +789,7 @@ public class BridgeSupport {
         }
 
         // Save UTXOs from the federation(s) only if we actually locked the funds
-        registerNewUtxos(btcTx);
+        registerNewUTXOsAndMarkTxAsProcessed(btcTx, btcTxHeight);
     }
 
     private void refundTxSender(
@@ -760,14 +816,19 @@ public class BridgeSupport {
 
     private void markTxAsProcessed(BtcTransaction btcTx) throws IOException {
         // Mark tx as processed on this block (and use the txid without the witness)
-        long rskHeight = rskExecutionBlock.getNumber();
-        provider.setHeightBtcTxhashAlreadyProcessed(btcTx.getHash(false), rskHeight);
+        Sha256Hash btcTxHash = btcTx.getHash(false);
+        markBtcTxHashAsProcessed(btcTxHash);
         logger.debug(
             "[markTxAsProcessed] Mark btc transaction {} (wtxid: {}) as processed at height {}",
-            btcTx.getHash(),
+            btcTxHash,
             btcTx.getHash(true),
-            rskHeight
+            rskExecutionBlock.getNumber()
         );
+    }
+
+    private void markBtcTxHashAsProcessed(Sha256Hash btcTxHash) throws IOException {
+        long rskHeight = rskExecutionBlock.getNumber();
+        provider.setHeightBtcTxhashAlreadyProcessed(btcTxHash, rskHeight);
     }
 
     private boolean shouldProcessPegInVersionLegacy(
@@ -831,45 +892,122 @@ public class BridgeSupport {
     so they can be used as inputs in future peg-out transactions.
     Finally, mark the btcTx as processed.
      */
-    private void registerNewUtxos(BtcTransaction btcTx) throws IOException {
-        // Outputs to the active federation
-        Wallet activeFederationWallet = getActiveFederationWallet(false);
-        List<TransactionOutput> outputsToTheActiveFederation = btcTx.getWalletOutputs(
-            activeFederationWallet
-        );
-        for (TransactionOutput output : outputsToTheActiveFederation) {
-            UTXO utxo = new UTXO(
-                btcTx.getHash(),
-                output.getIndex(),
-                output.getValue(),
-                0,
-                btcTx.isCoinBase(),
-                output.getScriptPubKey()
-            );
-            federationSupport.getActiveFederationBtcUTXOs().add(utxo);
-        }
-        logger.debug("[registerNewUtxos] Registered {} UTXOs sent to the active federation", outputsToTheActiveFederation.size());
+    private void registerNewUTXOsAndMarkTxAsProcessed(BtcTransaction btcTx, int btcTxHeight) throws IOException {
+        int heightForNewUtxos = getHeightForNewUtxos(activations, btcTxHeight);
 
-        // Outputs to the retiring federation (if any)
-        Optional<Wallet> retiringFederationWallet = getRetiringFederationWallet(false);
-        if (retiringFederationWallet.isPresent()) {
-            List<TransactionOutput> outputsToTheRetiringFederation = btcTx.getWalletOutputs(retiringFederationWallet.get());
-            for (TransactionOutput output : outputsToTheRetiringFederation) {
-                UTXO utxo = new UTXO(
-                    btcTx.getHash(),
-                    output.getIndex(),
-                    output.getValue(),
-                    0,
-                    btcTx.isCoinBase(),
-                    output.getScriptPubKey()
-                );
-                federationSupport.getRetiringFederationBtcUTXOs().add(utxo);
-            }
-            logger.debug("[registerNewUtxos] Registered {} UTXOs sent to the retiring federation", outputsToTheRetiringFederation.size());
-        }
+        Wallet activeFederationWallet = getActiveFederationWallet(false);
+        List<UTXO> utxosToTheActiveFederation = getUtxosSentToWallet(btcTx, activeFederationWallet, heightForNewUtxos);
+        registerUtxosToTheActiveFederation(btcTx.getHash(), utxosToTheActiveFederation);
+
+        List<UTXO> utxosToTheRetiringFederation = getRetiringFederationWallet(false)
+            .map(retiringFederationWallet -> getUtxosSentToWallet(btcTx, retiringFederationWallet, heightForNewUtxos))
+            .orElse(List.of());
+        registerUtxosToTheRetiringFederation(btcTx.getHash(), utxosToTheRetiringFederation);
 
         markTxAsProcessed(btcTx);
-        logger.info("[registerNewUtxos] BTC Tx {} (wtxid: {}) processed in RSK", btcTx.getHash(), btcTx.getHash(true));
+        logger.info("[registerNewUTXOsAndMarkTxAsProcessed] BTC Tx {} (wtxid: {}) processed in RSK", btcTx.getHash(), btcTx.getHash(true));
+    }
+
+    /*
+    Move the pending UTXOs created by the given release tx to the federation(s) they belong to,
+    so they can be used as inputs.
+     */
+    private void registerNewUTXOsByTxId(Sha256Hash btcTxId, int btcTxHeight) {
+        Script activeFederationScript = getActiveFederation().getP2SHScript();
+        Optional<Script> retiringFederationScript = getRetiringFederation().map(Federation::getP2SHScript);
+
+        List<UTXO> utxosToTheActiveFederation = new ArrayList<>();
+        List<UTXO> utxosToTheRetiringFederation = new ArrayList<>();
+        for (UTXO pendingUtxo : federationSupport.getFederationsPendingBtcUTXOs(btcTxId)) {
+            UTXO utxo = copyWithBlockHeight(pendingUtxo, btcTxHeight);
+            // checked first so a utxo is never registered to both federations when they share the same script
+            if (utxo.getScript().equals(activeFederationScript)) {
+                utxosToTheActiveFederation.add(utxo);
+            } else if (retiringFederationScript.filter(utxo.getScript()::equals).isPresent()) {
+                utxosToTheRetiringFederation.add(utxo);
+            } else {
+                logger.warn(
+                    "[registerNewUTXOsByTxId] Discarding utxo with index {} and value {} for btcTxId {}. Its script {} does not match any live federation",
+                    utxo.getIndex(),
+                    utxo.getValue(),
+                    btcTxId,
+                    utxo.getScript()
+                );
+            }
+        }
+
+        registerUtxosToTheActiveFederation(btcTxId, utxosToTheActiveFederation);
+        registerUtxosToTheRetiringFederation(btcTxId, utxosToTheRetiringFederation);
+        federationSupport.removeFederationsPendingBtcUTXOs(btcTxId);
+        logger.info("[registerNewUTXOsByTxId] Registered pending UTXOs for BTC Tx {}", btcTxId);
+    }
+
+    private void registerUtxosToTheActiveFederation(Sha256Hash btcTxId, List<UTXO> utxosToTheActiveFederation) {
+        // reading the federation utxos marks them to be saved, so skip it when there is nothing to add
+        if (utxosToTheActiveFederation.isEmpty()) {
+            return;
+        }
+
+        federationSupport.getActiveFederationBtcUTXOs().addAll(utxosToTheActiveFederation);
+        logUtxosRegistered(
+            btcTxId,
+            utxosToTheActiveFederation,
+            federationSupport.getActiveFederationAddress()
+        );
+        logger.debug("[registerUtxosToTheActiveFederation] Registered {} UTXOs sent to the active federation", utxosToTheActiveFederation.size());
+    }
+
+    private void registerUtxosToTheRetiringFederation(Sha256Hash btcTxId, List<UTXO> utxosToTheRetiringFederation) {
+        // reading the federation utxos marks them to be saved, so skip it when there is nothing to add
+        if (utxosToTheRetiringFederation.isEmpty()) {
+            return;
+        }
+        Address retiringFederationAddress = federationSupport.getRetiringFederationAddress()
+            .orElseThrow(() -> new IllegalStateException("UTXOs sent to the retiring federation exist without a retiring federation"));
+
+        federationSupport.getRetiringFederationBtcUTXOs().addAll(utxosToTheRetiringFederation);
+        logUtxosRegistered(
+            btcTxId,
+            utxosToTheRetiringFederation,
+            retiringFederationAddress
+        );
+        logger.debug("[registerUtxosToTheRetiringFederation] Registered {} UTXOs sent to the retiring federation", utxosToTheRetiringFederation.size());
+    }
+
+    private void logUtxosRegistered(Sha256Hash btcTxHash, List<UTXO> registeredUtxos, Address federationAddress) {
+        if (!activations.isActive(RSKIP643) || registeredUtxos.isEmpty()) {
+            return;
+        }
+
+        List<Coin> outputValuesInSatoshis = registeredUtxos.stream().map(UTXO::getValue).toList();
+        List<Long> outputIndexes = registeredUtxos.stream().map(UTXO::getIndex).toList();
+        eventLogger.logUtxosRegistered(
+            btcTxHash,
+            outputValuesInSatoshis,
+            outputIndexes,
+            federationAddress
+        );
+    }
+
+    private void logFlyoverUtxosRegistered(
+        Sha256Hash btcTxHash,
+        List<UTXO> registeredUtxos,
+        Address federationAddress,
+        Keccak256 flyoverDerivationHash
+    ) {
+        if (!activations.isActive(RSKIP643) || registeredUtxos.isEmpty()) {
+            return;
+        }
+
+        List<Coin> outputValuesInSatoshis = registeredUtxos.stream().map(UTXO::getValue).toList();
+        List<Long> outputIndexes = registeredUtxos.stream().map(UTXO::getIndex).toList();
+        eventLogger.logFlyoverUtxosRegistered(
+            btcTxHash,
+            outputValuesInSatoshis,
+            outputIndexes,
+            federationAddress,
+            flyoverDerivationHash
+        );
     }
 
     /**
@@ -891,7 +1029,7 @@ public class BridgeSupport {
         );
 
         // Peg-out from a smart contract not allowed since it's not possible to derive a BTC address from it
-        if (BridgeUtils.isContractTx(rskTx)) {
+        if (isContractTx(rskTx)) {
             logger.trace(
                 "[releaseBtc] Contract {} tried to release funds. Release is just allowed from EOA",
                 senderAddress
@@ -907,7 +1045,7 @@ public class BridgeSupport {
         }
 
         Context.propagate(btcContext);
-        Address btcDestinationAddress = BridgeUtils.recoverBtcAddressFromEthTransaction(rskTx, networkParameters);
+        Address btcDestinationAddress = recoverBtcAddressFromEthTransaction(rskTx, networkParameters);
         logger.debug("[releaseBtc] BTC destination address: {}", btcDestinationAddress);
 
         requestRelease(btcDestinationAddress, pegoutValueInWeis, rskTx);
@@ -1156,7 +1294,7 @@ public class BridgeSupport {
         ReleaseTransactionBuilder txBuilder = new ReleaseTransactionBuilder(
             btcContext.getParams(),
             activeFederationWallet,
-            activeFederation.getFormatVersion(),
+            activeFederation,
             activeFederation.getAddress(),
             getFeePerKb(),
             activations
@@ -1225,7 +1363,7 @@ public class BridgeSupport {
     }
 
     private Coin calculateSvpSpendTxFees(Federation proposedFederation) {
-        int svpSpendTransactionSize = calculatePegoutTxSize(activations, proposedFederation, 2, 1);
+        int svpSpendTransactionSize = simulatePegoutTxSize(activations, proposedFederation, 2, 1);
         long svpSpendTransactionBackedUpSize = svpSpendTransactionSize * 12L / 10L; // just to be sure the fees sent will be enough
 
         return feePerKbSupport.getFeePerKb()
@@ -1248,71 +1386,137 @@ public class BridgeSupport {
 
     private void processFundsMigration(Transaction rskTx) throws IOException {
         Optional<Wallet> retiringFederationWalletOptional = activations.isActive(RSKIP294) ?
-            getRetiringFederationWallet(true, bridgeConstants.getMaxInputsPerPegoutTransaction()) :
+            getRetiringFederationWallet(true, bridgeConstants.getMaxInputsPerMigrationTransaction(activations)) :
             getRetiringFederationWallet(true);
 
         if (retiringFederationWalletOptional.isEmpty()) {
             return;
         }
 
+        Keccak256 rskTxHash = rskTx.getHash();
         Wallet retiringFederationWallet = retiringFederationWalletOptional.get();
         List<UTXO> availableUTXOs = federationSupport.getRetiringFederationBtcUTXOs();
 
         if (federationSupport.isActiveFederationInMigrationAge() && hasMinimumFundsToMigrate(retiringFederationWallet)) {
-            migrateFunds(
-                rskTx.getHash(),
-                retiringFederationWallet,
-                availableUTXOs
-            );
+            processFundsMigrationInMigrationAge(rskTxHash, retiringFederationWallet, availableUTXOs);
         }
 
         if (federationSupport.isActiveFederationPastMigrationAge()) {
-            boolean hasBalance = retiringFederationWallet.getBalance().isGreaterThan(Coin.ZERO);
-            if (hasBalance) {
-                try {
-                    migrateFunds(
-                        rskTx.getHash(),
-                        retiringFederationWallet,
-                        availableUTXOs
-                    );
-                } catch (Exception e) {
-                    logger.error(
-                        "[processFundsMigration] Unable to complete retiring federation migration. Balance left: {} in {}",
-                        retiringFederationWallet.getBalance().toFriendlyString(),
-                        retiringFederationWallet.getWatchedAddresses()
-                    );
-                    panicProcessor.panic("updateCollection", "Unable to complete retiring federation migration.");
-                }
-            }
-
-            logger.info(
-                "[processFundsMigration] Retiring federation migration finished. Available UTXOs left: {}.",
-                availableUTXOs.size()
-            );
-            federationSupport.clearRetiredFederation();
+            processFundsMigrationPastMigrationAge(rskTxHash, retiringFederationWallet, availableUTXOs);
         }
     }
 
+    private void processFundsMigrationInMigrationAge(Keccak256 rskTxHash, Wallet retiringFederationWallet, List<UTXO> availableUTXOs) throws IOException {
+        ReleaseTransactionBuilder.BuildResult migrationTransactionResult = buildMigrationTransaction(rskTxHash, retiringFederationWallet);
+        boolean migrationTransactionCreated = isMigrationTransactionCreated(migrationTransactionResult);
+        if (migrationTransactionCreated) {
+            settleMigrationTransaction(migrationTransactionResult, rskTxHash, availableUTXOs);
+        }
+    }
+
+    private void processFundsMigrationPastMigrationAge(Keccak256 rskTxHash, Wallet retiringFederationWallet, List<UTXO> availableUTXOs) {
+        boolean migrationTransactionCreated = false;
+        boolean hasBalance = retiringFederationWallet.getBalance().isPositive();
+        if (!hasBalance) {
+            logger.info("[processFundsMigrationPastMigrationAge] Retiring federation wallet has no balance, clearing retiring federation");
+            clearRetiringFederation(availableUTXOs);
+            return;
+        }
+
+        try {
+            ReleaseTransactionBuilder.BuildResult migrationTransactionResult = buildMigrationTransaction(rskTxHash, retiringFederationWallet);
+            migrationTransactionCreated = isMigrationTransactionCreated(migrationTransactionResult);
+            if (migrationTransactionCreated) {
+                settleMigrationTransaction(migrationTransactionResult, rskTxHash, availableUTXOs);
+            }
+        } catch (Exception e) {
+            logger.error(
+                "[processFundsMigration] Unable to complete retiring federation migration. Balance left: {} in {}",
+                retiringFederationWallet.getBalance().toFriendlyString(),
+                retiringFederationWallet.getWatchedAddresses(),
+                e
+            );
+        }
+
+        if (shouldClearRetiredFederation(migrationTransactionCreated)) {
+            clearRetiringFederation(availableUTXOs);
+        }
+    }
+
+    private void clearRetiringFederation(List<UTXO> availableUTXOs) {
+        logger.info(
+            "[processFundsMigration] Retiring federation migration finished. Available UTXOs left: {}.",
+            availableUTXOs.size()
+        );
+        federationSupport.clearRetiredFederation();
+    }
+
+    /**
+     * Pre-RSKIP455 always clears once past migration age.
+     * Post-RSKIP455: clears only when a migration tx was not created (builder did not return SUCCESS).
+     * This could be due to only having dust UTXOs left to migrate. If the migration tx can't be created
+     * and migration age has passed, then just clear the retiring federation.
+     */
+    private boolean shouldClearRetiredFederation(boolean migrationTransactionCreated) {
+        if (!activations.isActive(RSKIP455)) {
+            return true;
+        }
+
+        return !migrationTransactionCreated;
+    }
+
+    /**
+     * Post RSKIP455, the Bridge does not try to migrate when the retiring federation has no funds.
+     * If only dust UTXOs are left, the migration transaction can't be built, and the retiring
+     * federation is cleared once past migration age.
+     * Pre RSKIP455, the balance must be above feePerKb/2.
+     */
     private boolean hasMinimumFundsToMigrate(Wallet retiringFederationWallet) {
+        if (activations.isActive(RSKIP455)) {
+            return retiringFederationWallet.getBalance().isPositive();
+        }
+
         // This value is set according to the average 500 bytes transaction size
         Coin minimumFundsToMigrate = getFeePerKb().divide(2);
         return retiringFederationWallet.getBalance().isGreaterThan(minimumFundsToMigrate);
     }
 
-    private void migrateFunds(
+    private ReleaseTransactionBuilder.BuildResult buildMigrationTransaction(
         Keccak256 rskTxHash,
-        Wallet retiringFederationWallet,
+        Wallet retiringFederationWallet
+    ) {
+        logRetiringFederationBalance(retiringFederationWallet.getBalance());
+        Address activeFederationAddress = getActiveFederationAddress();
+        ReleaseTransactionBuilder.BuildResult migrationTransactionResult = activations.isActive(RSKIP455) ?
+            createMigrationTransaction(retiringFederationWallet, activeFederationAddress) :
+            createMigrationTransactionLegacy(retiringFederationWallet, activeFederationAddress);
+
+        if (!isMigrationTransactionCreated(migrationTransactionResult)) {
+            logger.warn(
+                "[buildMigrationTransaction] Unable to create migration transaction for rskTxHash {}. Response code: {}",
+                rskTxHash,
+                migrationTransactionResult.responseCode()
+            );
+        }
+
+        return migrationTransactionResult;
+    }
+
+    private boolean isMigrationTransactionCreated(ReleaseTransactionBuilder.BuildResult migrationTransactionResult) {
+        return migrationTransactionResult.responseCode() == ReleaseTransactionBuilder.Response.SUCCESS;
+    }
+
+    private void settleMigrationTransaction(
+        ReleaseTransactionBuilder.BuildResult migrationTransactionResult,
+        Keccak256 rskTxHash,
         List<UTXO> utxosToUse
     ) throws IOException {
-        logRetiringFederationBalance(retiringFederationWallet.getBalance());
         PegoutsWaitingForConfirmations pegoutsWaitingForConfirmations = provider.getPegoutsWaitingForConfirmations();
-        Address activeFederationAddress = getActiveFederationAddress();
-        ReleaseTransactionBuilder.BuildResult migrationTransactionResult = createMigrationTransaction(retiringFederationWallet, activeFederationAddress);
         BtcTransaction migrationTransaction = migrationTransactionResult.btcTx();
         List<UTXO> selectedUTXOs = migrationTransactionResult.selectedUTXOs();
 
         logger.debug(
-            "[migrateFunds] consumed {} UTXOs.",
+            "[settleMigrationTransaction] consumed {} UTXOs.",
             selectedUTXOs.size()
         );
 
@@ -1326,7 +1530,7 @@ public class BridgeSupport {
     private void logRetiringFederationBalance(Coin retiringFederationBalance) {
         String retiringFederationBalanceInFriendlyFormat = retiringFederationBalance.toFriendlyString();
         logger.info(
-            "[migrateFunds] Retiring federation has funds to migrate: {}.",
+            "[logRetiringFederationBalance] Retiring federation has funds to migrate: {}.",
             retiringFederationBalanceInFriendlyFormat
         );
     }
@@ -1359,11 +1563,10 @@ public class BridgeSupport {
         }
 
         // Pegouts are attempted using the currently active federation.
-        int activeFederationFormatVersion = getActiveFederation().getFormatVersion();
         final ReleaseTransactionBuilder txBuilder = new ReleaseTransactionBuilder(
                 btcContext.getParams(),
                 activeFederationWallet,
-                activeFederationFormatVersion,
+                getActiveFederation(),
                 getActiveFederationAddress(),
                 getFeePerKb(),
                 activations
@@ -1379,9 +1582,24 @@ public class BridgeSupport {
     private void settleReleaseRequest(List<UTXO> utxosToUse, PegoutsWaitingForConfirmations pegoutsWaitingForConfirmations, BtcTransaction releaseTransaction, Keccak256 releaseCreationTxHash, Coin requestedAmount) {
         removeSpentUtxos(utxosToUse, releaseTransaction);
         addPegoutToPegoutsWaitingForConfirmations(pegoutsWaitingForConfirmations, releaseTransaction, releaseCreationTxHash);
-        savePegoutTxSigHash(releaseTransaction);
+        savePegoutTxInfo(releaseTransaction);
         logReleaseRequested(releaseCreationTxHash, releaseTransaction, requestedAmount);
         processReleaseTransactionInfo(releaseTransaction);
+    }
+
+    private void savePegoutTxInfo(BtcTransaction releaseTransaction) {
+        if (!activations.isActive(RSKIP643)) {
+            savePegoutTxSigHash(releaseTransaction);
+            return;
+        }
+
+        Wallet wallet = getNoSpendWalletForLiveFederations();
+        int btcTxHeight = 0;
+        List<UTXO> utxosSentToLiveFederations = getUtxosSentToWallet(releaseTransaction, wallet, btcTxHeight);
+        if (utxosSentToLiveFederations.isEmpty()) {
+            return;
+        }
+        federationSupport.storeFederationsPendingBtcUTXOs(releaseTransaction.getHash(), utxosSentToLiveFederations);
     }
 
     private void removeSpentUtxos(List<UTXO> utxosToUse, BtcTransaction releaseTx) {
@@ -1391,7 +1609,6 @@ public class BridgeSupport {
             ).toList();
 
         logger.debug("[removeSpentUtxos] Used {} UTXOs for this release", utxosToRemove.size());
-
         utxosToUse.removeAll(utxosToRemove);
     }
 
@@ -1478,11 +1695,11 @@ public class BridgeSupport {
                 return false;
             }
 
-            BtcTransaction generatedTransaction = result.btcTx();
+            BtcTransaction pegoutTransaction = result.btcTx();
             Keccak256 pegoutCreationTxHash = pegoutRequest.getRskTxHash();
-            settleReleaseRequest(utxosToUse, pegoutsWaitingForConfirmations, generatedTransaction, pegoutCreationTxHash, pegoutRequest.getAmount());
+            settleReleaseRequest(utxosToUse, pegoutsWaitingForConfirmations, pegoutTransaction, pegoutCreationTxHash, pegoutRequest.getAmount());
 
-            adjustBalancesIfChangeOutputWasDust(generatedTransaction, pegoutRequest.getAmount(), wallet);
+            adjustBalancesIfChangeOutputWasDust(pegoutTransaction, pegoutRequest.getAmount(), wallet);
 
             return true;
         });
@@ -1504,24 +1721,29 @@ public class BridgeSupport {
         }
 
         List<ReleaseRequestQueue.Entry> pegoutEntries = pegoutRequests.getEntries();
-        Coin totalPegoutValue = pegoutEntries
-            .stream()
-            .map(ReleaseRequestQueue.Entry::getAmount)
-            .reduce(Coin.ZERO, Coin::add);
-
-        if (wallet.getBalance().isLessThan(totalPegoutValue)) {
-            logger.warn("[processPegoutsInBatch] wallet balance {} is less than the totalPegoutValue {}", wallet.getBalance(), totalPegoutValue);
+        Coin totalPegoutRequestsValue = sumPegoutValues(pegoutEntries);
+        if (wallet.getBalance().isLessThan(totalPegoutRequestsValue)) {
+            logger.warn(
+                "[processPegoutsInBatch] Wallet balance {} is less than the total pegout requests value {}",
+                wallet.getBalance(),
+                totalPegoutRequestsValue
+            );
             return;
         }
 
         if (!pegoutEntries.isEmpty()) {
-            logger.info("[processPegoutsInBatch] going to create a batched pegout transaction for {} requests, total amount {}", pegoutEntries.size(), totalPegoutValue);
+            logger.info(
+                "[processPegoutsInBatch] Going to create a batched pegout transaction for {} requests, total amount {}",
+                pegoutEntries.size(),
+                totalPegoutRequestsValue
+            );
             ReleaseTransactionBuilder.BuildResult result = txBuilder.buildBatchedPegouts(pegoutEntries);
 
             while (pegoutEntries.size() > 1 && result.responseCode() == ReleaseTransactionBuilder.Response.EXCEED_MAX_TRANSACTION_SIZE) {
                 logger.info("[processPegoutsInBatch] Max size exceeded, going to divide {} requests in half", pegoutEntries.size());
                 int firstHalfSize = pegoutEntries.size() / 2;
                 pegoutEntries = pegoutEntries.subList(0, firstHalfSize);
+                logger.info("[processPegoutsInBatch] Trying to process {} requests", pegoutEntries.size());
                 result = txBuilder.buildBatchedPegouts(pegoutEntries);
             }
 
@@ -1529,35 +1751,52 @@ public class BridgeSupport {
                 logger.warn(
                     "Couldn't build a pegout BTC tx for {} pending requests (total amount: {}), Reason: {}",
                     pegoutRequests.getEntries().size(),
-                    totalPegoutValue,
-                    result.responseCode());
+                    totalPegoutRequestsValue,
+                    result.responseCode()
+                );
                 return;
             }
 
-            logger.info(
-                "[processPegoutsInBatch] pegouts processed with btcTx hash {} and response code {}",
-                result.btcTx().getHash(), result.responseCode());
-
             BtcTransaction batchPegoutTransaction = result.btcTx();
-            Keccak256 batchPegoutCreationTxHash = rskTx.getHash();
+            Sha256Hash batchPegoutTxHash = batchPegoutTransaction.getHash();
 
-            settleReleaseRequest(utxosToUse, pegoutsWaitingForConfirmations, batchPegoutTransaction, batchPegoutCreationTxHash, totalPegoutValue);
+            Coin batchedPegoutRequestsValue = sumPegoutValues(pegoutEntries);
+            Coin pegoutValueToUse = activations.isActive(ConsensusRule.RSKIP378) ? batchedPegoutRequestsValue : totalPegoutRequestsValue;
+
+            logger.info(
+                "[processPegoutsInBatch] Processing {} across {} requests in btcTx {}",
+                pegoutValueToUse.getValue(),
+                pegoutEntries.size(),
+                batchPegoutTxHash
+            );
+
+            Keccak256 batchPegoutCreationTxHash = rskTx.getHash();
+            settleReleaseRequest(utxosToUse, pegoutsWaitingForConfirmations, batchPegoutTransaction, batchPegoutCreationTxHash, pegoutValueToUse);
 
             // Remove batched requests from the queue after successfully batching pegouts
             pegoutRequests.removeEntries(pegoutEntries);
 
-            eventLogger.logBatchPegoutCreated(batchPegoutTransaction.getHash(),
-                pegoutEntries.stream().map(ReleaseRequestQueue.Entry::getRskTxHash).toList());
+            eventLogger.logBatchPegoutCreated(
+                batchPegoutTxHash,
+                pegoutEntries.stream().map(ReleaseRequestQueue.Entry::getRskTxHash).toList()
+            );
 
-            adjustBalancesIfChangeOutputWasDust(batchPegoutTransaction, totalPegoutValue, wallet);
+            adjustBalancesIfChangeOutputWasDust(batchPegoutTransaction, pegoutValueToUse, wallet);
         }
 
-        // set the next pegout creation block number when there are no pending pegout requests to be processed or they have been already processed
+        // set the next pegout creation block number when there are no pending pegout requests to be processed,
+        // or they have been already processed
         if (pegoutRequests.getEntries().isEmpty()) {
             long nextPegoutHeight = currentBlockNumber + bridgeConstants.getNumberOfBlocksBetweenPegouts();
             provider.setNextPegoutHeight(nextPegoutHeight);
             logger.info("[processPegoutsInBatch] Next Pegout Height updated from {} to {}", currentBlockNumber, nextPegoutHeight);
         }
+    }
+
+    private static Coin sumPegoutValues(List<ReleaseRequestQueue.Entry> entries) {
+        return entries.stream()
+            .map(ReleaseRequestQueue.Entry::getAmount)
+            .reduce(Coin.ZERO, Coin::add);
     }
 
     /**
@@ -1588,8 +1827,9 @@ public class BridgeSupport {
         // TODO: (at least at this stage).
         Optional<PegoutsWaitingForConfirmations.Entry> nextPegoutWithEnoughConfirmations = pegoutsWaitingForConfirmations
             .getNextPegoutWithEnoughConfirmations(
+                rskTx.getHash(),
                 rskExecutionBlock.getNumber(),
-                bridgeConstants.getRsk2BtcMinimumAcceptableConfirmations(),
+                bridgeConstants,
                 activations
             );
 
@@ -1646,26 +1886,26 @@ public class BridgeSupport {
     }
 
     /**
-     * If federation change output value had to be increased to be non-dust, the federation now has
-     * more BTC than it should. So, we burn some sBTC to make balances match.
+     * If federation change output value had to be increased to be non-dust, it will send less BTC
+     * than the received RBTC. So, we burn some RBTC to make balances match.
      *
-     * @param btcTx      The btc tx that was just completed
-     * @param sentByUser The number of sBTC originaly sent by the user
+     * @param pegoutTx      The pegout tx
+     * @param amountPeggedOut The pegged-out RBTC amount
      */
-    private void adjustBalancesIfChangeOutputWasDust(BtcTransaction btcTx, Coin sentByUser, Wallet wallet) {
-        if (btcTx.getOutputs().size() <= 1) {
+    private void adjustBalancesIfChangeOutputWasDust(BtcTransaction pegoutTx, Coin amountPeggedOut, Wallet wallet) {
+        if (pegoutTx.getOutputs().size() <= 1) {
             // If there is no change, do-nothing
             return;
         }
         Coin sumInputs = Coin.ZERO;
-        for (TransactionInput transactionInput : btcTx.getInputs()) {
+        for (TransactionInput transactionInput : pegoutTx.getInputs()) {
             sumInputs = sumInputs.add(transactionInput.getValue());
         }
 
-        Coin change = btcTx.getValueSentToMe(wallet);
+        Coin change = pegoutTx.getValueSentToMe(wallet);
         Coin spentByFederation = sumInputs.subtract(change);
-        if (spentByFederation.isLessThan(sentByUser)) {
-            Coin coinsToBurn = sentByUser.subtract(spentByFederation);
+        if (spentByFederation.isLessThan(amountPeggedOut)) {
+            Coin coinsToBurn = amountPeggedOut.subtract(spentByFederation);
             this.transferTo(BURN_ADDRESS, co.rsk.core.Coin.fromBitcoin(coinsToBurn));
         }
     }
@@ -1738,7 +1978,7 @@ public class BridgeSupport {
 
         processSigning(signingFederationMember, signatures, releaseCreationRskTxHash, releaseTx);
 
-        if (!BridgeUtils.hasEnoughSignatures(btcContext, releaseTx)) {
+        if (!hasEnoughSignatures(btcContext, releaseTx)) {
             logMissingSignatures(releaseTx, releaseCreationRskTxHash, federation);
             return;
         }
@@ -1791,7 +2031,7 @@ public class BridgeSupport {
         svpSpendTxWFS.setValue(svpSpendTx);
         provider.setSvpSpendTxWaitingForSignatures(svpSpendTxWFS);
 
-        if (!BridgeUtils.hasEnoughSignatures(btcContext, svpSpendTx)) {
+        if (!hasEnoughSignatures(btcContext, svpSpendTx)) {
             logMissingSignatures(svpSpendTx, svpSpendTxCreationRskTxHash, proposedFederation);
             return;
         }
@@ -1812,7 +2052,7 @@ public class BridgeSupport {
     }
 
     private void logMissingSignatures(BtcTransaction btcTx, Keccak256 releaseCreationRskTxHash, Federation federation) {
-        int missingSignatures = BridgeUtils.countMissingSignatures(btcContext, btcTx);
+        int missingSignatures = countMissingSignatures(btcContext, btcTx);
         int neededSignatures = federation.getNumberOfSignaturesRequired();
         int signaturesCount = neededSignatures - missingSignatures;
 
@@ -1922,7 +2162,7 @@ public class BridgeSupport {
             Sha256Hash sigHash = sigHashes.get(i);
 
             boolean alreadySignedByThisFederator =
-                BridgeUtils.isInputSignedByThisFederator(btcTx, i, federatorBtcPublicKey, sigHash);
+                isInputSignedByThisFederator(btcTx, i, federatorBtcPublicKey, sigHash);
 
             if (alreadySignedByThisFederator) {
                 logger.warn("[sign] Input {} of tx {} already signed by this federator.", i, releaseCreationRskTxHash);
@@ -2059,8 +2299,7 @@ public class BridgeSupport {
                     i++;
                 }
             } catch (Exception e) {
-                logger.error("Failed to walk the block chain whilst constructing a locator");
-                panicProcessor.panic("btcblockchain", "Failed to walk the block chain whilst constructing a locator");
+                logger.error("[getBtcBlockchainBlockLocator] Failed to walk the block chain whilst constructing a locator");
                 throw new RuntimeException(e);
             }
             if (!stop) {
@@ -2206,7 +2445,10 @@ public class BridgeSupport {
 
         Sha256Hash merkleRoot = merkleBranch.reduceFrom(btcTxHash);
 
-        if (!isBlockMerkleRootValid(merkleRoot, block.getHeader())) {
+        try {
+            validateBlockMerkleRoot(merkleRoot, block.getHeader());
+        } catch (InvalidMerkleRootException e) {
+            logger.debug("[getBtcTransactionConfirmations] Error {} trying to validate block merkle root", e.getMessage());
             return BTC_TRANSACTION_CONFIRMATION_INVALID_MERKLE_BRANCH_ERROR_CODE;
         }
 
@@ -2611,20 +2853,21 @@ public class BridgeSupport {
     public Coin getEstimatedFeesForNextPegOutEvent() throws IOException {
         //  This method returns the fees of a peg-out transaction containing (N+2) outputs and 2 inputs,
         //  where N is the number of peg-outs requests waiting in the queue.
-
-        int pegoutRequestsCount = getQueuedPegoutsCount();
-
-        if (!activations.isActive(ConsensusRule.RSKIP385) &&
-            (!activations.isActive(ConsensusRule.RSKIP271) || pegoutRequestsCount == 0)) {
+        if (shouldReturnZeroEstimatedFees()) {
             return Coin.ZERO;
         }
 
-        if(!activations.isActive(RSKIP305)) {
+        if (!activations.isActive(RSKIP305)) {
             return getEstimatedFeesFromInputsAndOutputsCount();
         }
 
         return getEstimatedFeesFromPegoutTransactionSimulation();
+    }
 
+    private boolean shouldReturnZeroEstimatedFees() throws IOException {
+        int pegoutRequestsCount = getQueuedPegoutsCount();
+        return !activations.isActive(ConsensusRule.RSKIP385) &&
+            (!activations.isActive(ConsensusRule.RSKIP271) || pegoutRequestsCount == 0);
     }
 
     public Coin getEstimatedFeesForPegOutAmount(co.rsk.core.Coin pegoutAmountInWeis) throws IOException, BridgeIllegalArgumentException {
@@ -2640,11 +2883,10 @@ public class BridgeSupport {
     }
 
     private Coin getEstimatedFeesFromInputsAndOutputsCount() throws IOException {
-
         int outputsCount = getQueuedPegoutsCount() + 2;
         int inputsCount = 2;
 
-        int pegoutTxSize = BridgeUtils.calculatePegoutTxSize(activations, getActiveFederation(), inputsCount, outputsCount);
+        int pegoutTxSize = simulatePegoutTxSize(activations, getActiveFederation(), inputsCount, outputsCount);
 
         Coin feePerKB = getFeePerKb();
 
@@ -2687,7 +2929,7 @@ public class BridgeSupport {
         ReleaseTransactionBuilder txBuilder = new ReleaseTransactionBuilder(
             btcContext.getParams(),
             activeFederationWallet,
-            activeFederation.getFormatVersion(),
+            activeFederation,
             activeFederation.getAddress(),
             getFeePerKb(),
             activations
@@ -2695,7 +2937,7 @@ public class BridgeSupport {
 
         ReleaseTransactionBuilder.BuildResult buildResult = txBuilder.buildBatchedPegouts(releaseRequestListCopy);
 
-        if(buildResult.responseCode() != ReleaseTransactionBuilder.Response.SUCCESS) {
+        if (buildResult.responseCode() != ReleaseTransactionBuilder.Response.SUCCESS) {
             logger.debug(
                 "[getEstimatedFeesFromPegoutTransactionSimulation] Simulated pegout btc transaction failed to be created with response code: {}.",
                 buildResult.responseCode()
@@ -2722,9 +2964,9 @@ public class BridgeSupport {
         Address lpBtcAddress,
         boolean shouldTransferToContract
     ) throws BlockStoreException, IOException, BridgeIllegalArgumentException {
-        if (!BridgeUtils.isContractTx(rskTx)) {
+        if (!isContractTx(rskTx)) {
             logger.debug("[registerFlyoverBtcTransaction] (rskTx:{}) Sender not a contract", rskTx.getHash());
-            return BigInteger.valueOf(FlyoverTxResponseCodes.UNPROCESSABLE_TX_NOT_CONTRACT_ERROR.value());
+            return BigInteger.valueOf(FlyoverTxResponseCode.UNPROCESSABLE_TX_NOT_CONTRACT_ERROR.getCode());
         }
 
         RskAddress sender = rskTx.getSender(signatureCache);
@@ -2735,7 +2977,7 @@ public class BridgeSupport {
                 sender,
                 lbcAddress
             );
-            return BigInteger.valueOf(FlyoverTxResponseCodes.UNPROCESSABLE_TX_INVALID_SENDER_ERROR.value());
+            return BigInteger.valueOf(FlyoverTxResponseCode.UNPROCESSABLE_TX_INVALID_SENDER_ERROR.getCode());
         }
 
         Context.propagate(btcContext);
@@ -2757,15 +2999,18 @@ public class BridgeSupport {
                 btcTxHash,
                 flyoverDerivationHash
             );
-            return BigInteger.valueOf(FlyoverTxResponseCodes.UNPROCESSABLE_TX_ALREADY_PROCESSED_ERROR.value());
+            return BigInteger.valueOf(FlyoverTxResponseCode.UNPROCESSABLE_TX_ALREADY_PROCESSED_ERROR.getCode());
         }
 
-        if (!validationsForRegisterBtcTransaction(btcTxHash, height, pmtSerialized, btcTxSerialized)) {
+        try {
+            validateBtcTxRegistration(btcTxHash, height, pmtSerialized, btcTxSerialized);
+        } catch (RegisterBtcTransactionException e) {
             logger.debug(
-                "[registerFlyoverBtcTransaction] (btcTx:{}) error during validationsForRegisterBtcTransaction",
+                "[registerFlyoverBtcTransaction] Error {} during validating registration for btcTx : {}",
+                e.getMessage(),
                 btcTxHash
             );
-            return BigInteger.valueOf(FlyoverTxResponseCodes.UNPROCESSABLE_TX_VALIDATIONS_ERROR.value());
+            return BigInteger.valueOf(FlyoverTxResponseCode.UNPROCESSABLE_TX_VALIDATIONS_ERROR.getCode());
         }
 
         BtcTransaction btcTx = new BtcTransaction(networkParameters, btcTxSerialized);
@@ -2782,7 +3027,7 @@ public class BridgeSupport {
                 btcTxHashWithoutWitness,
                 flyoverDerivationHash
             );
-            return BigInteger.valueOf(FlyoverTxResponseCodes.UNPROCESSABLE_TX_ALREADY_PROCESSED_ERROR.value());
+            return BigInteger.valueOf(FlyoverTxResponseCode.UNPROCESSABLE_TX_ALREADY_PROCESSED_ERROR.getCode());
         }
 
         FlyoverFederationInformation flyoverActiveFederationInformation = createFlyoverFederationInformation(flyoverDerivationHash);
@@ -2802,20 +3047,20 @@ public class BridgeSupport {
             logger.debug("[registerFlyoverBtcTransaction] flyover retiring federation address: {}", flyoverRetiringFederationAddress);
         }
 
-        FlyoverTxResponseCodes txResponse = BridgeUtils.validateFlyoverPeginValue(
+        FlyoverTxResponseCode txResponse = validateFlyoverPeginValue(
             activations,
             bridgeConstants,
             btcContext,
             btcTx,
             addresses
         );
-        logger.debug("[registerFlyoverBtcTransaction] validate flyover pegin value response: {}", txResponse.value());
+        logger.debug("[registerFlyoverBtcTransaction] validate flyover pegin value response: {}", txResponse.getCode());
 
-        if (txResponse != FlyoverTxResponseCodes.VALID_TX){
-            return BigInteger.valueOf(txResponse.value());
+        if (txResponse != FlyoverTxResponseCode.VALID_TX){
+            return BigInteger.valueOf(txResponse.getCode());
         }
 
-        Coin totalAmount = BridgeUtils.getAmountSentToAddresses(
+        Coin totalAmount = getAmountSentToAddresses(
             activations,
             networkParameters,
             btcContext,
@@ -2830,7 +3075,7 @@ public class BridgeSupport {
             List<FlyoverFederationInformation> fbFederations = flyoverRetiringFederationInformation
                 .map(flyoverFederationInformation -> Arrays.asList(flyoverActiveFederationInformation, flyoverFederationInformation))
                 .orElseGet(() -> Collections.singletonList(flyoverActiveFederationInformation));
-            WalletProvider walletProvider = createFlyoverWalletProvider(fbFederations);
+            WalletProvider walletProvider = createFlyoverWalletProvider(fbFederations, height);
 
             provider.markFlyoverDerivationHashAsUsed(btcTxHashWithoutWitness, flyoverDerivationHash);
 
@@ -2838,21 +3083,22 @@ public class BridgeSupport {
             if (shouldTransferToContract) {
                 logger.debug("[registerFlyoverBtcTransaction] Returning to liquidity provider");
                 generateFlyoverRejectionReleaseWithWalletProvider(btcTx, lpBtcAddress, flyoverDerivationHash, addresses, rskTxHash, totalAmount, walletProvider);
-                return BigInteger.valueOf(FlyoverTxResponseCodes.REFUNDED_LP_ERROR.value());
+                return BigInteger.valueOf(FlyoverTxResponseCode.REFUNDED_LP_ERROR.getCode());
             }
 
             logger.debug("[registerFlyoverBtcTransaction] Returning to user");
             generateFlyoverRejectionReleaseWithWalletProvider(btcTx, userRefundAddress, flyoverDerivationHash, addresses, rskTxHash, totalAmount, walletProvider);
-            return BigInteger.valueOf(FlyoverTxResponseCodes.REFUNDED_USER_ERROR.value());
+            return BigInteger.valueOf(FlyoverTxResponseCode.REFUNDED_USER_ERROR.getCode());
         }
 
         transferTo(lbcAddress, co.rsk.core.Coin.fromBitcoin(totalAmount));
 
-        List<UTXO> utxosForFlyoverActiveFed = BridgeUtils.getUTXOsSentToAddresses(
+        List<UTXO> utxosForFlyoverActiveFed = getUTXOsSentToAddresses(
             activations,
             networkParameters,
             btcContext,
             btcTx,
+            height,
             Collections.singletonList(flyoverActiveFederationAddress)
         );
         logger.info(
@@ -2868,11 +3114,12 @@ public class BridgeSupport {
         );
 
         if (activations.isActive(RSKIP293) && flyoverRetiringFederationInformation.isPresent()) {
-            List<UTXO> utxosForRetiringFed = BridgeUtils.getUTXOsSentToAddresses(
+            List<UTXO> utxosForRetiringFed = getUTXOsSentToAddresses(
                 activations,
                 networkParameters,
                 btcContext,
                 btcTx,
+                height,
                 Collections.singletonList(
                     flyoverRetiringFederationInformation.get().getFlyoverFederationAddress(networkParameters)
                 )
@@ -2991,13 +3238,15 @@ public class BridgeSupport {
     }
 
     private WalletProvider createFlyoverWalletProvider(
-        List<FlyoverFederationInformation> fbFederations) {
+        List<FlyoverFederationInformation> fbFederations,
+        int btcTxHeight) {
         return (BtcTransaction btcTx, List<Address> addresses) -> {
-            List<UTXO> utxosList = BridgeUtils.getUTXOsSentToAddresses(
+            List<UTXO> utxosList = getUTXOsSentToAddresses(
                 activations,
                 networkParameters,
                 btcContext,
                 btcTx,
+                btcTxHeight,
                 addresses
             );
             return getFlyoverWallet(btcContext, utxosList, fbFederations);
@@ -3020,14 +3269,28 @@ public class BridgeSupport {
    // This method will be used by registerBtcTransfer to save all the data required on storage (utxos, btcTxHash-derivationHash),
    // and will look like.
     protected void saveFlyoverActiveFederationDataInStorage(
-            Sha256Hash btcTxHash,
-            Keccak256 derivationHash,
-            FlyoverFederationInformation flyoverFederationInformation,
-            List<UTXO> utxosList
+        Sha256Hash btcTxHash,
+        Keccak256 derivationHash,
+        FlyoverFederationInformation flyoverFederationInformation,
+        List<UTXO> utxosList
     ) {
+        Address activeFederationAddress = federationSupport.getActiveFederationAddress();
         provider.markFlyoverDerivationHashAsUsed(btcTxHash, derivationHash);
         provider.setFlyoverFederationInformation(flyoverFederationInformation);
         federationSupport.getActiveFederationBtcUTXOs().addAll(utxosList);
+        logFlyoverUtxosRegistered(
+            btcTxHash,
+            utxosList,
+            activeFederationAddress,
+            derivationHash
+        );
+        logger.info(
+            "[saveFlyoverActiveFederationDataInStorage] {} flyover UTXOs registered for BTC tx hash: {}, derivation hash: {}, active federation address: {}",
+            utxosList.size(),
+            btcTxHash,
+            derivationHash,
+            activeFederationAddress
+        );
     }
 
     protected void saveFlyoverRetiringFederationDataInStorage(
@@ -3036,9 +3299,25 @@ public class BridgeSupport {
         FlyoverFederationInformation flyoverRetiringFederationInformation,
         List<UTXO> utxosList
     ) {
+        Address retiringFederationAddress = federationSupport.getRetiringFederationAddress()
+            .orElseThrow(() -> new IllegalStateException("Flyover retiring federation information exists without a retiring federation"));
+
         provider.markFlyoverDerivationHashAsUsed(btcTxHash, derivationHash);
         provider.setFlyoverRetiringFederationInformation(flyoverRetiringFederationInformation);
         federationSupport.getRetiringFederationBtcUTXOs().addAll(utxosList);
+        logFlyoverUtxosRegistered(
+            btcTxHash,
+            utxosList,
+            retiringFederationAddress,
+            derivationHash
+        );
+        logger.info(
+            "[saveFlyoverRetiringFederationDataInStorage] {} flyover UTXOs registered for BTC tx hash: {}, derivation hash: {}, retiring federation address: {}",
+            utxosList.size(),
+            btcTxHash,
+            derivationHash,
+            retiringFederationAddress
+        );
     }
 
     private StoredBlock getBtcBlockchainChainHead() throws IOException, BlockStoreException {
@@ -3065,20 +3344,24 @@ public class BridgeSupport {
         return manager.getCheckpointBefore(time);
     }
 
-    private ReleaseTransactionBuilder.BuildResult createMigrationTransaction(Wallet retiringFederationWallet, Address destinationAddress) {
+    /**
+     * @deprecated Use {@link #createMigrationTransaction(Wallet, Address)} instead.
+     */
+    @Deprecated(since="CARDAMOM-10.0.0")
+    private ReleaseTransactionBuilder.BuildResult createMigrationTransactionLegacy(Wallet retiringFederationWallet, Address destinationAddress) {
         Coin expectedMigrationValue = retiringFederationWallet.getBalance();
-        logger.debug("[createMigrationTransaction] Balance to migrate: {}", expectedMigrationValue);
+        logger.debug("[createMigrationTransactionLegacy] Balance to migrate: {}", expectedMigrationValue);
         for(;;) {
             Federation retiringFederation = getRetiringFederation().orElseThrow(() -> new IllegalStateException("No retiring federation is present"));
             ReleaseTransactionBuilder txBuilder = new ReleaseTransactionBuilder(
                 networkParameters,
                 retiringFederationWallet,
-                retiringFederation.getFormatVersion(),
+                retiringFederation,
                 destinationAddress,
                 getFeePerKb(),
                 activations
             );
-            ReleaseTransactionBuilder.BuildResult result = txBuilder.buildMigrationTransaction(expectedMigrationValue, destinationAddress);
+            ReleaseTransactionBuilder.BuildResult result = txBuilder.buildMigrationTransaction(List.of(expectedMigrationValue), destinationAddress);
 
             switch (result.responseCode()) {
                 case SUCCESS -> {
@@ -3086,15 +3369,32 @@ public class BridgeSupport {
                 }
 
                 case UTXO_PROVIDER_EXCEPTION ->
-                    throw new RuntimeException("[createMigrationTransaction] Unexpected UTXO provider error");
+                    throw new RuntimeException("[createMigrationTransactionLegacy] Unexpected UTXO provider error");
 
                 case DUSTY_SEND_REQUESTED ->
-                    throw new IllegalStateException("[createMigrationTransaction] Retiring federation wallet cannot be emptied");
+                    throw new IllegalStateException("[createMigrationTransactionLegacy] Retiring federation wallet cannot be emptied");
 
                 case INSUFFICIENT_MONEY, EXCEED_MAX_TRANSACTION_SIZE, COULD_NOT_ADJUST_DOWNWARDS ->
                     expectedMigrationValue = expectedMigrationValue.divide(2);
             }
         }
+    }
+
+    private ReleaseTransactionBuilder.BuildResult createMigrationTransaction(Wallet retiringFederationWallet, Address destinationAddress) {
+        Coin expectedMigrationValue = retiringFederationWallet.getBalance();
+        logger.debug("[createMigrationTransaction] Balance to migrate: {}", expectedMigrationValue);
+        Federation retiringFederation = getRetiringFederation().orElseThrow(() -> new IllegalStateException("No retiring federation is present"));
+        ReleaseTransactionBuilder txBuilder = new ReleaseTransactionBuilder(
+            networkParameters,
+            retiringFederationWallet,
+            retiringFederation,
+            destinationAddress,
+            getFeePerKb(),
+            activations
+        );
+
+        List<Coin> outputs = calculateMigrationTransactionOutputsValues(expectedMigrationValue, bridgeConstants);
+        return txBuilder.buildMigrationTransaction(outputs, destinationAddress);
     }
 
     // Make sure the local bitcoin blockchain is instantiated
@@ -3239,7 +3539,7 @@ public class BridgeSupport {
         ReleaseTransactionBuilder txBuilder = new ReleaseTransactionBuilder(
             btcContext.getParams(),
             wallet,
-            federation.getFormatVersion(),
+            federation,
             btcRefundAddress,
             getFeePerKb(),
             activations
@@ -3255,7 +3555,6 @@ public class BridgeSupport {
                 rskTxHash,
                 totalAmount
             );
-            panicProcessor.panic("peg-in-refund", String.format("peg-in money return tx build for btc tx %s error. Return was to %s. Tx %s. Value %s. Reason %s", btcTx.getHash(), btcRefundAddress, rskTxHash, totalAmount, buildReturnResult.responseCode()));
             return;
         }
 
@@ -3286,9 +3585,7 @@ public class BridgeSupport {
         WalletProvider walletProvider = (BtcTransaction btcTransaction, List<Address> addresses) -> {
             // Build the list of UTXOs in the BTC transaction sent to either the active
             // or retiring federation
-            List<UTXO> utxosToUse = btcTx.getWalletOutputs(
-                getNoSpendWalletForLiveFederations(false)
-            )
+            List<UTXO> utxosToUse = btcTx.getWalletOutputs(getNoSpendWalletForLiveFederations())
                 .stream()
                 .map(output ->
                     new UTXO(
@@ -3335,88 +3632,110 @@ public class BridgeSupport {
     }
 
     @VisibleForTesting
-    protected boolean isBlockMerkleRootValid(Sha256Hash merkleRoot, BtcBlock blockHeader) {
-        boolean isValid = false;
+    protected void validateBtcTxRegistration(
+        Sha256Hash btcTxHash,
+        int height,
+        byte[] pmtSerialized,
+        byte[] btcTxSerialized
+    ) throws RegisterBtcTransactionException, BridgeIllegalArgumentException, BlockStoreException {
+        try {
+            validateHeightAndConfirmations(height, getBtcBlockchainBestChainHeight(), bridgeConstants, btcTxHash);
+        } catch (Exception e) {
+            throw new RegisterBtcTransactionException(e.getMessage());
+        }
 
-        if (blockHeader.getMerkleRoot().equals(merkleRoot)) {
-            logger.trace("block merkle root is valid");
-            isValid = true;
+        validatePMTSize(pmtSerialized);
+
+        Optional<Sha256Hash> merkleRoot = getMerkleRoot(pmtSerialized, btcTxHash);
+        if (merkleRoot.isEmpty()) {
+            throw new RegisterBtcTransactionException("Cannot get merkle root for PMT");
         }
-        else {
-            if (activations.isActive(ConsensusRule.RSKIP143)) {
-                CoinbaseInformation coinbaseInformation = provider.getCoinbaseInformation(blockHeader.getHash());
-                if (coinbaseInformation == null) {
-                    logger.trace("coinbase information for block {} is not yet registered", blockHeader.getHash());
-                }
-                isValid = coinbaseInformation != null && coinbaseInformation.getWitnessMerkleRoot().equals(merkleRoot);
-                logger.trace("witness merkle root is {} valid", (isValid ? "":"NOT"));
-            } else {
-                logger.trace("RSKIP143 is not active, avoid checking witness merkle root");
-            }
+        validateInputsCount(btcTxSerialized, activations);
+
+        try {
+            validateMerkleRoot(merkleRoot.get(), height);
+        } catch (InvalidMerkleRootException e) {
+            throw new RegisterBtcTransactionException(e.getMessage(), e);
         }
-        return isValid;
+
+        logger.trace("[validateBtcTxRegistration] Btc tx: {} successfully validated", btcTxHash);
     }
 
-    @VisibleForTesting
-    protected boolean validationsForRegisterBtcTransaction(Sha256Hash btcTxHash, int height, byte[] pmtSerialized, byte[] btcTxSerialized)
-            throws BlockStoreException, VerificationException.EmptyInputsOrOutputs, BridgeIllegalArgumentException {
-
-        // Validates height and confirmations for tx
+    private void validatePegoutTxRegistration(
+        Sha256Hash btcTxHash,
+        int height,
+        byte[] pmtSerialized
+    ) throws RegisterBtcTransactionException, BridgeIllegalArgumentException, BlockStoreException {
         try {
-            int acceptableConfirmationsAmount = bridgeConstants.getBtc2RskMinimumAcceptableConfirmations();
-            if (!BridgeUtils.validateHeightAndConfirmations(
-                height,
-                getBtcBlockchainBestChainHeight(),
-                acceptableConfirmationsAmount,
-                btcTxHash)) {
-                return false;
-            }
+            validateHeightAndConfirmations(height, getBtcBlockchainBestChainHeight(), bridgeConstants, btcTxHash);
         } catch (Exception e) {
-            String panicMessage = String.format("[validationsForRegisterBtcTransaction] Btc Tx %s Supplied Height is %d but should be greater than 0", btcTxHash, height);
-            logger.warn(panicMessage);
-            return false;
+            throw new RegisterBtcTransactionException(e.getMessage());
         }
 
-        // Validates pmt size
-        if (!PartialMerkleTreeFormatUtils.hasExpectedSize(pmtSerialized)) {
-            String message = "PartialMerkleTree doesn't have expected size";
-            logger.warn(message);
-            throw new BridgeIllegalArgumentException(message);
+        validatePMTSize(pmtSerialized);
+
+        Optional<Sha256Hash> merkleRoot = getMerkleRoot(pmtSerialized, btcTxHash);
+        if (merkleRoot.isEmpty()) {
+            throw new RegisterBtcTransactionException("Cannot get merkle root for PMT");
         }
 
-        // Calculates merkleRoot
-        Sha256Hash merkleRoot;
         try {
-            merkleRoot = BridgeUtils.calculateMerkleRoot(networkParameters, pmtSerialized, btcTxHash);
-            if (merkleRoot == null) {
-                return false;
-            }
+            validateMerkleRoot(merkleRoot.get(), height);
+        } catch (InvalidMerkleRootException e) {
+            throw new RegisterBtcTransactionException(e.getMessage(), e);
+        }
+
+        logger.trace("[validatePegoutTxRegistration] Btc tx: {} successfully validated", btcTxHash);
+    }
+
+    private void validatePMTSize(byte[] pmtSerialized) throws BridgeIllegalArgumentException {
+        if (!PartialMerkleTreeFormatUtils.hasExpectedSize(pmtSerialized)) {
+            throw new BridgeIllegalArgumentException("PartialMerkleTree doesn't have expected size");
+        }
+    }
+
+    private Optional<Sha256Hash> getMerkleRoot(byte[] pmtSerialized, Sha256Hash btcTxHash) throws BridgeIllegalArgumentException {
+        Optional<Sha256Hash> merkleRoot;
+        try {
+            merkleRoot = calculateMerkleRoot(networkParameters, pmtSerialized, btcTxHash);
         } catch (VerificationException e) {
             throw new BridgeIllegalArgumentException(e.getMessage(), e);
         }
+        return merkleRoot;
+    }
 
-        // Validates inputs count
-        logger.info("[validationsForRegisterBtcTransaction] Going to validate inputs for btc tx {}", btcTxHash);
-        BridgeUtils.validateInputsCount(btcTxSerialized, activations.isActive(ConsensusRule.RSKIP143));
-
+    private void validateMerkleRoot(Sha256Hash merkleRoot, int btcBlockHeight) throws BlockStoreException, InvalidMerkleRootException {
         // Check the merkle root equals merkle root of btc block at specified height in the btc best chain
         // BTC blockstore is available since we've already queried the best chain height
-        logger.trace("[validationsForRegisterBtcTransaction] Getting btc block at height: {}", height);
-        BtcBlock blockHeader = btcBlockStore.getStoredBlockAtMainChainHeight(height).getHeader();
-        logger.trace("[validationsForRegisterBtcTransaction] Validating block merkle root at height: {}", height);
-        if (!isBlockMerkleRootValid(merkleRoot, blockHeader)){
-            String panicMessage = String.format(
-                "[validationsForRegisterBtcTransaction] Btc Tx %s Supplied merkle root %s does not match block's merkle root %s",
-                btcTxHash.toString(),
-                merkleRoot,
-                blockHeader.getMerkleRoot()
-            );
-            logger.warn(panicMessage);
-            return false;
+        logger.trace("[validateMerkleRoot] Getting btc block at height: {}", btcBlockHeight);
+        BtcBlock blockHeader = btcBlockStore.getStoredBlockAtMainChainHeight(btcBlockHeight).getHeader();
+
+        logger.trace("[validateMerkleRoot] Validating block merkle root at height: {}", btcBlockHeight);
+        validateBlockMerkleRoot(merkleRoot, blockHeader);
+    }
+
+    @VisibleForTesting
+    protected void validateBlockMerkleRoot(Sha256Hash merkleRoot, BtcBlock blockHeader) throws InvalidMerkleRootException {
+        if (blockHeader.getMerkleRoot().equals(merkleRoot)) {
+            logger.trace("[validateBlockMerkleRoot] Block merkle root is valid");
+            return;
         }
 
-        logger.trace("[validationsForRegisterBtcTransaction] Btc tx: {} successfully validated", btcTxHash);
-        return true;
+        if (!activations.isActive(ConsensusRule.RSKIP143)) {
+            String message = "[validateBlockMerkleRoot] RSKIP143 is not active, avoid checking witness merkle root";
+            logger.trace(message);
+            throw new InvalidMerkleRootException(message);
+        }
+
+        CoinbaseInformation coinbaseInformation = provider.getCoinbaseInformation(blockHeader.getHash());
+        if (coinbaseInformation == null || !coinbaseInformation.getWitnessMerkleRoot().equals(merkleRoot)) {
+            String message = String.format(
+                "[validateBlockMerkleRoot] Coinbase information for block %s is not yet registered " +
+                    "or its witness merkle root is not valid", blockHeader.getHash()
+            );
+            logger.trace(message);
+            throw new InvalidMerkleRootException(message);
+        }
     }
 
     private Coin computeTotalAmountSent(BtcTransaction btcTx) {

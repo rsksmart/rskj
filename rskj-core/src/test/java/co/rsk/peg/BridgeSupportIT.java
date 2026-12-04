@@ -46,6 +46,7 @@ import co.rsk.peg.constants.*;
 import co.rsk.peg.federation.*;
 import co.rsk.peg.federation.FederationMember.KeyType;
 import co.rsk.peg.federation.constants.FederationConstants;
+import co.rsk.peg.federation.constants.FederationTestNet2Constants;
 import co.rsk.peg.feeperkb.FeePerKbSupport;
 import co.rsk.peg.lockingcap.*;
 import co.rsk.peg.lockingcap.constants.LockingCapMainNetConstants;
@@ -1670,7 +1671,7 @@ public class BridgeSupportIT {
 
         Coin changeValue = Coin.COIN.plus(Coin.COIN);
         releaseWithChangeTx.addOutput(changeValue, retiringFederationAddress);
-        FederationTestUtils.addSignatures(retiringFederation, retiringFedPrivateKeys, releaseWithChangeTx);
+        FederationTestUtils.spendFromFed(retiringFederation, retiringFedPrivateKeys, releaseWithChangeTx);
 
         PartialMerkleTree partialMerkleTree = PartialMerkleTree.buildFromLeaves(params, new byte[]{(byte) 0xff}, Collections.singletonList(releaseWithChangeTx.getHash()));
 
@@ -2325,7 +2326,7 @@ public class BridgeSupportIT {
         private final Transaction tx;
         private ABICallSpec winner;
 
-        public VotingMocksProvider(String function, byte[][] arguments, boolean mockVoteResult) {
+        VotingMocksProvider(String function, byte[][] arguments, boolean mockVoteResult) {
             byte[] voterBytes = ECKey.fromPublicOnly(Hex.decode(
                 // Public key hex of an authorized voter in regtest, taken from BridgeRegTestConstants
                 "04dde17c5fab31ffc53c91c2390136c325bb8690dc135b0840075dd7b86910d8ab9e88baad0c32f3eea8833446a6bc5ff1cd2efa99ecb17801bcb65fc16fc7d991"
@@ -3389,6 +3390,31 @@ public class BridgeSupportIT {
 
         // As we don't have any checkpoint the genesis block at height 0 should be used and returned
         assertEquals(0, bridgeSupport.getBtcBlockchainInitialBlockHeight());
+    }
+
+    @Test
+    void initialChainHeadWithBtcCheckpoints_whenTestnet2_shouldStartAtBtcHeightWhenBlockIndexActivates() throws IOException, BlockStoreException {
+        // The block index covers the BTC block store from its first block on, so both must start at the same height.
+        // This fails if a change to the testnet4 checkpoints moves the store's first block.
+        BridgeConstants bridgeTestNet2Constants = BridgeTestNet2Constants.getInstance();
+        ActivationConfig.ForBlock allActivations = ActivationConfigsForTest.all().forBlock(0);
+        FederationSupport testnet2FederationSupport = FederationSupportBuilder.builder()
+            .withFederationConstants(FederationTestNet2Constants.getInstance())
+            .withFederationStorageProvider(new FederationStorageProviderImpl(new InMemoryStorage()))
+            .withActivations(allActivations)
+            .build();
+        bridgeSupport = bridgeSupportBuilder
+            .withBridgeConstants(bridgeTestNet2Constants)
+            .withRepository(createRepository())
+            .withBtcBlockStoreFactory(new RepositoryBtcBlockStoreWithCache.Factory(bridgeTestNet2Constants.getBtcParams()))
+            .withFederationSupport(testnet2FederationSupport)
+            .withActivations(allActivations)
+            .build();
+
+        int btcHeightWhenBlockIndexActivates = bridgeTestNet2Constants.getBtcHeightWhenBlockIndexActivates();
+        assertEquals(btcHeightWhenBlockIndexActivates, bridgeSupport.getBtcBlockchainInitialBlockHeight());
+        // Initializing the store sets its first block as the chain head
+        assertEquals(btcHeightWhenBlockIndexActivates, bridgeSupport.getBtcBlockchainBestChainHeight());
     }
 
     @Test
