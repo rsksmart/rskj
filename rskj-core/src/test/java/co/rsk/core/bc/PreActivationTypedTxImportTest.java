@@ -45,34 +45,35 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 
 class PreActivationTypedTxImportTest {
 
+    // Height of the block under test: a rule configured here is active for it, one block later is not
     private static final long BLOCK_HEIGHT = 1;
-    private static final long NEXT_BLOCK = BLOCK_HEIGHT + 1;
+    private static final long ACTIVE = BLOCK_HEIGHT;
+    private static final long INACTIVE = BLOCK_HEIGHT + 1;
     private static final RskAddress RECEIVER = new RskAddress("0x00000000000000000000000000000000000000aa");
     private static final RskAddress DELEGATE = new RskAddress("0x0000000000000000000000000000000000000003");
     private static final byte CHAIN_ID = Constants.REGTEST_CHAIN_ID;
     private static final short[] ONE_PARALLEL_SUBLIST = new short[]{1};
 
-    @ParameterizedTest(name = "parallel={0}")
-    @ValueSource(booleans = {false, true})
-    void type1Tx_beforeRskip546_interruptsBlock(boolean parallel) {
-        World world = newWorld(NEXT_BLOCK, NEXT_BLOCK, parallel);
-
-        assertEquals(BlockResult.INTERRUPTED_EXECUTION_BLOCK_RESULT, executeAsValidation(world, TransactionType.TYPE_1));
+    @ParameterizedTest(name = "{0}, parallel={1}")
+    @MethodSource("typedTxsAndExecutionPaths")
+    void typedTx_beforeRskip543_interruptsBlock(TransactionType type, boolean parallel) {
+        World world = newWorld(INACTIVE, INACTIVE, INACTIVE, parallel);
+        assertEquals(BlockResult.INTERRUPTED_EXECUTION_BLOCK_RESULT, executeAsValidation(world, type));
     }
 
-    @ParameterizedTest(name = "parallel={0}")
-    @ValueSource(booleans = {false, true})
-    void type2Tx_beforeRskip546_interruptsBlock(boolean parallel) {
-        World world = newWorld(NEXT_BLOCK, NEXT_BLOCK, parallel);
+    @ParameterizedTest(name = "{0}, parallel={1}")
+    @MethodSource("typedTxsAndExecutionPaths")
+    void typedTx_beforeRskip546_interruptsBlock(TransactionType type, boolean parallel) {
+        World world = newWorld(ACTIVE, ACTIVE, INACTIVE, parallel);
 
-        assertEquals(BlockResult.INTERRUPTED_EXECUTION_BLOCK_RESULT, executeAsValidation(world, TransactionType.TYPE_2));
+        assertEquals(BlockResult.INTERRUPTED_EXECUTION_BLOCK_RESULT, executeAsValidation(world, type));
     }
 
     @ParameterizedTest(name = "parallel={0}")
     @ValueSource(booleans = {false, true})
     void type4Tx_beforeRskip545_interruptsBlock(boolean parallel) {
         // RSKIP-543 and RSKIP-546 active: only the RSKIP-545 gate stands between the type-4 tx and execution
-        World world = newWorld(BLOCK_HEIGHT, NEXT_BLOCK, parallel);
+        World world = newWorld(ACTIVE, INACTIVE, ACTIVE, parallel);
 
         assertEquals(BlockResult.INTERRUPTED_EXECUTION_BLOCK_RESULT, executeAsValidation(world, TransactionType.TYPE_4));
     }
@@ -80,7 +81,7 @@ class PreActivationTypedTxImportTest {
     @ParameterizedTest(name = "parallel={0}")
     @ValueSource(booleans = {false, true})
     void legacyTx_beforeActivation_doesNotInterruptBlock(boolean parallel) {
-        World world = newWorld(NEXT_BLOCK, NEXT_BLOCK, parallel);
+        World world = newWorld(INACTIVE, INACTIVE, INACTIVE, parallel);
 
         assertNotEquals(BlockResult.INTERRUPTED_EXECUTION_BLOCK_RESULT, executeAsValidation(world, TransactionType.LEGACY));
     }
@@ -88,38 +89,45 @@ class PreActivationTypedTxImportTest {
     @ParameterizedTest(name = "{0}, parallel={1}")
     @MethodSource("typedTxsAndExecutionPaths")
     void typedTx_atActivation_doesNotInterruptBlock(TransactionType type, boolean parallel) {
-        World world = newWorld(BLOCK_HEIGHT, BLOCK_HEIGHT, parallel);
+        World world = newWorld(ACTIVE, ACTIVE, ACTIVE, parallel);
 
         assertNotEquals(BlockResult.INTERRUPTED_EXECUTION_BLOCK_RESULT, executeAsValidation(world, type));
     }
 
     static Stream<Arguments> typedTxsAndExecutionPaths() {
-        return Stream.of(TransactionType.TYPE_1, TransactionType.TYPE_2, TransactionType.TYPE_4)
-                .flatMap(type -> Stream.of(Arguments.of(type, false), Arguments.of(type, true)));
+        return Stream.of(
+                Arguments.of(TransactionType.TYPE_1, false), Arguments.of(TransactionType.TYPE_1, true),
+                Arguments.of(TransactionType.TYPE_2, false), Arguments.of(TransactionType.TYPE_2, true),
+                Arguments.of(TransactionType.TYPE_4, false), Arguments.of(TransactionType.TYPE_4, true));
     }
 
-
-    @ParameterizedTest(name = "{0}")
+    @ParameterizedTest(name = "{0}, rskip543={1}, rskip545={2}, rskip546={3}")
     @MethodSource("preActivationTypedTxs")
-    void typedTx_beforeActivation_inParallelSublist_interruptsBlock(TransactionType type, long rskip543And546Activation, long rskip545Activation) {
-        World world = newWorld(rskip543And546Activation, rskip545Activation, true);
+    void typedTx_beforeActivation_inParallelSublist_interruptsBlock(
+            TransactionType type, long rskip543Activation, long rskip545Activation, long rskip546Activation) {
+        World world = newWorld(rskip543Activation, rskip545Activation, rskip546Activation, true);
 
         assertEquals(BlockResult.INTERRUPTED_EXECUTION_BLOCK_RESULT, executeAsValidation(world, type, ONE_PARALLEL_SUBLIST));
     }
 
     @Test
     void legacyTx_beforeActivation_inParallelSublist_doesNotInterruptBlock() {
-        World world = newWorld(NEXT_BLOCK, NEXT_BLOCK, true);
+        World world = newWorld(INACTIVE, INACTIVE, INACTIVE, true);
 
         assertNotEquals(BlockResult.INTERRUPTED_EXECUTION_BLOCK_RESULT, executeAsValidation(world, TransactionType.LEGACY, ONE_PARALLEL_SUBLIST));
     }
 
     static Stream<Arguments> preActivationTypedTxs() {
         return Stream.of(
-                Arguments.of(TransactionType.TYPE_1, NEXT_BLOCK, NEXT_BLOCK),
-                Arguments.of(TransactionType.TYPE_2, NEXT_BLOCK, NEXT_BLOCK),
-                // RSKIP-543 and RSKIP-546 active: only the RSKIP-545 gate stands between the type-4 tx and execution
-                Arguments.of(TransactionType.TYPE_4, BLOCK_HEIGHT, NEXT_BLOCK));
+                Arguments.of(TransactionType.TYPE_1, INACTIVE, INACTIVE, INACTIVE),
+                Arguments.of(TransactionType.TYPE_2, INACTIVE, INACTIVE, INACTIVE),
+                Arguments.of(TransactionType.TYPE_4, INACTIVE, INACTIVE, INACTIVE),
+                // RSKIP-543 and RSKIP-545 active: only the RSKIP-546 gate rejects the typed tx
+                Arguments.of(TransactionType.TYPE_1, ACTIVE, ACTIVE, INACTIVE),
+                Arguments.of(TransactionType.TYPE_2, ACTIVE, ACTIVE, INACTIVE),
+                Arguments.of(TransactionType.TYPE_4, ACTIVE, ACTIVE, INACTIVE),
+                // RSKIP-543 and RSKIP-546 active: only the RSKIP-545 gate rejects the type-4 tx
+                Arguments.of(TransactionType.TYPE_4, ACTIVE, INACTIVE, ACTIVE));
     }
 
     private static BlockResult executeAsValidation(World world, TransactionType type) {
@@ -167,11 +175,11 @@ class PreActivationTypedTxImportTest {
         return tx;
     }
 
-    private static World newWorld(long rskip543And546Activation, long rskip545Activation, boolean parallel) {
+    private static World newWorld(long rskip543Activation, long rskip545Activation, long rskip546Activation, boolean parallel) {
         TestSystemProperties config = new TestSystemProperties(rawConfig -> rawConfig
-                .withValue("blockchain.config.consensusRules.rskip543", ConfigValueFactory.fromAnyRef(rskip543And546Activation))
-                .withValue("blockchain.config.consensusRules.rskip546", ConfigValueFactory.fromAnyRef(rskip543And546Activation))
+                .withValue("blockchain.config.consensusRules.rskip543", ConfigValueFactory.fromAnyRef(rskip543Activation))
                 .withValue("blockchain.config.consensusRules.rskip545", ConfigValueFactory.fromAnyRef(rskip545Activation))
+                .withValue("blockchain.config.consensusRules.rskip546", ConfigValueFactory.fromAnyRef(rskip546Activation))
                 .withValue("blockchain.config.consensusRules.rskip144", ConfigValueFactory.fromAnyRef(parallel ? 0 : -1))
                 .withValue("blockchain.config.consensusRules.rskip351", ConfigValueFactory.fromAnyRef(0)));
         World world = new World(config);

@@ -28,6 +28,7 @@ import org.ethereum.core.Transaction;
 import org.ethereum.core.TransactionExecutor;
 import org.ethereum.core.transaction.TransactionType;
 import org.ethereum.vm.DataWord;
+import org.ethereum.vm.program.Program;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -37,6 +38,8 @@ import java.util.List;
 import static co.rsk.RskTestUtils.createRepository;
 import static co.rsk.core.bc.BlockExecutorTest.createAccount;
 import static co.rsk.core.bc.transactionexecutor.DelegatedEoaTestSupport.GAS_LIMIT;
+import static co.rsk.core.bc.transactionexecutor.DelegatedEoaTestSupport.assertForwardedGasWasConsumed;
+import static co.rsk.core.bc.transactionexecutor.DelegatedEoaTestSupport.assertForwardedGasWasRefunded;
 import static co.rsk.core.bc.transactionexecutor.DelegatedEoaTestSupport.execute;
 import static co.rsk.core.bc.transactionexecutor.DelegatedEoaTestSupport.executeLegacyCall;
 import static co.rsk.core.bc.transactionexecutor.DelegatedEoaTestSupport.legacyCall;
@@ -44,12 +47,15 @@ import static co.rsk.core.bc.transactionexecutor.DelegatedEoaTestSupport.rskip54
 import static co.rsk.core.bc.transactionexecutor.DelegatedEoaTestSupport.saveCode;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class SelfDelegatedEoaTest {
 
     private static final Coin VALUE = Coin.valueOf(1_000);
+    //Gas the Caller forwards with its CALL, as pushed by #callerCodde
+    private static final long FORWARDED_GAS = 0x0fffff;
     private static final DataWord SUCCESS_SLOT = DataWord.valueOf(0);
 
     private final TestSystemProperties config = rskip545Active();
@@ -94,9 +100,10 @@ class SelfDelegatedEoaTest {
         delegate(authority, authority);
         track.commit();
 
-        executeLegacyCall(config, track, alice, caller);
+        TransactionExecutor executor = executeLegacyCall(config, track, alice, caller);
 
         assertNull(track.getStorageValue(caller.getAddress(), SUCCESS_SLOT), "the CALL must return 0");
+        assertForwardedGasWasConsumed(executor, FORWARDED_GAS);
     }
 
     @Test
@@ -107,9 +114,10 @@ class SelfDelegatedEoaTest {
         delegate(authority, authority);
         track.commit();
 
-        executeLegacyCall(config, track, alice, caller);
+        TransactionExecutor executor = executeLegacyCall(config, track, alice, caller);
 
         assertNull(track.getStorageValue(caller.getAddress(), SUCCESS_SLOT), "the CALL must return 0");
+        assertForwardedGasWasConsumed(executor, FORWARDED_GAS);
         assertEquals(VALUE, track.getBalance(caller.getAddress()), "Caller keeps the value");
         assertEquals(Coin.ZERO, track.getBalance(authority.getAddress()), "Authority is not credited");
     }
@@ -123,14 +131,17 @@ class SelfDelegatedEoaTest {
         delegate(authority, stop);
         track.commit();
 
-        executeLegacyCall(config, track, alice, caller);
+        TransactionExecutor executor = executeLegacyCall(config, track, alice, caller);
 
         assertEquals(DataWord.ONE, track.getStorageValue(caller.getAddress(), SUCCESS_SLOT), "the CALL must return 1");
+        assertForwardedGasWasRefunded(executor, FORWARDED_GAS);
         assertEquals(VALUE, track.getBalance(authority.getAddress()));
     }
 
     private void assertHaltedOnTheIndicator(TransactionExecutor executor) {
-        assertNotNull(executor.getResult().getException(), "0xEF is an invalid opcode");
+        Exception exception = executor.getResult().getException();
+        assertInstanceOf(Program.IllegalOperationException.class, exception, "0xEF is an invalid opcode");
+        assertTrue(exception.getMessage().contains("opcode[ef]"), "the halt must be on the indicator: " + exception.getMessage());
         assertEquals(GAS_LIMIT, executor.getGasConsumed(), "an exceptional halt consumes all the gas");
         assertEquals(Coin.ZERO, track.getBalance(authority.getAddress()), "the value is not credited");
     }

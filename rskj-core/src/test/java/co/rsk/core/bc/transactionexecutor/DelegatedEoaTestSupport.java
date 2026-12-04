@@ -63,11 +63,21 @@ final class DelegatedEoaTestSupport {
     }
 
 
-    static void executeLegacyCall(TestSystemProperties config, Repository track, Account sender, Account receiver) {
+    static TransactionExecutor executeLegacyCall(TestSystemProperties config, Repository track, Account sender, Account receiver) {
         TransactionExecutor executor = execute(config, track, legacyCall(config, sender, receiver, Coin.ZERO));
 
         assertNull(executor.getResult().getException(), "the tx itself must not fail, only what it calls");
         assertFalse(executor.getResult().isRevert());
+        return executor;
+    }
+
+
+    static void assertForwardedGasWasConsumed(TransactionExecutor executor, long forwardedGas) {
+        assertTrue(executor.getGasConsumed() >= forwardedGas, "the inner call must halt exceptionally and burn the " + forwardedGas + " gas it was forwarded, but the tx only consumed " + executor.getGasConsumed());
+    }
+
+    static void assertForwardedGasWasRefunded(TransactionExecutor executor, long forwardedGas) {
+        assertTrue(executor.getGasConsumed() < forwardedGas, "the inner call must return the gas it did not spend, but the tx consumed " + executor.getGasConsumed());
     }
 
 

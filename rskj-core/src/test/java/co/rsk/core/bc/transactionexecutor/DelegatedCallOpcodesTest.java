@@ -24,11 +24,14 @@ import org.bouncycastle.util.encoders.Hex;
 import org.ethereum.core.Account;
 import org.ethereum.core.DelegationCodeResolver;
 import org.ethereum.core.Repository;
+import org.ethereum.core.TransactionExecutor;
 import org.ethereum.vm.DataWord;
 import org.junit.jupiter.api.Test;
 
 import static co.rsk.RskTestUtils.createRepository;
 import static co.rsk.core.bc.BlockExecutorTest.createAccount;
+import static co.rsk.core.bc.transactionexecutor.DelegatedEoaTestSupport.assertForwardedGasWasConsumed;
+import static co.rsk.core.bc.transactionexecutor.DelegatedEoaTestSupport.assertForwardedGasWasRefunded;
 import static co.rsk.core.bc.transactionexecutor.DelegatedEoaTestSupport.executeLegacyCall;
 import static co.rsk.core.bc.transactionexecutor.DelegatedEoaTestSupport.rskip545Active;
 import static co.rsk.core.bc.transactionexecutor.DelegatedEoaTestSupport.saveCode;
@@ -42,6 +45,9 @@ class DelegatedCallOpcodesTest {
     private static final byte OP_CALLCODE = (byte) 0xf2;
     private static final byte OP_DELEGATECALL = (byte) 0xf4;
     private static final byte OP_STATICCALL = (byte) 0xfa;
+
+    // Gas the Caller forwards with its inner call, as pushed by callerCode
+    private static final long FORWARDED_GAS = 0x0fffff;
 
     private static final DataWord SUCCESS_SLOT = DataWord.valueOf(0);
     private static final DataWord RETURNED_WORD_SLOT = DataWord.valueOf(1);
@@ -147,9 +153,9 @@ class DelegatedCallOpcodesTest {
         saveCode(track, delegate, delegateCode);
         track.commit();
 
-        executeLegacyCall(config, track, alice, caller);
+        TransactionExecutor executor = executeLegacyCall(config, track, alice, caller);
 
-        return new Execution(track, caller.getAddress(), authority.getAddress());
+        return new Execution(track, caller.getAddress(), authority.getAddress(), executor);
     }
 
     /**
@@ -180,7 +186,7 @@ class DelegatedCallOpcodesTest {
         return Hex.decode(code);
     }
 
-    private record Execution(Repository track, RskAddress caller, RskAddress authority) {
+    private record Execution(Repository track, RskAddress caller, RskAddress authority, TransactionExecutor executor) {
 
         DataWord callerStorage(DataWord slot) {
             return track.getStorageValue(caller, slot);
@@ -192,11 +198,14 @@ class DelegatedCallOpcodesTest {
 
         void assertCallSucceeded() {
             assertEquals(DataWord.ONE, callerStorage(SUCCESS_SLOT), "the call must succeed");
+            assertForwardedGasWasRefunded(executor, FORWARDED_GAS);
         }
 
         void assertCallFailed() {
             DataWord success = callerStorage(SUCCESS_SLOT);
             assertTrue(success == null || success.isZero(), "the call must fail");
+            // the 0 on the stack alone does not say the delegate code halted rather than failing cleanly
+            assertForwardedGasWasConsumed(executor, FORWARDED_GAS);
         }
     }
 }
