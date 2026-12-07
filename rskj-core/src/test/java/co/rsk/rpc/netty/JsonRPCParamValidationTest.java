@@ -63,6 +63,7 @@ class JsonRPCParamValidationTest {
     void eth_sendTransaction_accessListAddressNotHex_returnsInvalidParams() throws Exception {
         JsonResponse response = sendTransaction("""
                 "type": "0x1",
+                "gasPrice": "0x9184e72a000",
                 "accessList": [{"address": "0xzz%s", "storageKeys": []}]
                 """.formatted("00".repeat(19)));
 
@@ -109,7 +110,6 @@ class JsonRPCParamValidationTest {
                         "from": "%s",
                         "to": "%s",
                         "gas": "0x76c0",
-                        "gasPrice": "0x9184e72a000",
                         "value": "0x186a0",
                         "nonce": "0x1",
                         "chainId": "0x21",

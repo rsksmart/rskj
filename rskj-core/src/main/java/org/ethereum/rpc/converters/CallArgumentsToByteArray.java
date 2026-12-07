@@ -144,16 +144,7 @@ public class CallArgumentsToByteArray {
     }
 
     public TransactionType resolveType() {
-        if (args.getAuthorizationList() != null) {
-            return TransactionType.TYPE_4;
-        }
-        if (!isAbsent(args.getMaxFeePerGas()) || !isAbsent(args.getMaxPriorityFeePerGas())) {
-            return TransactionType.TYPE_2;
-        }
-        if (args.getAccessList() != null) {
-            return TransactionType.TYPE_1;
-        }
-        return TransactionType.LEGACY;
+        return TransactionInput.typeImpliedBy(args);
     }
 
     public byte[] getAccessListBytes() {

@@ -225,6 +225,7 @@ class NonceGasLimitCanonicalEncodingTest {
             case TYPE_1 -> {
                 setTypedFields(args, "0x1");
                 args.setGasPrice(hex(DEFAULT_GAS_PRICE.asBigInteger()));
+                args.setAccessList(List.of());
             }
             case TYPE_2 -> {
                 setTypedFields(args, "0x2");

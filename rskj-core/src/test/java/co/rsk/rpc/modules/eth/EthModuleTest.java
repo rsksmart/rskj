@@ -53,6 +53,7 @@ import org.ethereum.rpc.parameters.HexDataParam;
 import org.ethereum.util.ByteUtil;
 import org.ethereum.util.RLP;
 import org.ethereum.util.TransactionFactoryHelper;
+import org.ethereum.util.TransactionTypeRequestCases;
 import org.ethereum.vm.DataWord;
 import org.ethereum.vm.OverrideablePrecompiledContracts;
 import org.ethereum.vm.PrecompiledContracts;
@@ -63,6 +64,7 @@ import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.mockito.ArgumentCaptor;
 
 import java.math.BigInteger;
@@ -925,7 +927,10 @@ class EthModuleTest {
         entry.setR("0xzz");
         entry.setS("0x1");
 
-        assertSendTransactionInvalidParams("0x4", args -> args.setAuthorizationList(List.of(entry)),
+        assertSendTransactionInvalidParams("0x4", args -> {
+                    args.setGasPrice(null);
+                    args.setAuthorizationList(List.of(entry));
+                },
                 "Authorization list entry r must be hex at index 0");
     }
 
@@ -2156,7 +2161,10 @@ class EthModuleTest {
     void sendTransaction_invalidAuthorizationEntry_throwsInvalidParams(String field, String value, String expectedMessage) {
         CallArguments.AuthorizationListEntry entry = authorizationEntryWith(field, value);
 
-        assertSendTransactionInvalidParams("0x4", args -> args.setAuthorizationList(List.of(entry)), expectedMessage);
+        assertSendTransactionInvalidParams("0x4", args -> {
+                    args.setGasPrice(null);
+                    args.setAuthorizationList(List.of(entry));
+                }, expectedMessage);
     }
 
     private static CallArguments.AuthorizationListEntry authorizationEntryWith(String field, String value) {
@@ -2230,6 +2238,57 @@ class EthModuleTest {
 
         assertNotNull(params.authorizationList());
         assertEquals(1, params.authorizationList().size());
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("org.ethereum.util.TransactionTypeRequestCases#rejected")
+    void sendTransaction_fieldsDisagreeWithType_isRejected(TransactionTypeRequestCases.Shape shape) {
+        Wallet wallet = new Wallet(new HashMapDB());
+        RskAddress sender = wallet.addAccount();
+        CallArguments args = shape.applyTo(TransactionFactoryHelper.createArguments(sender, wallet.addAccount()),
+                typeRequestAccessListEntry(), Rskip545TestSupport.defaultType4AuthorizationEntry());
+        TransactionPoolAddResult added = mock(TransactionPoolAddResult.class);
+        when(added.transactionsWereAdded()).thenReturn(true);
+        TransactionGateway transactionGateway = mock(TransactionGateway.class);
+        when(transactionGateway.receiveTransaction(any(Transaction.class))).thenReturn(added);
+        EthModuleTransactionBase ethModuleTransaction = new EthModuleTransactionBase(
+                Constants.regtest(), wallet, mock(TransactionPool.class), transactionGateway);
+        CallArgumentsParam callArgumentsParam = TransactionFactoryHelper.toCallArgumentsParam(args);
+
+        RskJsonRpcRequestException ex = assertThrows(RskJsonRpcRequestException.class,
+                () -> ethModuleTransaction.sendTransaction(callArgumentsParam));
+        assertEquals(-32602, ex.getCode());
+        assertEquals(shape.sendError(), ex.getMessage());
+        verify(transactionGateway, never()).receiveTransaction(any(Transaction.class));
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("org.ethereum.util.TransactionTypeRequestCases#accepted")
+    void sendTransaction_typeFollowsFields_keepsEveryField(TransactionTypeRequestCases.Shape shape) {
+        Wallet wallet = new Wallet(new HashMapDB());
+        RskAddress sender = wallet.addAccount();
+        CallArguments.AccessListEntry accessListEntry = typeRequestAccessListEntry();
+        CallArguments args = shape.applyTo(TransactionFactoryHelper.createArguments(sender, wallet.addAccount()),
+                accessListEntry, Rskip545TestSupport.defaultType4AuthorizationEntry());
+        TransactionPoolAddResult added = mock(TransactionPoolAddResult.class);
+        when(added.transactionsWereAdded()).thenReturn(true);
+        TransactionGateway transactionGateway = mock(TransactionGateway.class);
+        when(transactionGateway.receiveTransaction(any(Transaction.class))).thenReturn(added);
+        EthModuleTransactionBase ethModuleTransaction = new EthModuleTransactionBase(
+                Constants.regtest(), wallet, mock(TransactionPool.class), transactionGateway);
+
+        ethModuleTransaction.sendTransaction(TransactionFactoryHelper.toCallArgumentsParam(args));
+
+        ArgumentCaptor<Transaction> captor = ArgumentCaptor.forClass(Transaction.class);
+        verify(transactionGateway).receiveTransaction(captor.capture());
+        shape.assertCarriedBy(captor.getValue(), accessListEntry);
+    }
+
+    private static CallArguments.AccessListEntry typeRequestAccessListEntry() {
+        CallArguments.AccessListEntry entry = new CallArguments.AccessListEntry();
+        entry.setAddress("0x" + "11".repeat(20));
+        entry.setStorageKeys(List.of("0x" + "00".repeat(31) + "01"));
+        return entry;
     }
 
     private Transaction createMockTransaction(String fromAddress) {

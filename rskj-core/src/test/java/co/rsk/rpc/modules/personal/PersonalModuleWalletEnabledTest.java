@@ -6,18 +6,24 @@ import co.rsk.core.Wallet;
 import co.rsk.util.HexUtils;
 import org.bouncycastle.util.encoders.Hex;
 import org.ethereum.core.Rskip545TestSupport;
+import org.ethereum.core.Transaction;
 import org.ethereum.core.TransactionPool;
+import org.ethereum.core.TransactionPoolAddResult;
 import org.ethereum.datasource.HashMapDB;
 import org.ethereum.facade.Ethereum;
 import org.ethereum.rpc.CallArguments;
 import org.ethereum.rpc.parameters.CallArgumentsParam;
 import org.ethereum.util.TransactionFactoryHelper;
+import org.ethereum.util.TransactionTypeRequestCases;
 import org.ethereum.crypto.ECKey;
 import org.ethereum.rpc.exception.RskJsonRpcRequestException;
 import org.ethereum.rpc.parameters.HexKeyParam;
 import org.ethereum.util.ByteUtil;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
+import org.mockito.ArgumentCaptor;
 
 import java.util.List;
 import java.util.function.Consumer;
@@ -136,7 +142,10 @@ class PersonalModuleWalletEnabledTest {
         entry.setR("0xzz");
         entry.setS("0x1");
 
-        assertSendTransactionInvalidParams("0x4", args -> args.setAuthorizationList(List.of(entry)),
+        assertSendTransactionInvalidParams("0x4", args -> {
+                    args.setGasPrice(null);
+                    args.setAuthorizationList(List.of(entry));
+                },
                 "Authorization list entry r must be hex at index 0");
     }
 
@@ -145,8 +154,60 @@ class PersonalModuleWalletEnabledTest {
         CallArguments.AuthorizationListEntry entry = Rskip545TestSupport.defaultType4AuthorizationEntry();
         entry.setYParity("0x100");
 
-        assertSendTransactionInvalidParams("0x4", args -> args.setAuthorizationList(List.of(entry)),
+        assertSendTransactionInvalidParams("0x4", args -> {
+                    args.setGasPrice(null);
+                    args.setAuthorizationList(List.of(entry));
+                },
                 "Authorization y_parity must fit in a single byte at index 0");
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("org.ethereum.util.TransactionTypeRequestCases#rejected")
+    void sendTransaction_fieldsDisagreeWithType_isRejected(TransactionTypeRequestCases.Shape shape) {
+        Wallet wallet = new Wallet(new HashMapDB());
+        RskAddress sender = wallet.addAccount("passphrase1");
+        Ethereum eth = mock(Ethereum.class);
+        TransactionPoolAddResult added = mock(TransactionPoolAddResult.class);
+        when(added.transactionsWereAdded()).thenReturn(true);
+        when(eth.submitTransaction(any())).thenReturn(added);
+        PersonalModuleWalletEnabled personalModuleWalletEnabled = new PersonalModuleWalletEnabled(config, eth, wallet, mock(TransactionPool.class));
+        CallArguments args = shape.applyTo(TransactionFactoryHelper.createArguments(sender, new RskAddress(new ECKey().getAddress())),
+                typeRequestAccessListEntry(), Rskip545TestSupport.defaultType4AuthorizationEntry());
+        CallArgumentsParam argsParam = TransactionFactoryHelper.toCallArgumentsParam(args);
+
+        RskJsonRpcRequestException ex = Assertions.assertThrows(RskJsonRpcRequestException.class,
+                () -> personalModuleWalletEnabled.sendTransaction(argsParam, "passphrase1"));
+        assertEquals(-32602, ex.getCode());
+        assertEquals(shape.sendError(), ex.getMessage());
+        verify(eth, never()).submitTransaction(any());
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("org.ethereum.util.TransactionTypeRequestCases#accepted")
+    void sendTransaction_typeFollowsFields_keepsEveryField(TransactionTypeRequestCases.Shape shape) throws Exception {
+        Wallet wallet = new Wallet(new HashMapDB());
+        RskAddress sender = wallet.addAccount("passphrase1");
+        Ethereum eth = mock(Ethereum.class);
+        TransactionPoolAddResult added = mock(TransactionPoolAddResult.class);
+        when(added.transactionsWereAdded()).thenReturn(true);
+        when(eth.submitTransaction(any())).thenReturn(added);
+        PersonalModuleWalletEnabled personalModuleWalletEnabled = new PersonalModuleWalletEnabled(config, eth, wallet, mock(TransactionPool.class));
+        CallArguments.AccessListEntry accessListEntry = typeRequestAccessListEntry();
+        CallArguments args = shape.applyTo(TransactionFactoryHelper.createArguments(sender, new RskAddress(new ECKey().getAddress())),
+                accessListEntry, Rskip545TestSupport.defaultType4AuthorizationEntry());
+
+        personalModuleWalletEnabled.sendTransaction(TransactionFactoryHelper.toCallArgumentsParam(args), "passphrase1");
+
+        ArgumentCaptor<Transaction> captor = ArgumentCaptor.forClass(Transaction.class);
+        verify(eth).submitTransaction(captor.capture());
+        shape.assertCarriedBy(captor.getValue(), accessListEntry);
+    }
+
+    private static CallArguments.AccessListEntry typeRequestAccessListEntry() {
+        CallArguments.AccessListEntry entry = new CallArguments.AccessListEntry();
+        entry.setAddress("0x" + "11".repeat(20));
+        entry.setStorageKeys(List.of("0x" + "00".repeat(31) + "01"));
+        return entry;
     }
 
     private void assertSendTransactionInvalidParams(
