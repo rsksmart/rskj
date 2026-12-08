@@ -23,6 +23,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
 import com.fasterxml.jackson.databind.deser.std.StdDeserializer;
 import org.ethereum.rpc.CallArguments;
+import org.ethereum.rpc.exception.RskJsonRpcRequestException;
 
 import javax.annotation.Nullable;
 import java.io.IOException;
@@ -232,8 +233,11 @@ public class CallArgumentsParam {
 
         @Nullable
         private static List<CallArguments.AccessListEntry> parseAccessList(@Nullable JsonNode arrayNode) {
-            if (arrayNode == null || arrayNode.isNull() || !arrayNode.isArray()) {
+            if (arrayNode == null || arrayNode.isNull()) {
                 return null;
+            }
+            if (!arrayNode.isArray()) {
+                throw RskJsonRpcRequestException.invalidParamError("accessList must be an array");
             }
             List<CallArguments.AccessListEntry> entries = new ArrayList<>();
             for (JsonNode entryNode : arrayNode) {
@@ -243,6 +247,10 @@ public class CallArgumentsParam {
                     entry.setAddress(addressNode.asText());
                 }
                 JsonNode keysNode = entryNode.get("storageKeys");
+                if (keysNode != null && !keysNode.isNull() && !keysNode.isArray()) {
+                    throw RskJsonRpcRequestException.invalidParamError(
+                            "Access list entry storageKeys must be an array at index " + entries.size());
+                }
                 if (keysNode != null && keysNode.isArray()) {
                     List<String> keys = new ArrayList<>();
                     for (JsonNode keyNode : keysNode) {
@@ -257,8 +265,11 @@ public class CallArgumentsParam {
 
         @Nullable
         private static List<CallArguments.AuthorizationListEntry> parseAuthorizationList(@Nullable JsonNode arrayNode) {
-            if (arrayNode == null || arrayNode.isNull() || !arrayNode.isArray()) {
+            if (arrayNode == null || arrayNode.isNull()) {
                 return null;
+            }
+            if (!arrayNode.isArray()) {
+                throw RskJsonRpcRequestException.invalidParamError("authorizationList must be an array");
             }
             List<CallArguments.AuthorizationListEntry> entries = new ArrayList<>();
             for (JsonNode entryNode : arrayNode) {

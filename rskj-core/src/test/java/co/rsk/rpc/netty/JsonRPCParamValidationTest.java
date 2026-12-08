@@ -33,6 +33,7 @@ import org.ethereum.core.TransactionPool;
 import org.ethereum.datasource.HashMapDB;
 import org.ethereum.rpc.dto.BlockResultDTO;
 import org.ethereum.rpc.dto.TransactionResultDTO;
+import org.ethereum.rpc.Web3;
 import org.ethereum.rpc.exception.RskErrorResolver;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -88,6 +89,75 @@ class JsonRPCParamValidationTest {
         assertEquals(-32602, response.getCode());
         assertEquals("Authorization list entry r must be hex at index 0",
                 response.getResponse().get("error").get("message").asText());
+    }
+
+    @Test
+    void eth_sendTransaction_accessListNotArray_returnsInvalidParams() throws Exception {
+        JsonResponse response = sendTransaction("""
+                "type": "0x1",
+                "accessList": "0x00"
+                """);
+
+        assertEquals(-32602, response.getCode());
+        assertEquals("accessList must be an array",
+                response.getResponse().get("error").get("message").asText());
+        verify(handler, never()).eth_sendTransaction(any());
+    }
+
+    @Test
+    void eth_sendTransaction_storageKeysNotArray_returnsInvalidParams() throws Exception {
+        JsonResponse response = sendTransaction("""
+                "type": "0x1",
+                "accessList": [{"address": "0x%s", "storageKeys": "0x%s"}]
+                """.formatted("11".repeat(20), "00".repeat(31) + "07"));
+
+        assertEquals(-32602, response.getCode());
+        assertEquals("Access list entry storageKeys must be an array at index 0",
+                response.getResponse().get("error").get("message").asText());
+        verify(handler, never()).eth_sendTransaction(any());
+    }
+
+    @Test
+    void eth_call_authorizationListNotArray_returnsInvalidParams() throws Exception {
+        JsonResponse response = jsonRpcServer.handleJsonNodeRequest(objectMapper.readTree("""
+                {"jsonrpc": "2.0", "method": "eth_call", "id": 1,
+                 "params": [{"to": "0x%s", "authorizationList": {}}, "latest"]}
+                """.formatted("11".repeat(20))));
+
+        assertEquals(-32602, response.getCode());
+        assertEquals("authorizationList must be an array",
+                response.getResponse().get("error").get("message").asText());
+        verify(handler, never()).eth_call(any(), any());
+    }
+
+    @Test
+    void eth_estimateGas_accessListNotArray_returnsInvalidParams() throws Exception {
+        JsonResponse response = jsonRpcServer.handleJsonNodeRequest(objectMapper.readTree("""
+                {"jsonrpc": "2.0", "method": "eth_estimateGas", "id": 1,
+                 "params": [{"to": "0x%s", "accessList": "0x00"}]}
+                """.formatted("11".repeat(20))));
+
+        assertEquals(-32602, response.getCode());
+        assertEquals("accessList must be an array",
+                response.getResponse().get("error").get("message").asText());
+        verify(handler, never()).eth_estimateGas(any());
+    }
+
+    @Test
+    void personal_sendTransaction_accessListNotArray_returnsInvalidParams() throws Exception {
+        Web3 web3 = mock(Web3.class);
+        JsonRpcCustomServer server = new JsonRpcCustomServer(web3, Web3.class, Collections.emptyList(), objectMapper);
+        server.setErrorResolver(new MultipleErrorResolver(new RskErrorResolver(), AnnotationsErrorResolver.INSTANCE, DefaultErrorResolver.INSTANCE));
+
+        JsonResponse response = server.handleJsonNodeRequest(objectMapper.readTree("""
+                {"jsonrpc": "2.0", "method": "personal_sendTransaction", "id": 1,
+                 "params": [{"from": "0x%s", "accessList": "0x00"}, "passphrase"]}
+                """.formatted("11".repeat(20))));
+
+        assertEquals(-32602, response.getCode());
+        assertEquals("accessList must be an array",
+                response.getResponse().get("error").get("message").asText());
+        verify(web3, never()).personal_sendTransaction(any(), any());
     }
 
     /** Sends a raw eth_sendTransaction request from a wallet account, with {@code typedFields} added to its arguments. */
