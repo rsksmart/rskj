@@ -293,6 +293,24 @@ class TypedTransactionTest {
     }
 
     @Test
+    void fromRpcArgs_emptyFeeCapStrings_areAbsent_onSendAndCall() {
+        org.ethereum.rpc.CallArguments args = new org.ethereum.rpc.CallArguments();
+        args.setTo("0x7986b3df570230288501eea3d890bd66948c9b79");
+        args.setGas("0x5208");
+        args.setGasPrice("0x1");
+        args.setMaxFeePerGas("");
+        args.setMaxPriorityFeePerGas("");
+        args.setValue("0x0");
+
+        Transaction tx = Transaction.fromCallArguments(args, () -> "0", (byte) 33);
+
+        assertEquals(TransactionType.LEGACY, tx.getType());
+        assertEquals(Coin.valueOf(1), tx.getGasPrice());
+        assertEquals(TransactionType.LEGACY,
+                new org.ethereum.rpc.converters.CallArgumentsToByteArray(args).resolveType());
+    }
+
+    @Test
     void type1FromRpcArgs_emptyAccessList_encodeDecodePreservesBytes() {
         org.ethereum.rpc.CallArguments args = new org.ethereum.rpc.CallArguments();
         args.setFrom("0xcd2a3d9f938e13cd947ec05abc7fe734df8dd826");

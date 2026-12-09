@@ -665,8 +665,9 @@ class EthModuleType4CallSimulationTest {
     void send_typeFollowsFields_andMatchesTheCall(TransactionTypeRequestCases.Shape shape) {
         CallArgumentsParam params = typeRequest(shape);
         if (shape.expectedType() == null) {
+            CallArguments args = params.toCallArguments();
             RskJsonRpcRequestException ex = assertThrows(RskJsonRpcRequestException.class,
-                    () -> Transaction.fromCallArguments(params.toCallArguments(), null, CHAIN_ID));
+                    () -> Transaction.fromCallArguments(args, null, CHAIN_ID));
             assertEquals(-32602, ex.getCode(), ex.getMessage());
             return;
         }

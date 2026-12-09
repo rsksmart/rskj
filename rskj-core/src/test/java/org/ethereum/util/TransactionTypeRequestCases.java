@@ -42,7 +42,10 @@ public final class TransactionTypeRequestCases {
     public static final String MAX_FEE = "0x2";
     public static final String MAX_PRIORITY = "0x1";
 
-    public enum Field { GAS_PRICE, FEE_CAPS, ACCESS_LIST, EMPTY_ACCESS_LIST, AUTHORIZATION_LIST, EMPTY_AUTHORIZATION_LIST }
+    public enum Field {
+        GAS_PRICE, FEE_CAPS, MAX_PRIORITY_FEE_ONLY, ACCESS_LIST, EMPTY_ACCESS_LIST, AUTHORIZATION_LIST,
+        EMPTY_AUTHORIZATION_LIST
+    }
 
     /**
      * A request shape. {@code expectedType} is the type the send must produce, null when the send must refuse it
@@ -67,6 +70,9 @@ public final class TransactionTypeRequestCases {
             }
             if (fields.contains(Field.FEE_CAPS)) {
                 args.setMaxFeePerGas(MAX_FEE);
+                args.setMaxPriorityFeePerGas(MAX_PRIORITY);
+            }
+            if (fields.contains(Field.MAX_PRIORITY_FEE_ONLY)) {
                 args.setMaxPriorityFeePerGas(MAX_PRIORITY);
             }
             if (fields.contains(Field.ACCESS_LIST)) {
@@ -138,6 +144,8 @@ public final class TransactionTypeRequestCases {
                         Field.GAS_PRICE, Field.FEE_CAPS),
                 rejected("type 0x4 + gasPrice + fee caps + authorizationList", "0x4", CHAIN_ID, GAS_PRICE_WITH_FEE_CAPS,
                         Field.GAS_PRICE, Field.FEE_CAPS, Field.AUTHORIZATION_LIST),
+                rejected("gasPrice + maxPriorityFeePerGas only, no type", null, CHAIN_ID, GAS_PRICE_WITH_FEE_CAPS,
+                        Field.GAS_PRICE, Field.MAX_PRIORITY_FEE_ONLY),
                 rejected("gasPrice + empty authorizationList, no type", null, CHAIN_ID,
                         "Set-code transaction authorization_list must not be empty",
                         Field.GAS_PRICE, Field.EMPTY_AUTHORIZATION_LIST),

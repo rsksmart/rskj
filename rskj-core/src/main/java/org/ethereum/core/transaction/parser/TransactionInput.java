@@ -155,14 +155,7 @@ public final class TransactionInput {
         if (declared.type() == TransactionType.TYPE_3) {
             return declared; // refused by the envelope parser, as an unsupported type
         }
-        boolean hasGasPrice = isPresent(args.getGasPrice());
-        if (hasGasPrice && (isPresent(args.getMaxFeePerGas()) || isPresent(args.getMaxPriorityFeePerGas()))) {
-            throw invalidParamError(Rskip546FeeValidation.ERR_GAS_PRICE_WITH_FEE_CAPS);
-        }
-        // An empty list is left to the list codec, which refuses it with its own message.
-        if (hasGasPrice && args.getAuthorizationList() != null && !args.getAuthorizationList().isEmpty()) {
-            throw invalidParamError(ERR_GAS_PRICE_WITH_AUTHORIZATION_LIST);
-        }
+        rejectGasPriceConflicts(args);
         TransactionTypePrefix implied = TransactionTypePrefix.typed(typeImpliedBy(args));
         if (args.getType() != null && declared.type() != implied.type()) {
             String impliedText = implied.isLegacy() ? "legacy (omit type)" : "type " + implied.toRpcString();
@@ -170,6 +163,19 @@ public final class TransactionInput {
                     + " does not match the fields given, which imply " + impliedText);
         }
         return implied;
+    }
+
+    private static void rejectGasPriceConflicts(CallArguments args) {
+        if (!isPresent(args.getGasPrice())) {
+            return;
+        }
+        if (isPresent(args.getMaxFeePerGas()) || isPresent(args.getMaxPriorityFeePerGas())) {
+            throw invalidParamError(Rskip546FeeValidation.ERR_GAS_PRICE_WITH_FEE_CAPS);
+        }
+        // An empty list is left to the list codec, which refuses it with its own message.
+        if (args.getAuthorizationList() != null && !args.getAuthorizationList().isEmpty()) {
+            throw invalidParamError(ERR_GAS_PRICE_WITH_AUTHORIZATION_LIST);
+        }
     }
 
     /** The type the fields imply: authorizationList → 4, fee caps → 2, accessList → 1, else legacy. */
