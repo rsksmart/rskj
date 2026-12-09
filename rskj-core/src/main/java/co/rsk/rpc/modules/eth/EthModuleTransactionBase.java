@@ -128,8 +128,14 @@ public class EthModuleTransactionBase implements EthModuleTransaction {
             try {
                 result = transactionGateway.receiveTransaction(tx);
             } catch (IllegalArgumentException e) {
-                // BC throws for an r that is not a curve point. At most one recovery in all: the pool did none, or memoized it.
-                if (!isSenderRecoverable(tx)) {
+                // BC throws for an r that is not a curve point. Reuses the pool's recovery; retries it only if it threw.
+                RskAddress sender;
+                try {
+                    sender = tx.getSender();
+                } catch (IllegalArgumentException invalidSignature) {
+                    throw invalidParamError(ERR_INVALID_SIGNATURE, invalidSignature);
+                }
+                if (RskAddress.nullAddress().equals(sender)) {
                     throw invalidParamError(ERR_INVALID_SIGNATURE, e);
                 }
                 throw e;
@@ -148,14 +154,6 @@ public class EthModuleTransactionBase implements EthModuleTransaction {
             if (LOGGER.isDebugEnabled()) {
                 LOGGER.debug("eth_sendRawTransaction({}): {}", rawData, s);
             }
-        }
-    }
-
-    private static boolean isSenderRecoverable(Transaction tx) {
-        try {
-            return !RskAddress.nullAddress().equals(tx.getSender());
-        } catch (IllegalArgumentException e) {
-            return false;
         }
     }
 }
