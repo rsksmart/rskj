@@ -22,6 +22,7 @@ import co.rsk.core.RskAddress;
 import org.ethereum.core.transaction.TransactionType;
 import org.ethereum.util.ByteUtil;
 import org.ethereum.util.RLP;
+import org.ethereum.vm.PrecompiledContracts;
 
 import java.math.BigInteger;
 
@@ -127,6 +128,40 @@ public final class Rskip546TestSupport {
         byte[][] fields = type2Fields(chainId, to, maxPriorityFeePerGas, maxFeePerGas, value, gasLimit, nonce, data,
                 accessListBytes);
         return Transaction.fromRaw(buildRawType2Bytes(fields));
+    }
+
+
+    public static byte[] unsignedRemascShapedType1Bytes() {
+        byte[] empty = RLP.encodeElement(null);
+        return buildRawType1Bytes(
+                RLP.encodeByte(REGTEST_CHAIN_ID),
+                empty,
+                empty,
+                empty,
+                RLP.encodeRskAddress(PrecompiledContracts.REMASC_ADDR),
+                empty,
+                empty,
+                EMPTY_ACCESS_LIST,
+                empty,
+                empty,
+                empty);
+    }
+
+    public static byte[] unsignedRemascShapedType2Bytes() {
+        byte[] empty = RLP.encodeElement(null);
+        return buildRawType2Bytes(
+                RLP.encodeByte(REGTEST_CHAIN_ID),
+                empty,
+                empty,
+                empty,
+                empty,
+                RLP.encodeRskAddress(PrecompiledContracts.REMASC_ADDR),
+                empty,
+                empty,
+                EMPTY_ACCESS_LIST,
+                empty,
+                empty,
+                empty);
     }
 
     public static byte[] buildRawType1Bytes(byte[]... encodedFields) {

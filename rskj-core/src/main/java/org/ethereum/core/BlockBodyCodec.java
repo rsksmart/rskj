@@ -88,9 +88,10 @@ public final class BlockBodyCodec {
      * the RLP byte-string envelope for typed transactions, recovering the canonical
      * {@code type || payload} bytes.
      *
-     * The last element is the Remasc transaction. Being last is a property of the block, so it is
-     * decided here; everything else about the Remasc transaction is decided by
-     * {@link RemascTransaction#tryParse(byte[])}, which is also the only way to build one.
+     * <p>Only the last element can be the Remasc transaction. Being last is a property of the
+     * block, so it is decided here. Whether that element is the Remasc transaction is decided by
+     * {@link RemascTransaction#tryParse(byte[])}; when it is not, the element decodes as an
+     * ordinary transaction.
      *
      * @see #encodeTransaction(Transaction) for the inverse operation
      */

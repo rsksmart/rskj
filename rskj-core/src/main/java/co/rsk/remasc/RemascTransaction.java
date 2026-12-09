@@ -64,6 +64,17 @@ public class RemascTransaction extends Transaction {
         }
     };
 
+    /**
+     * Returns the Remasc transaction encoded by {@code rawData}, or empty when those bytes are not
+     * a legacy envelope with the Remasc shape. A typed envelope and a malformed one also return
+     * empty, so the caller decodes them through the ordinary parser, which reports the error.
+     *
+     * A gas limit encoded as the empty string is the one failure not left to that parser:
+     * construction does not validate, so the ordinary parser would accept those bytes and the
+     * error would be lost. It is reported here instead.
+     *
+     * @throws IllegalArgumentException when the bytes have the Remasc shape but encode gasLimit as an empty string
+     */
     public static Optional<RemascTransaction> tryParse(byte[] rawData) {
         ParsedType0Transaction parsed;
         try {

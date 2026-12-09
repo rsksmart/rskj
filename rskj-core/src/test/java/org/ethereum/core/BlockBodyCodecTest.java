@@ -30,6 +30,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.mockito.MockedConstruction;
 
 import java.math.BigInteger;
 import java.util.List;
@@ -41,6 +42,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mockConstruction;
 
 class BlockBodyCodecTest {
 
@@ -59,6 +61,19 @@ class BlockBodyCodecTest {
 
         assertEquals(1, decoded.size());
         assertInstanceOf(RemascTransaction.class, decoded.get(0));
+    }
+
+    @Test
+    void decodeTransactions_remascSlotIsNotParsedThroughTheTypedPath() {
+        byte[] rlpList = RLP.encodeList(new RemascTransaction(1).getEncoded());
+        RLPList txList = RLP.decodeList(rlpList);
+
+        try (MockedConstruction<ImmutableTransaction> typedParses = mockConstruction(ImmutableTransaction.class)) {
+            List<Transaction> decoded = BlockBodyCodec.decodeTransactions(txList);
+
+            assertTrue(typedParses.constructed().isEmpty(), "The Remasc slot must be decoded as a legacy RemascTransaction, not through the generic parser");
+            assertInstanceOf(RemascTransaction.class, decoded.get(0));
+        }
     }
 
     @ParameterizedTest
@@ -88,18 +103,7 @@ class BlockBodyCodecTest {
 
     @Test
     void decodeTransactions_unsignedTypedEnvelopeInRemascSlot_isNotConvertedIntoRemasc() {
-        Transaction typedRemasc = Transaction.fromRaw(Rskip546TestSupport.buildRawType1Bytes(
-                RLP.encodeByte((byte) 33),
-                RLP.encodeElement(null),
-                RLP.encodeElement(null),
-                RLP.encodeElement(null),
-                RLP.encodeRskAddress(PrecompiledContracts.REMASC_ADDR),
-                RLP.encodeElement(null),
-                RLP.encodeElement(null),
-                Rskip546TestSupport.EMPTY_ACCESS_LIST,
-                RLP.encodeElement(null),
-                RLP.encodeElement(null),
-                RLP.encodeElement(null)));
+        Transaction typedRemasc = Transaction.fromRaw(Rskip546TestSupport.unsignedRemascShapedType1Bytes());
         RLPList txList = RLP.decodeList(RLP.encodeList(BlockBodyCodec.encodeTransaction(typedRemasc)));
 
         List<Transaction> decoded = BlockBodyCodec.decodeTransactions(txList);
