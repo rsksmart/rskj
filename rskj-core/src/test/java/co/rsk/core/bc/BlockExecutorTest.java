@@ -2316,6 +2316,8 @@ public class BlockExecutorTest {
         track.saveCode(
                 authority.getAddress(),
                 org.ethereum.core.DelegationCodeResolver.createDelegatedCode(new RskAddress(new ECKey().getAddress())));
+        track.initializeStorage(authority.getAddress());
+        track.setDelegationAuthority(authority.getAddress());
 
         track.commit();
 

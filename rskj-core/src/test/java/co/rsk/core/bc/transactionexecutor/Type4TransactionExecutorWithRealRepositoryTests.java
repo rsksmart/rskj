@@ -330,6 +330,87 @@ class Type4TransactionExecutorWithRealRepositoryTests extends Type4TransactionEx
         assertEquals(ONE_NONCE, repository.getNonce(sender));
     }
 
+    @Test
+    void authorityWithIndicatorCodeButNoDelegationAuthority_tupleIsSkipped() {
+        MutableRepository repository = createRepository();
+
+
+        byte[] lookalikeCode = DelegationCodeResolver.createDelegatedCode(createRandomAddress());
+        repository.createAccount(authorityAddress);
+        repository.setNonce(authorityAddress, ZERO_NONCE);
+        repository.saveCode(authorityAddress, lookalikeCode);
+
+        fundSender(repository, ZERO_NONCE, 1_000_000);
+        prepareReceiver(repository);
+
+        assertTrue(DelegationCodeResolver.isDelegatedCode(repository.getCode(authorityAddress)), "the authority code must be a well-formed indicator, so only the missing flag can skip the tuple");
+        assertFalse(repository.hasDelegationAuthority(authorityAddress), "no authorization was ever signed for this authority");
+        assertFalse(repository.isActiveDelegatedEOA(authorityAddress), "an indicator without the flag is not a delegated account");
+
+        SetCodeAuthorization authorization = createValidAuthorizationTuple(
+                delegatedAddress,
+                ZERO_NONCE,
+                constants.getChainId(),
+                authorityKey
+        );
+
+        Transaction tx = createSignedType4Transaction(
+                senderKey,
+                constants.getChainId(),
+                ZERO_NONCE,
+                600_000,
+                1,
+                1,
+                receiver,
+                2,
+                EMPTY_DATA,
+                authorization
+        );
+        mockSuccessfulProgramInvokeForAnyRepository(tx);
+
+        assertTrue(newExecutorWithRealSignatureCache(tx, repository).executeTransaction(), "a skipped tuple must not fail the outer transaction");
+
+        assertAuthorityStateUnchanged(repository, authorityAddress, lookalikeCode, ZERO_NONCE);
+        assertFalse(repository.hasDelegationAuthority(authorityAddress), "a skipped tuple must not mark the authority as delegated");
+        assertEquals(ONE_NONCE, repository.getNonce(sender));
+    }
+
+
+    @Test
+    void secondTupleOfTheSameAuthority_isAcceptedOnTheDelegationWrittenByTheFirst() {
+        MutableRepository repository = createRepository();
+        prepareAuthority(repository, authorityAddress, ZERO_NONCE, EMPTY_CODE);
+        fundSender(repository, ZERO_NONCE, 1_000_000);
+        prepareReceiver(repository);
+
+        RskAddress secondDelegate = createRandomAddress();
+
+        SetCodeAuthorization firstTuple = createValidAuthorizationTuple(delegatedAddress, ZERO_NONCE, constants.getChainId(), authorityKey);
+        SetCodeAuthorization secondTuple = createValidAuthorizationTuple(secondDelegate, ONE_NONCE, constants.getChainId(), authorityKey);
+
+        Transaction tx = createSignedType4Transaction(
+                senderKey,
+                constants.getChainId(),
+                ZERO_NONCE,
+                600_000,
+                1,
+                1,
+                receiver,
+                2,
+                EMPTY_DATA,
+                firstTuple,
+                secondTuple
+        );
+        mockSuccessfulProgramInvokeForAnyRepository(tx);
+
+        assertTrue(newExecutorWithRealSignatureCache(tx, repository).executeTransaction());
+
+        assertAuthorityDelegatedTo(repository, authorityAddress, secondDelegate);
+        assertEquals(BigInteger.valueOf(2), repository.getNonce(authorityAddress), "both tuples must have applied");
+        assertTrue(repository.isActiveDelegatedEOA(authorityAddress));
+    }
+
+
     // -------------------------------------------------------------------------
     // Sender code validation
     // -------------------------------------------------------------------------

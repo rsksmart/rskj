@@ -44,7 +44,7 @@ public class SetCodeAuthorizationTransactionExecutor {
         byte[] code = repository.getCode(authority);
         BigInteger currentNonce  = repository.getNonce(authority);
 
-        verifyAuthorityCode(code);
+        verifyAuthorityCodeIsEmptyOrDelegated(authority, code, repository);
         verifyAuthorityNonce(authorization.getNonceAsInteger(), currentNonce);
 
         long refund = calculateRefund(code, currentNonce, repository.getBalance(authority));
@@ -54,6 +54,16 @@ public class SetCodeAuthorizationTransactionExecutor {
         repository.increaseNonce(authority);
 
         return refund;
+    }
+
+    private void verifyAuthorityCodeIsEmptyOrDelegated(RskAddress authority,  byte[] code,  Repository repository) {
+        if (code == null || code.length == 0) {
+            return;
+        }
+        if (repository.isActiveDelegatedEOA(authority)) {
+            return;
+        }
+        throw new IllegalStateException("Authority contains non-delegated code");
     }
 
     private void verifyChainId(BigInteger chainId, BigInteger outerTransactionChainId) {
@@ -90,17 +100,6 @@ public class SetCodeAuthorizationTransactionExecutor {
 
         return authority;
     }
-
-    private void verifyAuthorityCode(byte[] code) {
-        if (code == null || code.length == 0) {
-            return;
-        }
-        if (DelegationCodeResolver.isDelegatedCode(code)) {
-            return;
-        }
-        throw new IllegalStateException("Authority contains non-delegated code");
-    }
-
 
     private void verifyAuthorityNonce(BigInteger expectedNonce, BigInteger currentNonce) {
         if (!currentNonce.equals(expectedNonce)) {

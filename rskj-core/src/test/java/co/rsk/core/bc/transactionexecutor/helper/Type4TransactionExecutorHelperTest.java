@@ -254,6 +254,9 @@ public abstract class Type4TransactionExecutorHelperTest {
         when(authorizationTracker.getCode(authorityAddress))
                 .thenReturn(delegatedAddress);
 
+        when(authorizationTracker.isActiveDelegatedEOA(authorityAddress))
+                .thenReturn(DelegationCodeResolver.isDelegatedCode(delegatedAddress));
+
         when(authorizationTracker.getBalance(authorityAddress))
                 .thenReturn(Coin.ZERO);
 
