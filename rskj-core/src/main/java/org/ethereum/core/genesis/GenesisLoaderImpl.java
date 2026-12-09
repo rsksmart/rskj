@@ -214,7 +214,6 @@ public class GenesisLoaderImpl implements GenesisLoader {
         return new Genesis(isRskip126Enabled, accounts, codes, storages, header);
     }
 
-
     private static void validateCodeHash(RskAddress address, String declaredCodeHash, byte[] code) {
         if (declaredCodeHash == null) {
             return;

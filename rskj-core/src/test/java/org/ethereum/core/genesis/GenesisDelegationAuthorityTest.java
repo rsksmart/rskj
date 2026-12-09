@@ -111,7 +111,6 @@ class GenesisDelegationAuthorityTest {
             }
             """;
 
-
     private static final String TAXONOMY_ALLOC = ALLOC_TEMPLATE.formatted(
             PLAIN_EOA, BALANCE,
             DELEGATED_EOA, BALANCE, DELEGATED_NONCE, INDICATOR_CODE,
@@ -179,7 +178,6 @@ class GenesisDelegationAuthorityTest {
                 () -> assertFalse(repository.hasDelegationAuthority(PLAIN_EOA))
         );
     }
-
 
     @Test
     void stateExportOfADelegatedAccount_canBeLoadedAsGenesis(@TempDir Path tempDir) throws IOException {

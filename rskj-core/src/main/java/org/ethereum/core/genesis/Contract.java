@@ -37,7 +37,6 @@ public class Contract {
         this.code = code;
     }
 
-
     public String getCodeHash() {
         return codeHash;
     }

@@ -20,10 +20,11 @@
 package org.ethereum.core.genesis;
 
 public class AllocatedAccount {
-    String balance;
-    String nonce;
-    Contract contract;
-    boolean delegatedAuthority;
+
+    private String balance;
+    private String nonce;
+    private Contract contract;
+    private boolean delegatedAuthority;
 
     public AllocatedAccount() {
     }
@@ -47,7 +48,6 @@ public class AllocatedAccount {
     public void setContract(Contract contract) {
         this.contract = contract;
     }
-
 
     public boolean isDelegatedAuthority() {
         return delegatedAuthority;

@@ -256,7 +256,6 @@ import org.ethereum.core.transaction.parser.util.CommonParsingUtils;
         verify(repository, never()).increaseNonce(any());
     }
 
-
     @Test
     void processAuthorizationTuple_shouldAcceptEmptyCodeWithoutClassifyingTheAuthority() {
         ECKey authorityKey = new ECKey();

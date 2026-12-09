@@ -37,7 +37,6 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-
 class GenesisCodeHashTest {
 
     private static final RskAddress CONTRACT = new RskAddress("1000000000000000000000000000000000000001");

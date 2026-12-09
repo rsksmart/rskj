@@ -366,7 +366,6 @@ class DelegationCodeResolverTest {
         verify(repository, never()).getCode(delegated);
     }
 
-
     @Test
     void getExecutionCode_indicatorCodeWithoutDelegationAuthority_returnsOwnCode() {
         Repository realRepository = createRepository();

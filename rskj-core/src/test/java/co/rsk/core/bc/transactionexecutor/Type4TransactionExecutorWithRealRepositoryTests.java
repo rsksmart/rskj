@@ -334,7 +334,6 @@ class Type4TransactionExecutorWithRealRepositoryTests extends Type4TransactionEx
     void authorityWithIndicatorCodeButNoDelegationAuthority_tupleIsSkipped() {
         MutableRepository repository = createRepository();
 
-
         byte[] lookalikeCode = DelegationCodeResolver.createDelegatedCode(createRandomAddress());
         repository.createAccount(authorityAddress);
         repository.setNonce(authorityAddress, ZERO_NONCE);
@@ -375,7 +374,6 @@ class Type4TransactionExecutorWithRealRepositoryTests extends Type4TransactionEx
         assertEquals(ONE_NONCE, repository.getNonce(sender));
     }
 
-
     @Test
     void secondTupleOfTheSameAuthority_isAcceptedOnTheDelegationWrittenByTheFirst() {
         MutableRepository repository = createRepository();
@@ -409,7 +407,6 @@ class Type4TransactionExecutorWithRealRepositoryTests extends Type4TransactionEx
         assertEquals(BigInteger.valueOf(2), repository.getNonce(authorityAddress), "both tuples must have applied");
         assertTrue(repository.isActiveDelegatedEOA(authorityAddress));
     }
-
 
     // -------------------------------------------------------------------------
     // Sender code validation
@@ -568,7 +565,6 @@ class Type4TransactionExecutorWithRealRepositoryTests extends Type4TransactionEx
         assertEquals(ZERO_NONCE, repository.getNonce(sender));
         assertArrayEquals(DELEGATED_PREFIX_ONLY, normalizeCode(repository.getCode(sender)));
     }
-
 
     @Test
     void rejectsSenderWithIndicatorCodeButNoDelegationAuthority() {
