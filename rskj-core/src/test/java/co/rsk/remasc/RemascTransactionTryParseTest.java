@@ -125,18 +125,7 @@ class RemascTransactionTryParseTest {
 
     @Test
     void typedEnvelopeShapedLikeRemasc_returnsEmpty() {
-        byte[] typedRemascShaped = Rskip546TestSupport.buildRawType1Bytes(
-                RLP.encodeByte((byte) 33),
-                RLP.encodeElement(null),
-                RLP.encodeElement(null),
-                RLP.encodeElement(null),
-                RLP.encodeRskAddress(PrecompiledContracts.REMASC_ADDR),
-                RLP.encodeElement(null),
-                RLP.encodeElement(null),
-                Rskip546TestSupport.EMPTY_ACCESS_LIST,
-                RLP.encodeElement(null),
-                RLP.encodeElement(null),
-                RLP.encodeElement(null));
+        byte[] typedRemascShaped = Rskip546TestSupport.unsignedRemascShapedType1Bytes();
 
         assertTrue(RemascTransaction.tryParse(typedRemascShaped).isEmpty());
     }

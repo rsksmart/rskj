@@ -108,18 +108,7 @@ class BodyResponseMessageTest {
 
     @Test
     void decodeMessage_unsignedTypedEnvelopeInRemascSlot_isNotConvertedIntoRemasc() {
-        Transaction typedRemasc = Transaction.fromRaw(Rskip546TestSupport.buildRawType1Bytes(
-                RLP.encodeByte((byte) 33),
-                RLP.encodeElement(null),
-                RLP.encodeElement(null),
-                RLP.encodeElement(null),
-                RLP.encodeRskAddress(PrecompiledContracts.REMASC_ADDR),
-                RLP.encodeElement(null),
-                RLP.encodeElement(null),
-                Rskip546TestSupport.EMPTY_ACCESS_LIST,
-                RLP.encodeElement(null),
-                RLP.encodeElement(null),
-                RLP.encodeElement(null)));
+        Transaction typedRemasc = Transaction.fromRaw(Rskip546TestSupport.unsignedRemascShapedType1Bytes());
 
         BodyResponseMessage message = new BodyResponseMessage(3, List.of(typedRemasc), List.of(), null);
         Transaction decoded = encodeAndDecodeMessage(message).getTransactions().get(0);
