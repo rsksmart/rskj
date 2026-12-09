@@ -12,6 +12,8 @@ import org.ethereum.core.BlockHeader;
 import org.ethereum.core.BlockHeaderExtension;
 import org.ethereum.core.BlockHeaderExtensionV1;
 import org.ethereum.core.Bloom;
+import org.ethereum.core.ImmutableTransaction;
+import org.ethereum.core.Rskip546TestSupport;
 import org.ethereum.core.Transaction;
 import org.ethereum.util.RLP;
 import org.ethereum.vm.PrecompiledContracts;
@@ -97,11 +99,22 @@ class BodyResponseMessageTest {
                 RLP.encodeElement(PrecompiledContracts.REMASC_ADDR.getBytes()), RLP.encodeElement(null),
                 RLP.encodeElement(null), RLP.encodeElement(null), RLP.encodeElement(null), RLP.encodeElement(null));
 
-        BodyResponseMessage valid = new BodyResponseMessage(1, List.of(new RemascTransaction(canonical)), List.of(), null);
-        BodyResponseMessage invalid = new BodyResponseMessage(2, List.of(new RemascTransaction(emptyGasLimit)), List.of(), null);
+        BodyResponseMessage valid = new BodyResponseMessage(1, List.of(RemascTransaction.tryParse(canonical).orElseThrow()), List.of(), null);
+        BodyResponseMessage invalid = new BodyResponseMessage(2, List.of(new ImmutableTransaction(emptyGasLimit)), List.of(), null);
 
         Assertions.assertInstanceOf(RemascTransaction.class, encodeAndDecodeMessage(valid).getTransactions().get(0));
         Assertions.assertThrows(IllegalArgumentException.class, () -> encodeAndDecodeMessage(invalid));
+    }
+
+    @Test
+    void decodeMessage_unsignedTypedEnvelopeInRemascSlot_isNotConvertedIntoRemasc() {
+        Transaction typedRemasc = Transaction.fromRaw(Rskip546TestSupport.unsignedRemascShapedType1Bytes());
+
+        BodyResponseMessage message = new BodyResponseMessage(3, List.of(typedRemasc), List.of(), null);
+        Transaction decoded = encodeAndDecodeMessage(message).getTransactions().get(0);
+
+        Assertions.assertFalse(decoded instanceof RemascTransaction, "A typed envelope must never become the Remasc transaction, on any decoding path");
+        Assertions.assertTrue(decoded.getTypePrefix().isTyped());
     }
 
     private static Transaction createTransaction(int number) {

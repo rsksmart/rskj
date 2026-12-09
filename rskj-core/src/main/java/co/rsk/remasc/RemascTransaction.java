@@ -21,37 +21,33 @@ import co.rsk.core.RskAddress;
 import co.rsk.util.HexUtils;
 import org.ethereum.config.Constants;
 import org.ethereum.config.blockchain.upgrades.ActivationConfig;
+import co.rsk.core.Coin;
 import org.ethereum.core.SignatureCache;
+import org.ethereum.crypto.ECKey;
+import org.ethereum.crypto.signature.ECDSASignature;
 import org.ethereum.core.Transaction;
+import org.ethereum.core.transaction.parser.ParsedType0Transaction;
+import org.ethereum.core.transaction.parser.RawTransactionEnvelopeParser;
 import org.ethereum.util.ByteUtil;
 import org.ethereum.vm.PrecompiledContracts;
 
+import java.math.BigInteger;
+import java.util.Optional;
+
 /**
- * <p>
- *  Tx that invokes Remasc's processMinersFees method.
- * </p>
- * <p>
- *  Use #{@link Transaction#isRemascTransaction(int, int)} if you have not yet parsed the transaction
- *  and it is still in binary format.
- * </p>
- * <p>
- *  Use <b><i>instanceOf</i></b> to know if a parsed transaction is a remasc transaction.
- * </p>
- * <p>
- * If you would like an easier way to know if a transaction is a Remasc transaction rather than using
- * #{@link Transaction#isRemascTransaction(int, int)}, you could use:
- * <blockquote>obj instanceOf RemascTransaction</blockquote>
- * </p>
- * <p>
- * <b>NOTE:</b> Consider that <b><i>instanceOf</i></b> only will work if you create an
- * instance of this class, otherwise using #{@link Transaction#isRemascTransaction(int, int)} is more
- * recommended and safe.
- * </p>
+ * Tx that invokes Remasc's processMinersFees method: the last transaction of every block, unsigned
+ * and paying no fees.
+ *
+ * <p>Use {@code instanceof} to recognise one. There are two ways to obtain an instance:
+ * {@link #tryParse(byte[])}, which decodes the Remasc slot of an incoming block and enforces every
+ * Remasc rule, and {@link #RemascTransaction(long)}, which the miner uses to build the one for the
+ * block it is mining.
  *
  * @author Oscar Guindzberg
  */
 public class RemascTransaction extends Transaction {
     private static final byte[] ZERO_BYTE_ARRAY = new byte[]{0};
+    private static final String NOT_SIGNABLE = "The Remasc transaction is not signed";
 
     /**
      * The Remasc transaction is not signed so it has no sender.
@@ -71,8 +67,52 @@ public class RemascTransaction extends Transaction {
         }
     };
 
-    public RemascTransaction(byte[] rawData) {
-        super(rawData);
+    /**
+     * Returns the Remasc transaction encoded by {@code rawData}, or empty when those bytes are not
+     * a legacy envelope with the Remasc shape. A typed envelope and a malformed one also return
+     * empty, so the caller decodes them through the ordinary parser, which reports the error.
+     *
+     * A gas limit encoded as the empty string is the one failure not left to that parser:
+     * construction does not validate, so the ordinary parser would accept those bytes and the
+     * error would be lost. It is reported here instead.
+     *
+     * @throws IllegalArgumentException when the bytes have the Remasc shape but encode gasLimit as an empty string
+     */
+    public static Optional<RemascTransaction> tryParse(byte[] rawData) {
+        ParsedType0Transaction parsed;
+        try {
+            parsed = RawTransactionEnvelopeParser.parseLegacy(rawData);
+        } catch (RuntimeException notALegacyEnvelope) {
+            return Optional.empty();
+        }
+
+        RemascTransaction candidate = new RemascTransaction(parsed);
+
+        if (!hasRemascShape(candidate)) {
+            return Optional.empty();
+        }
+        if (candidate.isLegacyGasLimitEncodedEmpty()) {
+            throw new IllegalArgumentException("Remasc transaction gasLimit must not be empty");
+        }
+
+        return Optional.of(candidate);
+    }
+
+    private RemascTransaction(ParsedType0Transaction parsed) {
+        super(parsed);
+    }
+
+    private static boolean hasRemascShape(Transaction tx) {
+        byte[] data = tx.getData();
+
+        if ((null != data && data.length != 0) || null != tx.getSignature()) {
+            return false;
+        }
+
+        return PrecompiledContracts.REMASC_ADDR.equals(tx.getReceiveAddress())
+                && Coin.ZERO.equals(tx.getValue())
+                && BigInteger.ZERO.equals(new BigInteger(1, tx.getGasLimit()))
+                && Coin.ZERO.equals(tx.getGasPrice());
     }
 
     public RemascTransaction(long blockNumber) {
@@ -85,10 +125,7 @@ public class RemascTransaction extends Transaction {
     }
 
     @Override
-    public long transactionCost(
-            Constants constants,
-            ActivationConfig.ForBlock activations,
-            SignatureCache signatureCache) {
+    public long transactionCost(Constants constants, ActivationConfig.ForBlock activations, SignatureCache signatureCache) {
         // RemascTransaction does not pay any fees
         return 0;
     }
@@ -96,6 +133,21 @@ public class RemascTransaction extends Transaction {
     @Override
     public RskAddress getSender() { // lgtm [java/non-sync-override]
         return REMASC_ADDRESS;
+    }
+
+    @Override
+    public void sign(byte[] privKeyBytes) {
+        throw new UnsupportedOperationException(NOT_SIGNABLE);
+    }
+
+    @Override
+    public void setSignature(ECDSASignature signature) {
+        throw new UnsupportedOperationException(NOT_SIGNABLE);
+    }
+
+    @Override
+    public void setSignature(ECKey.ECDSASignature signature) {
+        throw new UnsupportedOperationException(NOT_SIGNABLE);
     }
 
     @Override
