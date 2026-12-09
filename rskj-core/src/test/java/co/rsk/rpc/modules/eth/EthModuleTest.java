@@ -17,16 +17,21 @@
  */
 package co.rsk.rpc.modules.eth;
 
+import co.rsk.config.RskSystemProperties;
 import co.rsk.config.TestSystemProperties;
 import co.rsk.core.Coin;
 import co.rsk.core.ReversibleTransactionExecutor;
 import co.rsk.core.RskAddress;
 import co.rsk.core.Wallet;
+import co.rsk.core.bc.TransactionPoolImpl;
 import co.rsk.core.bc.PendingState;
 import co.rsk.crypto.Keccak256;
 import co.rsk.db.RepositoryLocator;
 import co.rsk.db.RepositorySnapshot;
+import co.rsk.db.StateRootHandler;
+import co.rsk.db.StateRootsStoreImpl;
 import co.rsk.net.TransactionGateway;
+import co.rsk.net.handler.quota.TxQuotaChecker;
 import co.rsk.peg.BridgeSupportFactory;
 import co.rsk.peg.constants.BridgeConstants;
 import co.rsk.rpc.ExecutionBlockRetriever;
@@ -42,8 +47,12 @@ import org.ethereum.core.transaction.TransactionType;
 import org.ethereum.core.transaction.parser.util.AccessListCodec;
 import org.ethereum.crypto.ECKey;
 import org.ethereum.crypto.signature.ECDSASignature;
+import org.ethereum.crypto.signature.Secp256k1;
+import org.ethereum.crypto.signature.Secp256k1Service;
 import org.ethereum.datasource.HashMapDB;
 import org.ethereum.db.MutableRepository;
+import org.ethereum.listener.GasPriceTracker;
+import org.ethereum.net.server.ChannelManager;
 import org.ethereum.rpc.CallArguments;
 import org.ethereum.rpc.exception.RskJsonRpcRequestException;
 import org.ethereum.rpc.parameters.BlockIdentifierParam;
@@ -52,6 +61,7 @@ import org.ethereum.rpc.parameters.HexAddressParam;
 import org.ethereum.rpc.parameters.HexDataParam;
 import org.ethereum.util.ByteUtil;
 import org.ethereum.util.RLP;
+import org.ethereum.util.RskTestContext;
 import org.ethereum.util.TransactionFactoryHelper;
 import org.ethereum.vm.DataWord;
 import org.ethereum.vm.OverrideablePrecompiledContracts;
@@ -61,11 +71,16 @@ import org.hamcrest.MatcherAssert;
 import org.hamcrest.Matchers;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.ArgumentCaptor;
+import org.mockito.MockedStatic;
 
 import java.math.BigInteger;
+import java.nio.file.Path;
+import java.security.SignatureException;
+import java.util.function.Function;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
@@ -1026,8 +1041,174 @@ class EthModuleTest {
         verify(transactionGateway).receiveTransaction(any(Transaction.class));
     }
 
+    @Test
+    void sendRawTransaction_sixFieldLegacy_reportsInvalidParams() {
+        // legacy fields without v, r and s
+        assertSendRawTransactionError("0xdc80018252089400000000000000000000000000000000000000aa0180",
+                "Invalid transaction: Legacy-format transaction must have exactly 9 elements");
+    }
+
+    @Test
+    void sendRawTransaction_tenFieldLegacy_reportsInvalidParams() {
+        // legacy fields plus four one-byte fields
+        assertSendRawTransactionError("0xe080018252089400000000000000000000000000000000000000aa018001010101",
+                "Invalid transaction: Legacy-format transaction must have exactly 9 elements");
+    }
+
+    @Test
+    void sendRawTransaction_recoveryThrowsInsideAdmission_reportsInvalidSignature() throws SignatureException {
+        // Bouncy Castle throws for an r that is not a curve point (r = n - 1 here)
+        Secp256k1Service bc = mock(Secp256k1Service.class);
+        when(bc.signatureToKey(any(), any())).thenThrow(new IllegalArgumentException("Invalid point compression"));
+        TransactionGateway gateway = poolLikeGateway(tx -> {
+            tx.getSender(new ReceivedTxSignatureCache());
+            return TransactionPoolAddResult.okPendingTransaction(tx);
+        });
+
+        RskJsonRpcRequestException e = sendRawWith(bc, gateway, R_NOT_ON_CURVE_TX);
+        assertEquals(-32602, e.getCode());
+        assertEquals("Invalid transaction signature", e.getMessage());
+    }
+
+    @Test
+    void sendRawTransaction_poolRecoveredNullSender_reportsInvalidSignature() throws SignatureException {
+        // the native backend yields no key, and the pool refuses the null sender as an unknown account
+        Secp256k1Service nativeLib = mock(Secp256k1Service.class);
+        when(nativeLib.signatureToKey(any(), any())).thenThrow(new SignatureException("Could not recover public key"));
+        TransactionGateway gateway = poolLikeGateway(tx -> {
+            tx.getSender(new ReceivedTxSignatureCache());
+            return TransactionPoolAddResult.withError("the sender account doesn't exist");
+        });
+
+        RskJsonRpcRequestException e = sendRawWith(nativeLib, gateway, R_NOT_ON_CURVE_TX);
+        assertEquals(-32602, e.getCode());
+        assertEquals("Invalid transaction signature", e.getMessage());
+    }
+
+    @Test
+    void sendRawTransaction_refusedBeforeRecovery_doesNotRecover() throws SignatureException {
+        Secp256k1Service secp = mock(Secp256k1Service.class);
+        when(secp.signatureToKey(any(), any())).thenReturn(ECKey.fromPrivate(BigInteger.ONE));
+        TransactionGateway gateway = poolLikeGateway(
+                tx -> TransactionPoolAddResult.withError("pending transaction with same hash already exists"));
+
+        RskJsonRpcRequestException e = sendRawWith(secp, gateway, R_NOT_ON_CURVE_TX);
+        assertEquals(-32010, e.getCode());
+        assertEquals("pending transaction with same hash already exists", e.getMessage());
+        verifyNoInteractions(secp);
+    }
+
+    @Test
+    void sendRawTransaction_nodeFaultAfterRecovery_doesNotRecoverAgain() throws SignatureException {
+        Secp256k1Service secp = mock(Secp256k1Service.class);
+        when(secp.signatureToKey(any(), any())).thenReturn(ECKey.fromPrivate(BigInteger.ONE));
+        TransactionGateway gateway = poolLikeGateway(tx -> {
+            tx.getSender(new ReceivedTxSignatureCache());
+            throw new IllegalArgumentException("The trie with root 0xabc is missing in this store");
+        });
+        EthModuleTransactionBase ethModuleTransaction = new EthModuleTransactionBase(
+                Constants.regtest(), new Wallet(new HashMapDB()), mock(TransactionPool.class), gateway);
+
+        try (MockedStatic<Secp256k1> secp256k1 = mockStatic(Secp256k1.class)) {
+            secp256k1.when(Secp256k1::getInstance).thenReturn(secp);
+            IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+                    () -> ethModuleTransaction.sendRawTransaction(new HexDataParam(R_NOT_ON_CURVE_TX)));
+            assertEquals("The trie with root 0xabc is missing in this store", e.getMessage());
+        }
+        verify(secp, times(1)).signatureToKey(any(), any());
+    }
+
+    @Test
+    void sendRawTransaction_poolFailsWithIllegalArgument_isNotReportedAsInvalidParams() {
+        TransactionGateway transactionGateway = mock(TransactionGateway.class);
+        when(transactionGateway.receiveTransaction(any(Transaction.class)))
+                .thenThrow(new IllegalArgumentException("The trie with root 0xabc is missing in this store"));
+        EthModuleTransactionBase ethModuleTransaction = new EthModuleTransactionBase(
+                Constants.regtest(), new Wallet(new HashMapDB()), mock(TransactionPool.class), transactionGateway);
+        HexDataParam hexDataParam = new HexDataParam("0x" + Hex.toHexString(signedRegtestTransaction().getEncoded()));
+
+        IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+                () -> ethModuleTransaction.sendRawTransaction(hexDataParam));
+        assertEquals("The trie with root 0xabc is missing in this store", e.getMessage());
+    }
+
+    @Test
+    void sendRawTransaction_rNotOnCurveThroughRealPool_reportsInvalidSignature(@TempDir Path tmp) {
+        // whichever crypto backend the node runs
+        try (RskTestContext ctx = new RskTestContext(tmp, "--regtest")) {
+            RskSystemProperties config = ctx.getRskSystemProperties();
+            TransactionPoolImpl pool = new TransactionPoolImpl(config, ctx.getRepositoryLocator(), ctx.getBlockStore(),
+                    ctx.getBlockFactory(), ctx.getCompositeEthereumListener(), ctx.getTransactionExecutorFactory(),
+                    ctx.getReceivedTxSignatureCache(), 10, 100, mock(TxQuotaChecker.class), mock(GasPriceTracker.class));
+            pool.setBestBlock(ctx.getBlockchain().getBestBlock());
+            EthModuleTransactionBase ethModuleTransaction = new EthModuleTransactionBase(config.getNetworkConstants(),
+                    new Wallet(new HashMapDB()), pool, new TransactionGateway(mock(ChannelManager.class), pool));
+            HexDataParam hexDataParam = new HexDataParam(R_NOT_ON_CURVE_TX);
+
+            RskJsonRpcRequestException e = assertThrows(RskJsonRpcRequestException.class,
+                    () -> ethModuleTransaction.sendRawTransaction(hexDataParam));
+            assertEquals(-32602, e.getCode());
+            assertEquals("Invalid transaction signature", e.getMessage());
+            assertTrue(pool.getPendingTransactions().isEmpty());
+            assertTrue(pool.getQueuedTransactions().isEmpty());
+        }
+    }
+
+    @Test
+    void sendRawTransaction_bestBlockStateMissing_isNotReportedAsInvalidParams(@TempDir Path tmp) {
+        try (RskTestContext ctx = new RskTestContext(tmp, "--regtest")) {
+            RskSystemProperties config = ctx.getRskSystemProperties();
+            RepositoryLocator emptyStore = new RepositoryLocator(new TrieStoreImpl(new HashMapDB()),
+                    new StateRootHandler(config.getActivationConfig(), new StateRootsStoreImpl(new HashMapDB())));
+            TransactionPoolImpl pool = new TransactionPoolImpl(config, emptyStore, ctx.getBlockStore(),
+                    ctx.getBlockFactory(), ctx.getCompositeEthereumListener(), ctx.getTransactionExecutorFactory(),
+                    ctx.getReceivedTxSignatureCache(), 10, 100, mock(TxQuotaChecker.class), mock(GasPriceTracker.class));
+            pool.setBestBlock(ctx.getBlockchain().getBestBlock());
+            EthModuleTransactionBase ethModuleTransaction = new EthModuleTransactionBase(config.getNetworkConstants(),
+                    new Wallet(new HashMapDB()), pool, new TransactionGateway(mock(ChannelManager.class), pool));
+            HexDataParam hexDataParam = new HexDataParam("0x" + Hex.toHexString(signedRegtestTransaction().getEncoded()));
+
+            IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+                    () -> ethModuleTransaction.sendRawTransaction(hexDataParam));
+            assertTrue(e.getMessage().endsWith("is missing in this store"), e.getMessage());
+        }
+    }
+
+    // chainId 33, r = n - 1: in range, but not the x coordinate of a curve point
+    private static final String R_NOT_ON_CURVE_TX = "0xf85f80018252089400000000000000000000000000000000000000aa018065"
+            + "a0fffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364140"
+            + "a0455260f1987677b1c28f3b5ec5271593f01f338c59389e7306d42baa6ac2c389";
+
+    private static TransactionGateway poolLikeGateway(Function<Transaction, TransactionPoolAddResult> pool) {
+        TransactionGateway gateway = mock(TransactionGateway.class);
+        when(gateway.receiveTransaction(any(Transaction.class))).thenAnswer(inv -> pool.apply(inv.getArgument(0)));
+        return gateway;
+    }
+
+    private static RskJsonRpcRequestException sendRawWith(Secp256k1Service secp, TransactionGateway gateway, String rawHex) {
+        EthModuleTransactionBase ethModuleTransaction = new EthModuleTransactionBase(
+                Constants.regtest(), new Wallet(new HashMapDB()), mock(TransactionPool.class), gateway);
+        try (MockedStatic<Secp256k1> secp256k1 = mockStatic(Secp256k1.class)) {
+            secp256k1.when(Secp256k1::getInstance).thenReturn(secp);
+            return assertThrows(RskJsonRpcRequestException.class,
+                    () -> ethModuleTransaction.sendRawTransaction(new HexDataParam(rawHex)));
+        }
+    }
+
+    private static Transaction signedRegtestTransaction() {
+        Transaction tx = Transaction.builder()
+                .nonce(new byte[]{1}).gasPrice(BigInteger.valueOf(1_000_000_000L)).gasLimit(BigInteger.valueOf(21000))
+                .receiveAddress(new RskAddress(new byte[20])).value(BigInteger.ONE)
+                .chainId(Constants.regtest().getChainId()).build();
+        tx.sign(ECKey.fromPrivate(BigInteger.ONE).getPrivKeyBytes());
+        return tx;
+    }
+
     private static void assertSendRawTransactionError(String rawHex, String expectedMessage) {
         TransactionGateway transactionGateway = mock(TransactionGateway.class);
+        // accept anything, so a missing check shows up as "nothing thrown"
+        when(transactionGateway.receiveTransaction(any(Transaction.class)))
+                .thenAnswer(inv -> TransactionPoolAddResult.okPendingTransaction(inv.getArgument(0)));
         EthModuleTransactionBase ethModuleTransaction = new EthModuleTransactionBase(
                 Constants.regtest(), new Wallet(new HashMapDB()), mock(TransactionPool.class), transactionGateway);
 
