@@ -23,6 +23,7 @@ import org.bouncycastle.util.encoders.Hex;
 import org.ethereum.core.Rskip546TestSupport;
 import org.ethereum.core.Transaction;
 import org.ethereum.crypto.ECKey;
+import org.ethereum.crypto.signature.ECDSASignature;
 import org.ethereum.crypto.HashUtil;
 import org.ethereum.util.ByteUtil;
 import org.ethereum.util.RLP;
@@ -32,6 +33,7 @@ import org.junit.jupiter.api.Test;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -140,5 +142,49 @@ class RemascTransactionTryParseTest {
                 IllegalArgumentException.class,
                 () -> RemascTransaction.tryParse(emptyGasLimit));
         assertTrue(ex.getMessage().contains("gasLimit must not be empty"));
+    }
+
+
+    @Test
+    void validatedRemasc_cannotBeSignedWithAPrivateKey() {
+        RemascTransaction remascTx = RemascTransaction.tryParse(new RemascTransaction(1).getEncoded()).orElseThrow();
+
+        assertThrows(UnsupportedOperationException.class, () -> remascTx.sign(HashUtil.keccak256("cow".getBytes())));
+        assertNull(remascTx.getSignature());
+    }
+
+    @Test
+    void validatedRemasc_cannotHaveASignatureSet() {
+        RemascTransaction remascTx = RemascTransaction.tryParse(new RemascTransaction(1).getEncoded()).orElseThrow();
+        ECDSASignature signature = ECDSASignature.fromSignature(ECKey.fromPrivate(HashUtil.keccak256("cow".getBytes())).sign(remascTx.getRawHash().getBytes()));
+
+        assertThrows(UnsupportedOperationException.class, () -> remascTx.setSignature(signature));
+        assertNull(remascTx.getSignature());
+    }
+
+    @Test
+    void validatedRemasc_cannotHaveALegacySignatureSet() {
+        RemascTransaction remascTx = RemascTransaction.tryParse(new RemascTransaction(1).getEncoded()).orElseThrow();
+        ECKey.ECDSASignature signature = ECKey.fromPrivate(HashUtil.keccak256("cow".getBytes())).sign(remascTx.getRawHash().getBytes());
+
+        assertThrows(UnsupportedOperationException.class, () -> remascTx.setSignature(signature));
+        assertNull(remascTx.getSignature());
+    }
+
+    @Test
+    void minedRemasc_cannotBeSigned() {
+        RemascTransaction remascTx = new RemascTransaction(1);
+
+        assertThrows(UnsupportedOperationException.class, () -> remascTx.sign(HashUtil.keccak256("cow".getBytes())));
+        assertNull(remascTx.getSignature());
+    }
+
+    @Test
+    void validatedRemasc_staysDecodableAsRemascAfterARefusedSigning() {
+        RemascTransaction remascTx = RemascTransaction.tryParse(new RemascTransaction(1).getEncoded()).orElseThrow();
+
+        assertThrows(UnsupportedOperationException.class, () -> remascTx.sign(HashUtil.keccak256("cow".getBytes())));
+
+        assertTrue(RemascTransaction.tryParse(remascTx.getEncoded()).isPresent());
     }
 }

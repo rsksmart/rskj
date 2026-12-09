@@ -23,6 +23,8 @@ import org.ethereum.config.Constants;
 import org.ethereum.config.blockchain.upgrades.ActivationConfig;
 import co.rsk.core.Coin;
 import org.ethereum.core.SignatureCache;
+import org.ethereum.crypto.ECKey;
+import org.ethereum.crypto.signature.ECDSASignature;
 import org.ethereum.core.Transaction;
 import org.ethereum.core.transaction.parser.ParsedType0Transaction;
 import org.ethereum.core.transaction.parser.RawTransactionEnvelopeParser;
@@ -45,6 +47,7 @@ import java.util.Optional;
  */
 public class RemascTransaction extends Transaction {
     private static final byte[] ZERO_BYTE_ARRAY = new byte[]{0};
+    private static final String NOT_SIGNABLE = "The Remasc transaction is not signed";
 
     /**
      * The Remasc transaction is not signed so it has no sender.
@@ -130,6 +133,21 @@ public class RemascTransaction extends Transaction {
     @Override
     public RskAddress getSender() { // lgtm [java/non-sync-override]
         return REMASC_ADDRESS;
+    }
+
+    @Override
+    public void sign(byte[] privKeyBytes) {
+        throw new UnsupportedOperationException(NOT_SIGNABLE);
+    }
+
+    @Override
+    public void setSignature(ECDSASignature signature) {
+        throw new UnsupportedOperationException(NOT_SIGNABLE);
+    }
+
+    @Override
+    public void setSignature(ECKey.ECDSASignature signature) {
+        throw new UnsupportedOperationException(NOT_SIGNABLE);
     }
 
     @Override
