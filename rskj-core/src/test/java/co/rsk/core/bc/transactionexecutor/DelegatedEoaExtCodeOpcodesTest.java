@@ -48,14 +48,17 @@ class DelegatedEoaExtCodeOpcodesTest {
     private static final DataWord EXTCODEHASH_SLOT = DataWord.valueOf(1);
     private static final DataWord EXTCODECOPY_SLOT = DataWord.valueOf(2);
 
+    private static final String INDICATOR_PREFIX = "ef0100";
+    private static final int INDICATOR_SIZE = 23;
+
     @ParameterizedTest(name = "{0}")
     @MethodSource("precompiles")
     void extcodeOpcodes_onEoaDelegatedToPrecompile_readTheIndicator(String name, RskAddress precompile) {
         Execution execution = readCodeOfEoaDelegatedTo(precompile);
 
-        byte[] indicator = DelegationCodeResolver.createDelegatedCode(precompile);
+        byte[] indicator = Hex.decode(INDICATOR_PREFIX + precompile.toHexString());
         assertAll(
-                () -> assertEquals(DataWord.valueOf(indicator.length), execution.callerStorage(EXTCODESIZE_SLOT), "EXTCODESIZE"),
+                () -> assertEquals(DataWord.valueOf(INDICATOR_SIZE), execution.callerStorage(EXTCODESIZE_SLOT), "EXTCODESIZE"),
                 () -> assertEquals(DataWord.valueOf(Keccak256Helper.keccak256(indicator)), execution.callerStorage(EXTCODEHASH_SLOT), "EXTCODEHASH"),
                 () -> assertEquals(DataWord.valueOf(Arrays.copyOf(indicator, 32)), execution.callerStorage(EXTCODECOPY_SLOT), "EXTCODECOPY"));
     }

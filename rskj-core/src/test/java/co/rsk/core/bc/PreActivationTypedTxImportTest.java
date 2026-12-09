@@ -33,6 +33,7 @@ import org.ethereum.core.transaction.TransactionType;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
@@ -107,14 +108,22 @@ class PreActivationTypedTxImportTest {
             TransactionType type, long rskip543Activation, long rskip545Activation, long rskip546Activation) {
         World world = newWorld(rskip543Activation, rskip545Activation, rskip546Activation, true);
 
-        assertEquals(BlockResult.INTERRUPTED_EXECUTION_BLOCK_RESULT, executeAsValidation(world, type, ONE_PARALLEL_SUBLIST));
+        assertEquals(BlockResult.INTERRUPTED_EXECUTION_BLOCK_RESULT, executeAsValidationInOneParallelSublist(world, type));
     }
 
     @Test
     void legacyTx_beforeActivation_inParallelSublist_doesNotInterruptBlock() {
         World world = newWorld(INACTIVE, INACTIVE, INACTIVE, true);
 
-        assertNotEquals(BlockResult.INTERRUPTED_EXECUTION_BLOCK_RESULT, executeAsValidation(world, TransactionType.LEGACY, ONE_PARALLEL_SUBLIST));
+        assertNotEquals(BlockResult.INTERRUPTED_EXECUTION_BLOCK_RESULT, executeAsValidationInOneParallelSublist(world, TransactionType.LEGACY));
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @EnumSource(value = TransactionType.class, names = {"TYPE_1", "TYPE_2", "TYPE_4"})
+    void typedTx_atActivation_inParallelSublist_doesNotInterruptBlock(TransactionType type) {
+        World world = newWorld(ACTIVE, ACTIVE, ACTIVE, true);
+
+        assertNotEquals(BlockResult.INTERRUPTED_EXECUTION_BLOCK_RESULT, executeAsValidationInOneParallelSublist(world, type));
     }
 
     static Stream<Arguments> preActivationTypedTxs() {
@@ -131,28 +140,37 @@ class PreActivationTypedTxImportTest {
     }
 
     private static BlockResult executeAsValidation(World world, TransactionType type) {
-        return executeAsValidation(world, type, null);
-    }
-
-    private static BlockResult executeAsValidation(World world, TransactionType type, short[] sublistEdges) {
         Block genesis = world.getBlockChain().getBestBlock();
         Transaction tx = tx(type, world.getAccountByName("sender"), world.getAccountByName("authority"));
-        BlockBuilder builder = new BlockBuilder(world.getBlockChain(), world.getBridgeSupportFactory(), world.getBlockStore())
+        Block block = new BlockBuilder(world.getBlockChain(), world.getBridgeSupportFactory(), world.getBlockStore())
                 .trieStore(world.getTrieStore())
                 .parent(genesis)
-                .transactions(List.of(tx));
-        if (sublistEdges != null) {
-            builder.gasLimit(BigInteger.valueOf(40_000_000));
-        }
-        Block block = builder.buildWithoutExecution();
-        if (sublistEdges != null) {
-            block.getHeader().setTxExecutionSublistsEdges(sublistEdges);
-        }
+                .transactions(List.of(tx))
+                .buildWithoutExecution();
 
+        return execute(world, genesis, block, tx);
+    }
+
+    private static BlockResult executeAsValidationInOneParallelSublist(World world, TransactionType type) {
+        Block genesis = world.getBlockChain().getBestBlock();
+        Transaction tx = tx(type, world.getAccountByName("sender"), world.getAccountByName("authority"));
+        // a sublist gets a share of the block gas limit, so the block needs room for the tx
+        Block block = new BlockBuilder(world.getBlockChain(), world.getBridgeSupportFactory(), world.getBlockStore())
+                .trieStore(world.getTrieStore())
+                .parent(genesis)
+                .transactions(List.of(tx))
+                .gasLimit(BigInteger.valueOf(40_000_000))
+                .buildWithoutExecution();
+        block.getHeader().setTxExecutionSublistsEdges(ONE_PARALLEL_SUBLIST);
+
+        return execute(world, genesis, block, tx);
+    }
+
+    private static BlockResult execute(World world, Block parent, Block block, Transaction tx) {
         assertEquals(BLOCK_HEIGHT, block.getNumber());
         assertEquals(List.of(tx), block.getTransactionsList(), "the block must still hold the tx");
 
-        return world.getBlockExecutor().execute(null, 0, block, genesis.getHeader(), false, false, false);
+        return world.getBlockExecutor().execute(null, 0, block, parent.getHeader(), false, false, false);
     }
 
     private static Transaction tx(TransactionType type, Account sender, Account authority) {

@@ -54,7 +54,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class SelfDelegatedEoaTest {
 
     private static final Coin VALUE = Coin.valueOf(1_000);
-    //Gas the Caller forwards with its CALL, as pushed by #callerCodde
+    // The delegation indicator, as RSKIP-545 defines it: the prefix 0xef0100 and the 20-byte delegate address
+    private static final String INDICATOR_PREFIX = "ef0100";
+    // Gas the Caller forwards with its CALL, as pushed by #callerCode
     private static final long FORWARDED_GAS = 0x0fffff;
     private static final DataWord SUCCESS_SLOT = DataWord.valueOf(0);
 
@@ -88,7 +90,8 @@ class SelfDelegatedEoaTest {
 
         TransactionExecutor executor = execute(config, track, type4SelfDelegationCall());
 
-        assertArrayEquals(indicatorOf(authority), track.getCode(authority.getAddress()), "the authorization is applied even though the call fails");
+        assertArrayEquals(Hex.decode(INDICATOR_PREFIX + authority.getAddress().toHexString()), track.getCode(authority.getAddress()),
+                "the authorization is applied even though the call fails");
         assertHaltedOnTheIndicator(executor);
     }
 
