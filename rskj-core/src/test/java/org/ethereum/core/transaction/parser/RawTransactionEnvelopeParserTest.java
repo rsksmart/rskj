@@ -123,6 +123,7 @@ class RawTransactionEnvelopeParserTest {
         CallArguments args = legacyArgs();
         args.setType("0x1");
         args.setChainId("0x21");
+        args.setAccessList(List.of());
 
         Transaction tx = Transaction.fromCallArguments(args, null, REGTEST_CHAIN_ID);
 
@@ -198,8 +199,7 @@ class RawTransactionEnvelopeParserTest {
 
         RskJsonRpcRequestException ex = assertThrows(RskJsonRpcRequestException.class,
                 () -> RawTransactionEnvelopeParser.parse(args, null, REGTEST_CHAIN_ID));
-        assertTrue(ex.getMessage().contains("Type 2"),
-                "Error must mention Type 2 context, got: " + ex.getMessage());
+        assertEquals("Transaction type 0x2 does not match the fields given, which imply legacy (omit type)", ex.getMessage());
     }
 
     @Test
@@ -302,6 +302,7 @@ class RawTransactionEnvelopeParserTest {
         args.setChainId("0x21");
         if ("0x1".equals(type)) {
             args.setGasPrice("0x1");
+            args.setAccessList(List.of());
         } else {
             args.setMaxPriorityFeePerGas("0x1");
             args.setMaxFeePerGas("0x2");

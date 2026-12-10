@@ -46,9 +46,12 @@ import org.ethereum.rpc.parameters.BlockIdentifierParam;
 import org.ethereum.rpc.parameters.CallArgumentsParam;
 import org.ethereum.util.EthModuleTestUtils;
 import org.ethereum.util.TransactionFactoryHelper;
+import org.ethereum.util.TransactionTypeRequestCases;
 import org.ethereum.vm.GasCost;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
 
 import java.math.BigInteger;
 import java.util.List;
@@ -621,6 +624,98 @@ class EthModuleType4CallSimulationTest {
 
         RskJsonRpcRequestException ex = assertThrows(RskJsonRpcRequestException.class, () -> ethGas.estimateGas(params, latest));
         assertTrue(ex.getMessage() != null && ex.getMessage().toLowerCase().contains("must be an eoa"), "expected an invalid-sender error, got: " + ex.getMessage());
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("org.ethereum.util.TransactionTypeRequestCases#rejectedEverywhere")
+    void callAndEstimate_shapeRefusedBySend_isRejectedToo(TransactionTypeRequestCases.Shape shape) {
+        CallArgumentsParam params = typeRequest(shape);
+        BlockIdentifierParam latest = new BlockIdentifierParam("latest");
+
+        RskJsonRpcRequestException callEx = assertThrows(RskJsonRpcRequestException.class, () -> eth.call(params, latest));
+        RskJsonRpcRequestException estimateEx = assertThrows(RskJsonRpcRequestException.class, () -> ethGas.estimateGas(params, latest));
+        assertAll(
+                () -> assertEquals(-32602, callEx.getCode(), "eth_call: " + callEx.getMessage()),
+                () -> assertEquals(shape.sendError(), callEx.getMessage(), "eth_call"),
+                () -> assertEquals(-32602, estimateEx.getCode(), "eth_estimateGas: " + estimateEx.getMessage()),
+                () -> assertEquals(shape.sendError(), estimateEx.getMessage(), "eth_estimateGas"));
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("org.ethereum.util.TransactionTypeRequestCases#accepted")
+    void callAndEstimate_typeFollowsFields_areAccepted(TransactionTypeRequestCases.Shape shape) {
+        assertCallAndEstimateSimulateTheFields(shape);
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("org.ethereum.util.TransactionTypeRequestCases#rejectedOnSendOnly")
+    void callAndEstimate_ignoreDeclaredType_simulateTheFields(TransactionTypeRequestCases.Shape shape) {
+        assertCallAndEstimateSimulateTheFields(shape);
+        BlockIdentifierParam latest = new BlockIdentifierParam("latest");
+        CallArgumentsParam declared = typeRequest(shape);
+        CallArgumentsParam undeclared = typeRequest(shape.withType(null));
+        assertAll(
+                () -> assertEquals(eth.call(undeclared, latest), eth.call(declared, latest), "eth_call"),
+                () -> assertEquals(ethGas.estimateGas(undeclared, latest), ethGas.estimateGas(declared, latest),
+                        "eth_estimateGas"));
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("org.ethereum.util.TransactionTypeRequestCases#grid")
+    void send_typeFollowsFields_andMatchesTheCall(TransactionTypeRequestCases.Shape shape) {
+        CallArgumentsParam params = typeRequest(shape);
+        if (shape.expectedType() == null) {
+            CallArguments args = params.toCallArguments();
+            RskJsonRpcRequestException ex = assertThrows(RskJsonRpcRequestException.class,
+                    () -> Transaction.fromCallArguments(args, null, CHAIN_ID));
+            assertEquals(-32602, ex.getCode(), ex.getMessage());
+            return;
+        }
+        Transaction sent = Transaction.fromCallArguments(params.toCallArguments(), null, CHAIN_ID);
+        shape.assertCarriedBy(sent, accessListEntry(const42));
+
+        BlockIdentifierParam latest = new BlockIdentifierParam("latest");
+        String result = eth.call(params, latest);
+        assertEquals(shape.expectedType() == TransactionType.TYPE_4, result.endsWith("2a"), "delegated: " + result);
+
+        // The estimate must price the access and authorization lists the send carries.
+        sent.sign(authorityA.getEcKey().getPrivKeyBytes());
+        long sentCost = sent.transactionCost(world.getConfig().getNetworkConstants(),
+                world.getConfig().getActivationConfig().forBlock(world.getBlockChain().getBestBlock().getNumber()),
+                world.getBlockTxSignatureCache());
+        long estimate = HexUtils.jsonHexToLong(ethGas.estimateGas(params, latest));
+        if (shape.expectedType() == TransactionType.TYPE_4) {
+            assertTrue(estimate >= sentCost, "estimate " + estimate + " < sent cost " + sentCost);
+        } else {
+            assertEquals(sentCost, estimate, "estimate vs sent cost");
+        }
+    }
+
+    private void assertCallAndEstimateSimulateTheFields(TransactionTypeRequestCases.Shape shape) {
+        CallArgumentsParam params = typeRequest(shape);
+        BlockIdentifierParam latest = new BlockIdentifierParam("latest");
+
+        String result = eth.call(params, latest);
+        String estimate = ethGas.estimateGas(params, latest);
+
+        boolean delegates = shape.fields().contains(TransactionTypeRequestCases.Field.AUTHORIZATION_LIST);
+        assertAll(
+                () -> assertEquals(delegates, result.endsWith("2a"), "delegated code ran: " + result),
+                () -> assertTrue(HexUtils.jsonHexToLong(estimate) >= GasCost.TRANSACTION, "estimate: " + estimate));
+    }
+
+    private CallArgumentsParam typeRequest(TransactionTypeRequestCases.Shape shape) {
+        SetCodeAuthorization auth = Rskip545TestSupport.createSignedAuthorization(
+                authorityA.getEcKey(), const42, SELF_SPONSORED_NONCE, CHAIN_ID);
+        CallArguments args = new CallArguments();
+        args.setFrom(authorityA.getAddress().toJsonString());
+        args.setTo(authorityA.getAddress().toJsonString());
+        args.setGas("0x5B8D80");
+        args.setData("0x");
+        args.setValue("0x0");
+        args.setNonce("0x0");
+        shape.applyTo(args, accessListEntry(const42), toEntry(auth));
+        return TransactionFactoryHelper.toCallArgumentsParam(args);
     }
 
     private static byte[] normalizeCode(byte[] code) {

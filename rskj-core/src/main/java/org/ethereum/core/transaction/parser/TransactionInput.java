@@ -22,9 +22,11 @@ import co.rsk.core.RskAddress;
 import co.rsk.util.HexUtils;
 import org.ethereum.core.TransactionTypePrefix;
 import org.ethereum.core.transaction.SetCodeAuthorization;
+import org.ethereum.core.transaction.TransactionType;
 import org.ethereum.core.transaction.parser.util.AccessListCodec;
 import org.ethereum.core.transaction.parser.util.AuthorizationListCodec;
 import org.ethereum.core.transaction.parser.util.CommonParsingUtils;
+import org.ethereum.core.transaction.parser.util.Rskip546FeeValidation;
 import org.ethereum.rpc.CallArguments;
 import org.ethereum.rpc.exception.RskJsonRpcRequestException;
 import org.ethereum.util.ByteUtil;
@@ -47,6 +49,7 @@ public final class TransactionInput {
 
     private static final BigInteger DEFAULT_GAS_LIMIT = BigInteger.valueOf(GasCost.TRANSACTION_DEFAULT);
     private static final String ERR_INVALID_CHAIN_ID = "Invalid chainId: ";
+    private static final String ERR_GAS_PRICE_WITH_AUTHORIZATION_LIST = "both gasPrice and authorizationList specified";
 
     private final TransactionTypePrefix typePrefix;
     @Nullable
@@ -106,6 +109,7 @@ public final class TransactionInput {
         if (typePrefix.isRskNamespace()) {
             throw invalidParamError(TransactionTypePrefix.RSK_NAMESPACE_UNSUPPORTED_MESSAGE);
         }
+        typePrefix = typeImpliedByFields(args, typePrefix);
 
         if (args.getNonce() == null && nonceSupplier != null) {
             args.setNonce(nonceSupplier.get());
@@ -144,6 +148,52 @@ public final class TransactionInput {
                 accessListBytes,
                 authorizationList
         );
+    }
+
+    /** The type eth_call infers from the fields; a declared type must agree, so no field is dropped. */
+    private static TransactionTypePrefix typeImpliedByFields(CallArguments args, TransactionTypePrefix declared) {
+        if (declared.type() == TransactionType.TYPE_3) {
+            return declared; // refused by the envelope parser, as an unsupported type
+        }
+        rejectGasPriceConflicts(args);
+        TransactionTypePrefix implied = TransactionTypePrefix.typed(typeImpliedBy(args));
+        if (args.getType() != null && declared.type() != implied.type()) {
+            String impliedText = implied.isLegacy() ? "legacy (omit type)" : "type " + implied.toRpcString();
+            throw invalidParamError("Transaction type " + declared.toRpcString()
+                    + " does not match the fields given, which imply " + impliedText);
+        }
+        return implied;
+    }
+
+    private static void rejectGasPriceConflicts(CallArguments args) {
+        if (!isPresent(args.getGasPrice())) {
+            return;
+        }
+        if (isPresent(args.getMaxFeePerGas()) || isPresent(args.getMaxPriorityFeePerGas())) {
+            throw invalidParamError(Rskip546FeeValidation.ERR_GAS_PRICE_WITH_FEE_CAPS);
+        }
+        // An empty list is left to the list codec, which refuses it with its own message.
+        if (args.getAuthorizationList() != null && !args.getAuthorizationList().isEmpty()) {
+            throw invalidParamError(ERR_GAS_PRICE_WITH_AUTHORIZATION_LIST);
+        }
+    }
+
+    /** The type the fields imply: authorizationList → 4, fee caps → 2, accessList → 1, else legacy. */
+    public static TransactionType typeImpliedBy(CallArguments args) {
+        if (args.getAuthorizationList() != null) {
+            return TransactionType.TYPE_4;
+        }
+        if (isPresent(args.getMaxFeePerGas()) || isPresent(args.getMaxPriorityFeePerGas())) {
+            return TransactionType.TYPE_2;
+        }
+        if (args.getAccessList() != null) {
+            return TransactionType.TYPE_1;
+        }
+        return TransactionType.LEGACY;
+    }
+
+    private static boolean isPresent(String value) {
+        return value != null && !value.isEmpty();
     }
 
     public static TransactionInput fromBuilderState(
