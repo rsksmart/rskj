@@ -648,6 +648,12 @@ public class Transaction {
         return sender;
     }
 
+    /** The sender already set on this object (recovered or assigned), else null. Never recovers. */
+    @Nullable
+    public synchronized RskAddress getRecoveredSender() {
+        return sender;
+    }
+
     public synchronized RskAddress getSender(SignatureCache signatureCache) {
         if (sender != null) {
             return sender;
