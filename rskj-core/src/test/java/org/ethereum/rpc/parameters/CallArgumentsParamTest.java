@@ -23,6 +23,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.ethereum.rpc.CallArguments;
 import org.ethereum.rpc.exception.RskJsonRpcRequestException;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -462,6 +464,71 @@ public class CallArgumentsParamTest {
 
         CallArguments args = param.toCallArguments();
         assertEquals(param.getAuthorizationList(), args.getAuthorizationList());
+    }
+
+    @ParameterizedTest(name = "accessList {0}")
+    @ValueSource(strings = {"\"0x00\"", "{}", "1", "true"})
+    void testNonArrayAccessListIsInvalidParams(String value) throws JsonProcessingException {
+        assertInvalidParams("{\"accessList\": " + value + "}", "accessList must be an array");
+    }
+
+    @ParameterizedTest(name = "authorizationList {0}")
+    @ValueSource(strings = {"\"0x00\"", "{}", "1", "true"})
+    void testNonArrayAuthorizationListIsInvalidParams(String value) throws JsonProcessingException {
+        assertInvalidParams("{\"authorizationList\": " + value + "}", "authorizationList must be an array");
+    }
+
+    @ParameterizedTest(name = "storageKeys {0}")
+    @ValueSource(strings = {"\"0x0000000000000000000000000000000000000000000000000000000000000007\"", "{}", "1"})
+    void testNonArrayStorageKeysIsInvalidParams(String value) throws JsonProcessingException {
+        assertInvalidParams("{\"accessList\": [{\"address\": \"0x" + "aa".repeat(20) + "\", \"storageKeys\": " + value + "}]}",
+                "Access list entry storageKeys must be an array at index 0");
+    }
+
+    @Test
+    void testNonArrayStorageKeysInSecondEntryNamesItsIndex() throws JsonProcessingException {
+        String address = "\"address\": \"0x" + "aa".repeat(20) + "\"";
+        assertInvalidParams("{\"accessList\": [{" + address + ", \"storageKeys\": []}, {" + address + ", \"storageKeys\": \"0x00\"}]}",
+                "Access list entry storageKeys must be an array at index 1");
+    }
+
+    @Test
+    void testOmittedOrNullListsAreNoList() throws JsonProcessingException {
+        CallArgumentsParam omitted = objectMapper.convertValue(objectMapper.readTree("{}"), CallArgumentsParam.class);
+        CallArgumentsParam nulls = objectMapper.convertValue(
+                objectMapper.readTree("{\"accessList\": null, \"authorizationList\": null}"), CallArgumentsParam.class);
+
+        assertNull(omitted.getAccessList());
+        assertNull(omitted.getAuthorizationList());
+        assertNull(nulls.getAccessList());
+        assertNull(nulls.getAuthorizationList());
+    }
+
+    @Test
+    void testEmptyListsAreKept() throws JsonProcessingException {
+        CallArgumentsParam param = objectMapper.convertValue(
+                objectMapper.readTree("{\"accessList\": [], \"authorizationList\": []}"), CallArgumentsParam.class);
+
+        assertEquals(0, param.getAccessList().size());
+        assertEquals(0, param.getAuthorizationList().size());
+    }
+
+    @ParameterizedTest(name = "storageKeys suffix [{0}]")
+    @ValueSource(strings = {"", ", \"storageKeys\": null"})
+    void testOmittedOrNullStorageKeysAreNoKeys(String storageKeys) throws JsonProcessingException {
+        CallArgumentsParam param = objectMapper.convertValue(objectMapper.readTree(
+                "{\"accessList\": [{\"address\": \"0x" + "aa".repeat(20) + "\"" + storageKeys + "}]}"), CallArgumentsParam.class);
+
+        assertEquals(1, param.getAccessList().size());
+        assertNull(param.getAccessList().get(0).getStorageKeys());
+    }
+
+    private void assertInvalidParams(String json, String message) throws JsonProcessingException {
+        JsonNode jsonNode = objectMapper.readTree(json);
+        RskJsonRpcRequestException e = assertThrows(RskJsonRpcRequestException.class,
+                () -> objectMapper.convertValue(jsonNode, CallArgumentsParam.class));
+        assertEquals(-32602, e.getCode());
+        assertEquals(message, e.getMessage());
     }
 
     @Test

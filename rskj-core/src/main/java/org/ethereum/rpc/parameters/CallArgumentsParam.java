@@ -23,6 +23,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
 import com.fasterxml.jackson.databind.deser.std.StdDeserializer;
 import org.ethereum.rpc.CallArguments;
+import org.ethereum.rpc.exception.RskJsonRpcRequestException;
 
 import javax.annotation.Nullable;
 import java.io.IOException;
@@ -231,19 +232,18 @@ public class CallArgumentsParam {
         }
 
         @Nullable
-        private static List<CallArguments.AccessListEntry> parseAccessList(@Nullable JsonNode arrayNode) {
-            if (arrayNode == null || arrayNode.isNull() || !arrayNode.isArray()) {
+        private static List<CallArguments.AccessListEntry> parseAccessList(@Nullable JsonNode listNode) {
+            JsonNode arrayNode = arrayOrNull(listNode, "accessList must be an array");
+            if (arrayNode == null) {
                 return null;
             }
             List<CallArguments.AccessListEntry> entries = new ArrayList<>();
             for (JsonNode entryNode : arrayNode) {
                 CallArguments.AccessListEntry entry = new CallArguments.AccessListEntry();
-                JsonNode addressNode = entryNode.get("address");
-                if (addressNode != null && !addressNode.isNull()) {
-                    entry.setAddress(addressNode.asText());
-                }
-                JsonNode keysNode = entryNode.get("storageKeys");
-                if (keysNode != null && keysNode.isArray()) {
+                entry.setAddress(paramOrNull(entryNode, "address", Function.identity()));
+                JsonNode keysNode = arrayOrNull(entryNode.get("storageKeys"),
+                        "Access list entry storageKeys must be an array at index " + entries.size());
+                if (keysNode != null) {
                     List<String> keys = new ArrayList<>();
                     for (JsonNode keyNode : keysNode) {
                         keys.add(keyNode.asText());
@@ -256,40 +256,35 @@ public class CallArgumentsParam {
         }
 
         @Nullable
-        private static List<CallArguments.AuthorizationListEntry> parseAuthorizationList(@Nullable JsonNode arrayNode) {
-            if (arrayNode == null || arrayNode.isNull() || !arrayNode.isArray()) {
+        private static List<CallArguments.AuthorizationListEntry> parseAuthorizationList(@Nullable JsonNode listNode) {
+            JsonNode arrayNode = arrayOrNull(listNode, "authorizationList must be an array");
+            if (arrayNode == null) {
                 return null;
             }
             List<CallArguments.AuthorizationListEntry> entries = new ArrayList<>();
             for (JsonNode entryNode : arrayNode) {
                 CallArguments.AuthorizationListEntry entry = new CallArguments.AuthorizationListEntry();
-                JsonNode chainIdNode = entryNode.get("chainId");
-                if (chainIdNode != null && !chainIdNode.isNull()) {
-                    entry.setChainId(chainIdNode.asText());
-                }
-                JsonNode addressNode = entryNode.get("address");
-                if (addressNode != null && !addressNode.isNull()) {
-                    entry.setAddress(addressNode.asText());
-                }
-                JsonNode nonceNode = entryNode.get("nonce");
-                if (nonceNode != null && !nonceNode.isNull()) {
-                    entry.setNonce(nonceNode.asText());
-                }
-                JsonNode yParityNode = entryNode.get("yParity");
-                if (yParityNode != null && !yParityNode.isNull()) {
-                    entry.setYParity(yParityNode.asText());
-                }
-                JsonNode rNode = entryNode.get("r");
-                if (rNode != null && !rNode.isNull()) {
-                    entry.setR(rNode.asText());
-                }
-                JsonNode sNode = entryNode.get("s");
-                if (sNode != null && !sNode.isNull()) {
-                    entry.setS(sNode.asText());
-                }
+                entry.setChainId(paramOrNull(entryNode, "chainId", Function.identity()));
+                entry.setAddress(paramOrNull(entryNode, "address", Function.identity()));
+                entry.setNonce(paramOrNull(entryNode, "nonce", Function.identity()));
+                entry.setYParity(paramOrNull(entryNode, "yParity", Function.identity()));
+                entry.setR(paramOrNull(entryNode, "r", Function.identity()));
+                entry.setS(paramOrNull(entryNode, "s", Function.identity()));
                 entries.add(entry);
             }
             return entries;
+        }
+
+        // Missing or null is absent; any other non-array is -32602.
+        @Nullable
+        private static JsonNode arrayOrNull(@Nullable JsonNode node, String errorMessage) {
+            if (node == null || node.isNull()) {
+                return null;
+            }
+            if (!node.isArray()) {
+                throw RskJsonRpcRequestException.invalidParamError(errorMessage);
+            }
+            return node;
         }
 
         @Nullable
