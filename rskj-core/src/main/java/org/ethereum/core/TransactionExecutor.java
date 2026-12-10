@@ -223,7 +223,7 @@ public class TransactionExecutor {
                 execError("transaction type " + tx.getTypePrefix() + " can not execute a contract");
                 return false;
             }
-            if (!isSenderEoaOrDelegated()) {
+            if (!hasSenderNoCodeOrActiveDelegation()) {
                 logger.warn("Transaction type {} sender has non-delegated code, tx {}", tx.getTypePrefix(), tx.getHash());
                 execError("transaction type " + tx.getTypePrefix() + " sender must be an EOA or an already-delegated account");
                 return false;
@@ -252,7 +252,7 @@ public class TransactionExecutor {
         return true;
     }
 
-    private boolean isSenderEoaOrDelegated() {
+    private boolean hasSenderNoCodeOrActiveDelegation() {
         RskAddress sender = tx.getSender(signatureCache);
         byte[] code = track.getCode(sender);
         // RSKIP-545: accept a sender with no code (plain EOA or cleared delegation) or an active delegation.

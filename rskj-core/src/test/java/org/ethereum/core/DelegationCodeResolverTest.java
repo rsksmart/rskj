@@ -299,6 +299,7 @@ class DelegationCodeResolverTest {
 
         when(repository.isExist(target)).thenReturn(true);
         when(repository.getCode(target)).thenReturn(delegationCode);
+        when(repository.isActiveDelegatedEOA(target)).thenReturn(true);
         when(repository.isExist(delegated)).thenReturn(true);
         when(repository.getCode(delegated)).thenReturn(delegatedRuntimeCode);
 
@@ -351,6 +352,8 @@ class DelegationCodeResolverTest {
 
         when(repository.isExist(target)).thenReturn(true);
         when(repository.getCode(target)).thenReturn(delegationCode);
+        when(repository.isActiveDelegatedEOA(target)).thenReturn(true);
+
         when(activationConfig.isActive(ConsensusRule.RSKIP545)).thenReturn(false);
 
         byte[] code = DelegationCodeResolver.getExecutionCode(

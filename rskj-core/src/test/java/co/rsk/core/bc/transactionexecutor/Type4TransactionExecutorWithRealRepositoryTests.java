@@ -606,6 +606,48 @@ class Type4TransactionExecutorWithRealRepositoryTests extends Type4TransactionEx
         assertAuthorityStateUnchanged(repository, authorityAddress, EMPTY_CODE, ZERO_NONCE);
     }
 
+
+
+    @Test
+    void rejectsSenderWithDelegationAuthorityButNonIndicatorCode() {
+        MutableRepository repository = createRepository();
+        prepareAuthority(repository, authorityAddress, ZERO_NONCE, EMPTY_CODE);
+        fundSender(repository, ZERO_NONCE, 1_000_000);
+
+        repository.saveCode(sender, DELEGATED_PREFIX_ONLY);
+        repository.initializeStorage(sender);
+        repository.setDelegationAuthority(sender);
+        prepareReceiver(repository);
+
+        assertTrue(repository.hasDelegationAuthority(sender), "the sender must carry the flag, so only its code can reject it");
+        assertFalse(repository.isActiveDelegatedEOA(sender), "the flag over non-indicator code is not an active delegation");
+
+        SetCodeAuthorization authorization = createValidAuthorizationTuple(
+                delegatedAddress,
+                ZERO_NONCE,
+                constants.getChainId(),
+                authorityKey
+        );
+
+        Transaction tx = createSignedType4Transaction(
+                senderKey,
+                constants.getChainId(),
+                ZERO_NONCE,
+                600_000,
+                1,
+                1,
+                receiver,
+                0,
+                EMPTY_DATA,
+                authorization
+        );
+
+        assertFalse(newExecutorWithRealSignatureCache(tx, repository).executeTransaction());
+        assertEquals(ZERO_NONCE, repository.getNonce(sender));
+        assertArrayEquals(DELEGATED_PREFIX_ONLY, normalizeCode(repository.getCode(sender)));
+        assertAuthorityStateUnchanged(repository, authorityAddress, EMPTY_CODE, ZERO_NONCE);
+    }
+
     @Test
     void rejectsSenderWithDelegatedCodeWrongLength() {
         MutableRepository repository = createRepository();
