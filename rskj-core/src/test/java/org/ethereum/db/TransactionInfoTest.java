@@ -17,16 +17,19 @@
  */
 package org.ethereum.db;
 
+import org.bouncycastle.util.encoders.Hex;
 import org.ethereum.core.Bloom;
+import org.ethereum.core.Rskip545TestSupport;
 import org.ethereum.core.TransactionReceipt;
+import org.ethereum.core.transaction.TransactionType;
 import org.ethereum.util.RLP;
 import org.ethereum.vm.DataWord;
 import org.ethereum.vm.LogInfo;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
 
-import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.stream.Stream;
@@ -40,6 +43,16 @@ class TransactionInfoTest {
         BLOCK_HASH[0] = (byte) 0xab;
         BLOCK_HASH[31] = (byte) 0xcd;
     }
+
+    /**
+     * {@code getEncoded()} of {@link #receiptVariants()} at index 1, as builds without typed transactions write it.
+     */
+    private static final String[] PRE_TYPED_ENCODINGS = {
+        "f90132f9010d0183005208b9010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000c082520801a0ab000000000000000000000000000000000000000000000000000000000000cd01",
+        "f90172f9014d0183010000b9010000000000000000000000000000000000000000000000000000000000000000000000000000004000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000004000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000080000000000000000000000000000000000000000000000000000100000000000000000400000000020000000000000000000000000000000000000f83ef83c94aa00000000000000000000000000000000000000e1a0000000000000000000000000000000000000000000000000000000000000002a84010203048300800001a0ab000000000000000000000000000000000000000000000000000000000000cd01",
+        "f90132f9010d8083005208b9010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000c082520880a0ab000000000000000000000000000000000000000000000000000000000000cd01",
+        "f90135f9011001843b9aca00b9010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000c0841dcd650001a0ab000000000000000000000000000000000000000000000000000000000000cd01"
+    };
 
     private static final byte[] STATUS_SUCCESS = new byte[]{0x01};
     private static final byte[] STATUS_FAILED = new byte[0];
@@ -118,16 +131,61 @@ class TransactionInfoTest {
         assertArrayEquals(BLOCK_HASH, decoded.getBlockHash());
     }
 
-    @Test
-    void oldFormatEncodingDiffersFromNewFormat() {
-        TransactionReceipt receipt = createMinimalReceipt();
+    @ParameterizedTest
+    @MethodSource("receiptVariants")
+    void legacyReceiptEncodingMatchesOldFormat(TransactionReceipt receipt) {
         int index = 1;
 
         byte[] oldBytes = encodeLegacyFormat(receipt, BLOCK_HASH, index);
         byte[] newBytes = new TransactionInfo(receipt, BLOCK_HASH, index).getEncoded();
 
-        assertFalse(Arrays.equals(oldBytes, newBytes),
-                "Old and new encodings should differ (sub-list vs byte-string wrapping)");
+        // Builds without typed transactions must still read the entries this build stores
+        assertArrayEquals(oldBytes, newBytes);
+    }
+
+    @Test
+    void legacyReceiptEncodingMatchesPreTypedBuilds() {
+        List<TransactionReceipt> receipts = receiptVariants().toList();
+
+        for (int i = 0; i < receipts.size(); i++) {
+            byte[] encoded = new TransactionInfo(receipts.get(i), BLOCK_HASH, 1).getEncoded();
+            assertEquals(PRE_TYPED_ENCODINGS[i], Hex.toHexString(encoded));
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = TransactionType.class, names = {"TYPE_1", "TYPE_2", "TYPE_4"})
+    void typedReceiptIsStoredAsByteString(TransactionType type) {
+        TransactionReceipt receipt = createMinimalReceipt();
+        receipt.setTransaction(Rskip545TestSupport.typedTransaction(type));
+        byte[] receiptBytes = receipt.getEncoded();
+        int index = 2;
+
+        byte[] encoded = new TransactionInfo(receipt, BLOCK_HASH, index).getEncoded();
+
+        assertEquals(type.getByteCode(), receiptBytes[0]);
+        assertArrayEquals(
+                RLP.encodeList(RLP.encodeElement(receiptBytes), RLP.encodeElement(BLOCK_HASH), RLP.encodeInt(index)),
+                encoded);
+        TransactionInfo decoded = new TransactionInfo(encoded);
+        assertArrayEquals(receiptBytes, decoded.getReceipt().getEncoded());
+        assertArrayEquals(BLOCK_HASH, decoded.getBlockHash());
+        assertEquals(index, decoded.getIndex());
+    }
+
+    @ParameterizedTest
+    @MethodSource("receiptVariants")
+    void decodeLegacyReceiptStoredAsByteString(TransactionReceipt original) {
+        // Entries written by AA builds that wrapped every receipt
+        byte[] receiptBytes = original.getEncoded();
+        byte[] wrapped = RLP.encodeList(
+                RLP.encodeElement(receiptBytes), RLP.encodeElement(BLOCK_HASH), RLP.encodeInt(4));
+
+        TransactionInfo decoded = new TransactionInfo(wrapped);
+
+        assertArrayEquals(receiptBytes, decoded.getReceipt().getEncoded());
+        assertArrayEquals(BLOCK_HASH, decoded.getBlockHash());
+        assertEquals(4, decoded.getIndex());
     }
 
     private static void assertReceiptFieldsMatch(TransactionReceipt expected, TransactionReceipt actual) {

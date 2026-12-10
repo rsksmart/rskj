@@ -172,6 +172,33 @@ public final class Rskip545TestSupport {
         return Transaction.fromRaw(buildRawType4Bytes(fields));
     }
 
+    /**
+     * Builds an unsigned Type 1, 2 or 4 transaction with default fields.
+     */
+    public static Transaction typedTransaction(TransactionType type) {
+        TransactionBuilder builder = Transaction.builder()
+                .type(type)
+                .chainId(REGTEST_CHAIN_ID)
+                .nonce(BigInteger.ONE)
+                .gasLimit(BigInteger.valueOf(21_000))
+                .receiveAddress(DEFAULT_RECEIVER)
+                .value(Coin.ZERO)
+                .accessList(EMPTY_ACCESS_LIST);
+        return switch (type) {
+            case TYPE_1 -> builder.gasPrice(Coin.valueOf(10)).build();
+            case TYPE_2 -> builder
+                    .maxPriorityFeePerGas(DEFAULT_MAX_PRIORITY)
+                    .maxFeePerGas(DEFAULT_MAX_FEE)
+                    .build();
+            case TYPE_4 -> builder
+                    .maxPriorityFeePerGas(DEFAULT_MAX_PRIORITY)
+                    .maxFeePerGas(DEFAULT_MAX_FEE)
+                    .authorizationList(List.of(minimalAuthorization(REGTEST_CHAIN_ID)))
+                    .build();
+            default -> throw new IllegalArgumentException("Not a typed transaction: " + type);
+        };
+    }
+
     public static CallArguments defaultType4CallArguments(byte[] data) {
         CallArguments args = new CallArguments();
         args.setTo(DEFAULT_RECEIVER.toJsonString());
