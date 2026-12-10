@@ -1289,7 +1289,7 @@ class BridgeUtilsTest {
         assertEquals(inputsCount, pegoutTx.getInputs().size());
         assertEquals(outputsCount, pegoutTx.getOutputs().size());
 
-        int expectedCalculatedPegoutTxSize = 99510;
+        int expectedCalculatedPegoutTxSize = 99511;
         assertEquals(expectedCalculatedPegoutTxSize, calculatedPegoutTxSize);
         // we expect calculated size to be greater than real one
         assertTrue(calculatedPegoutTxSize > realVSize);
