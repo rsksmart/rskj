@@ -57,6 +57,9 @@ public final class RawTransactionEnvelopeParser {
         if (rawData == null || rawData.length == 0) {
             throw new IllegalArgumentException("Transaction raw data cannot be null or empty");
         }
+        if (TransactionType.isReservedByte(rawData[0])) {
+            throw new IllegalArgumentException("Transaction type 0xff is reserved per EIP-2718 and cannot be used");
+        }
 
         return type0Parser.parse(TransactionTypePrefix.legacy(), RLP.decodeList(rawData));
     }

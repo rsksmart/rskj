@@ -33,6 +33,7 @@ import org.junit.jupiter.params.provider.MethodSource;
 import org.mockito.MockedConstruction;
 
 import java.math.BigInteger;
+import java.util.Arrays;
 import java.util.List;
 import java.util.stream.Stream;
 
@@ -141,6 +142,25 @@ class BlockBodyCodecTest {
         assertThrows(IllegalArgumentException.class, () -> BlockBodyCodec.decodeTransactions(txList), label);
     }
 
+    @Test
+    void decodeTransactions_remascFramedWithTheReservedPrefix_isRejected() {
+        byte[] fields = rlpListPayload(new RemascTransaction(1).getEncoded());
+
+        // 0xff is 0xf7 + 8: RLP reads it as a list header with an eight-byte length, so these bytes
+        // decode, but RSKIP-543 reserves the byte as a transaction type.
+        byte[] reservedFrame = new byte[9 + fields.length];
+        reservedFrame[0] = (byte) 0xff;
+        reservedFrame[7] = (byte) (fields.length >> 8);
+        reservedFrame[8] = (byte) fields.length;
+        System.arraycopy(fields, 0, reservedFrame, 9, fields.length);
+
+        RLPList txList = RLP.decodeList(RLP.encodeList(reservedFrame));
+
+        IllegalArgumentException thrown = assertThrows(IllegalArgumentException.class,
+                () -> BlockBodyCodec.decodeTransactions(txList), "The Remasc slot must reject the reserved 0xff prefix, like every other slot");
+        assertTrue(thrown.getMessage().contains("0xff is reserved"));
+    }
+
     static Stream<Arguments> malformedRemascSlots() {
         byte[] remascAddress = RLP.encodeElement(PrecompiledContracts.REMASC_ADDR.getBytes());
         byte[] empty = Hex.decode("80");
@@ -198,6 +218,12 @@ class BlockBodyCodecTest {
         return RLP.encodeList(Hex.decode("80"), Hex.decode(gasPrice), Hex.decode(gasLimit),
                 RLP.encodeElement(PrecompiledContracts.REMASC_ADDR.getBytes()), Hex.decode(value),
                 Hex.decode("80"), Hex.decode("80"), Hex.decode(rs), Hex.decode(rs));
+    }
+
+    private static byte[] rlpListPayload(byte[] rlpList) {
+        int firstByte = rlpList[0] & 0xFF;
+        int headerLength = firstByte <= 0xF7 ? 1 : 1 + (firstByte - 0xF7);
+        return Arrays.copyOfRange(rlpList, headerLength, rlpList.length);
     }
 
     private static Transaction buildSignedLegacy() {
