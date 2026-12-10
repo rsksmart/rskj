@@ -39,6 +39,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.math.BigInteger;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -348,6 +349,42 @@ class RawTransactionEnvelopeParserTest {
         assertEquals(original.getValue(), rebuilt.getValue());
     }
 
+    // -------------------------------------------------------------------------
+    // parseLegacy(byte[]) — legacy framing
+    // -------------------------------------------------------------------------
+
+    @Test
+    void parseLegacy_legacyEncoded_parses() {
+        byte[] encoded = buildSignedLegacyTx().getEncoded();
+
+        assertDoesNotThrow(() -> RawTransactionEnvelopeParser.parseLegacy(encoded));
+    }
+
+    @Test
+    void parseLegacy_typedEnvelope_isRefused() {
+        byte[] typedEnvelope = Rskip546TestSupport.unsignedRemascShapedType1Bytes();
+
+        assertThrows(IllegalArgumentException.class, () -> RawTransactionEnvelopeParser.parseLegacy(typedEnvelope), "A typed envelope must never be read as a legacy one");
+    }
+
+    @Test
+    void parseLegacy_framedWithTheReservedByte_isRefused() {
+        byte[] fields = rlpListPayload(buildSignedLegacyTx().getEncoded());
+
+        // 0xff is 0xf7 + 8: a list header with an eight-byte length, so the frame is valid RLP and
+        // only the reserved-byte rule keeps it from framing a legacy envelope.
+        byte[] reservedFrame = new byte[9 + fields.length];
+        reservedFrame[0] = TransactionType.RESERVED_BYTE;
+        reservedFrame[7] = (byte) (fields.length >> 8);
+        reservedFrame[8] = (byte) fields.length;
+        System.arraycopy(fields, 0, reservedFrame, 9, fields.length);
+
+        assertDoesNotThrow(() -> RLP.decodeList(reservedFrame), "the frame itself must be valid RLP");
+
+        IllegalArgumentException thrown = assertThrows(IllegalArgumentException.class, () -> RawTransactionEnvelopeParser.parseLegacy(reservedFrame));
+        assertTrue(thrown.getMessage().contains("0xff is reserved"));
+    }
+
     @Test
     void parse_signedType1Encoded_buildsType1Transaction() {
         Transaction original = buildSignedType1Tx();
@@ -511,6 +548,13 @@ class RawTransactionEnvelopeParserTest {
     private static final byte[] PRIVATE_KEY = new byte[32];
     static {
         for (int i = 0; i < 32; i++) PRIVATE_KEY[i] = (byte) (i + 1);
+    }
+
+
+    private static byte[] rlpListPayload(byte[] rlpList) {
+        int firstByte = rlpList[0] & 0xFF;
+        int headerLength = firstByte <= 0xF7 ? 1 : 1 + (firstByte - 0xF7);
+        return Arrays.copyOfRange(rlpList, headerLength, rlpList.length);
     }
 
     private static Transaction buildSignedLegacyTx() {
