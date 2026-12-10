@@ -171,12 +171,17 @@ public class CallArgumentsToByteArray {
     }
 
 
-    public byte getChainId(TransactionType type, byte defaultChainId) {
+    public byte getChainId(TransactionType type, byte nodeChainId) {
         String hex = args.getChainId();
         if (hex == null || hex.isEmpty()) {
-            return defaultChainId;
+            return nodeChainId;
         }
-        return TransactionInput.parseExplicitChainId(hex, type != TransactionType.LEGACY);
+        byte chainId = TransactionInput.parseExplicitChainId(hex, type.isTyped());
+        boolean unprotectedLegacy = type.isLegacy() && chainId == 0;
+        if (chainId != nodeChainId && !unprotectedLegacy) {
+            throw invalidParamError("Invalid chainId: " + hex + ", the node's chain id is " + Byte.toUnsignedInt(nodeChainId));
+        }
+        return chainId;
     }
 
     /**

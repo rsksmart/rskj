@@ -453,9 +453,9 @@ class CallArgumentsToByteArrayTest {
         Assertions.assertEquals(entry.getAddress(), authorizations.get(0).getAddress().toJsonString());
     }
 
-    @ParameterizedTest(name = "chainId=\"{0}\", default={1} -> {2}")
+    @ParameterizedTest(name = "chainId=\"{0}\", node={1} -> {2}")
     @MethodSource("chainIdDefaultingCases")
-    void getChainIdWhenValueIsAbsentOrSet_returnsExpected(String chainId, byte defaultChainId, byte expected) {
+    void getChainIdWhenValueIsAbsentOrAccepted_returnsExpected(String chainId, byte nodeChainId, byte expected) {
         CallArguments args = new CallArguments();
         if (chainId != null) {
             args.setChainId(chainId);
@@ -463,14 +463,59 @@ class CallArgumentsToByteArrayTest {
 
         CallArgumentsToByteArray byteArrayArgs = new CallArgumentsToByteArray(args);
 
-        Assertions.assertEquals(expected, byteArrayArgs.getChainId(TransactionType.LEGACY, defaultChainId));
+        Assertions.assertEquals(expected, byteArrayArgs.getChainId(TransactionType.LEGACY, nodeChainId));
     }
 
     private static Stream<Arguments> chainIdDefaultingCases() {
         return Stream.of(
                 Arguments.of(null, (byte) 33, (byte) 33),
                 Arguments.of("", (byte) 33, (byte) 33),
-                Arguments.of("0x21", (byte) 1, (byte) 33)
+                Arguments.of("0x21", (byte) 33, (byte) 33)
+        );
+    }
+
+    @ParameterizedTest(name = "{0} chainId=\"{1}\", node=33")
+    @MethodSource("foreignChainIdCases")
+    void getChainIdWhenValueIsNotTheNodeChainId_rejectsRequest(TransactionType type, String chainId) {
+        CallArguments args = new CallArguments();
+        args.setChainId(chainId);
+
+        CallArgumentsToByteArray byteArrayArgs = new CallArgumentsToByteArray(args);
+
+        RskJsonRpcRequestException ex = Assertions.assertThrows(
+                RskJsonRpcRequestException.class,
+                () -> byteArrayArgs.getChainId(type, (byte) 33));
+        Assertions.assertEquals(-32602, ex.getCode());
+        Assertions.assertEquals("Invalid chainId: " + chainId + ", the node's chain id is 33", ex.getMessage());
+    }
+
+    private static Stream<Arguments> foreignChainIdCases() {
+        return Stream.of(
+                Arguments.of(TransactionType.LEGACY, "0x22"),
+                Arguments.of(TransactionType.TYPE_1, "0x22"),
+                Arguments.of(TransactionType.TYPE_2, "0x22"),
+                Arguments.of(TransactionType.TYPE_4, "0x22"),
+                Arguments.of(TransactionType.TYPE_4, "0x1")
+        );
+    }
+
+    @ParameterizedTest(name = "{0} chainId=\"0x21\", node=33")
+    @MethodSource("nodeChainIdCases")
+    void getChainIdWhenValueIsTheNodeChainId_returnsIt(TransactionType type) {
+        CallArguments args = new CallArguments();
+        args.setChainId("0x21");
+
+        CallArgumentsToByteArray byteArrayArgs = new CallArgumentsToByteArray(args);
+
+        Assertions.assertEquals((byte) 33, byteArrayArgs.getChainId(type, (byte) 33));
+    }
+
+    private static Stream<Arguments> nodeChainIdCases() {
+        return Stream.of(
+                Arguments.of(TransactionType.LEGACY),
+                Arguments.of(TransactionType.TYPE_1),
+                Arguments.of(TransactionType.TYPE_2),
+                Arguments.of(TransactionType.TYPE_4)
         );
     }
 
@@ -515,13 +560,28 @@ class CallArgumentsToByteArrayTest {
     }
 
     @Test
+    void getChainIdWhenValueIsNegativeForLegacyTransaction_rejectsRequest() {
+        CallArguments args = new CallArguments();
+        args.setChainId("-56");
+
+        CallArgumentsToByteArray byteArrayArgs = new CallArgumentsToByteArray(args);
+
+        // -56 still reads as the byte 0xc8, which is not the node's chain id.
+        RskJsonRpcRequestException ex = Assertions.assertThrows(
+                RskJsonRpcRequestException.class,
+                () -> byteArrayArgs.getChainId(TransactionType.LEGACY, (byte) 33));
+        Assertions.assertEquals(-32602, ex.getCode());
+        Assertions.assertEquals("Invalid chainId: -56, the node's chain id is 33", ex.getMessage());
+    }
+
+    @Test
     void getChainIdWhenValueIsNegativeForLegacyTransaction_keepsItsByteReading() {
         CallArguments args = new CallArguments();
         args.setChainId("-56");
 
         CallArgumentsToByteArray byteArrayArgs = new CallArgumentsToByteArray(args);
 
-        Assertions.assertEquals((byte) 0xc8, byteArrayArgs.getChainId(TransactionType.LEGACY, (byte) 33));
+        Assertions.assertEquals((byte) 0xc8, byteArrayArgs.getChainId(TransactionType.LEGACY, (byte) 0xc8));
     }
 
     @Test
@@ -531,6 +591,7 @@ class CallArgumentsToByteArrayTest {
 
         CallArgumentsToByteArray byteArrayArgs = new CallArgumentsToByteArray(args);
 
+        // An unprotected legacy transaction carries chain id 0, and the node accepts it.
         Assertions.assertEquals((byte) 0, byteArrayArgs.getChainId(TransactionType.LEGACY, (byte) 33));
     }
 
