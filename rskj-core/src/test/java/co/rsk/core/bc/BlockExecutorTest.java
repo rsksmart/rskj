@@ -72,6 +72,7 @@ import org.ethereum.net.message.Message;
 import org.ethereum.net.p2p.HelloMessage;
 import org.ethereum.net.rlpx.Node;
 import org.ethereum.net.server.Channel;
+import org.ethereum.util.ByteUtil;
 import org.ethereum.util.RLP;
 import org.ethereum.util.RskTestFactory;
 import org.ethereum.vm.DataWord;
@@ -1248,9 +1249,70 @@ public class BlockExecutorTest {
 
         Assertions.assertEquals(legacyTx, result.getExecutedTransactions().get(0));
         Assertions.assertEquals(type4Tx, result.getExecutedTransactions().get(1));
+
+        assertBlockTotals(block, result, 67_000L, Coin.valueOf(67_000L));
+        assertReceiptsGasUsedAndStatus(result, 21_000L, 46_000L);
+    }
+
+
+    @Test
+    void typedTransactionBlockReachesSameStateOnBothExecutors() {
+        byte chainId = config.getNetworkConstants().getChainId();
+
+        Repository track = repository.startTracking();
+        Account legacySender = createAccount("bothExecutorsLegacySender", track, Coin.valueOf(600_000));
+        Account legacyReceiver = createAccount("bothExecutorsLegacyReceiver", track, Coin.ZERO);
+        Account type4Sender = createAccount("bothExecutorsType4Sender", track, Coin.valueOf(600_000));
+        Account type4Receiver = createAccount("bothExecutorsType4Receiver", track, Coin.ZERO);
+        track.commit();
+
+        Block parent = blockchain.getBestBlock();
+        parent.setStateRoot(repository.getRoot());
+
+        Transaction legacyTx = createLegacyTx(
+                legacySender,
+                legacyReceiver.getAddress(),
+                BigInteger.ZERO,
+                chainId);
+
+        Transaction type4Tx = createType4Tx(
+                type4Sender,
+                type4Receiver.getAddress(),
+                BigInteger.ZERO,
+                chainId,
+                new RskAddress(new ECKey().getAddress()),
+                BigInteger.ZERO,
+                new ECKey());
+
+        Block block = createParallelTestBlock(parent, Arrays.asList(legacyTx, type4Tx, new RemascTransaction(1L)));
+
+        doReturn(true).when(activationConfig).isActive(eq(RSKIP144), anyLong());
+        BlockResult parallelResult = buildBlockExecutor(trieStore, true, RSKIP_126_IS_ACTIVE)
+                .executeForMining(block, parent.getHeader(), false, false, false);
+
+        doReturn(false).when(activationConfig).isActive(eq(RSKIP144), anyLong());
+        BlockResult sequentialResult = buildBlockExecutor(trieStore, false, RSKIP_126_IS_ACTIVE)
+                .executeForMining(block, parent.getHeader(), false, false, false);
+
+        Assertions.assertNotSame(BlockResult.INTERRUPTED_EXECUTION_BLOCK_RESULT, parallelResult);
+        Assertions.assertNotSame(BlockResult.INTERRUPTED_EXECUTION_BLOCK_RESULT, sequentialResult);
+
+        // They differ in how the block is scheduled...
+        Assertions.assertArrayEquals(new short[] { 1, 2 }, parallelResult.getTxEdges());
+        Assertions.assertNull(sequentialResult.getTxEdges());
+
+        // ...and in nothing else.
+        Assertions.assertEquals(parallelResult.getExecutedTransactions(), sequentialResult.getExecutedTransactions());
+        Assertions.assertEquals(parallelResult.getGasUsed(), sequentialResult.getGasUsed());
+        Assertions.assertEquals(parallelResult.getPaidFees(), sequentialResult.getPaidFees());
         Assertions.assertArrayEquals(
-                BlockHashesHelper.calculateReceiptsTrieRoot(result.getTransactionReceipts(), true),
-                block.getReceiptsRoot());
+                parallelResult.getFinalState().getHash().getBytes(),
+                sequentialResult.getFinalState().getHash().getBytes());
+
+        assertResultTotals(parallelResult, 67_000L, Coin.valueOf(67_000L));
+        assertReceiptsGasUsedAndStatus(parallelResult, 21_000L, 46_000L, 0L);
+        assertResultTotals(sequentialResult, 67_000L, Coin.valueOf(67_000L));
+        assertReceiptsGasUsedAndStatus(sequentialResult, 21_000L, 46_000L, 0L);
     }
 
     @ParameterizedTest(name = "rskip144={0}")
@@ -1317,6 +1379,9 @@ public class BlockExecutorTest {
         Assertions.assertEquals(type4Tx, executed.get(0));
         Assertions.assertEquals(legacyTxDependingOnType4Authority, executed.get(1));
         Assertions.assertEquals(independentLegacyTx, executed.get(2));
+
+        assertBlockTotals(block, result, 78_500L, Coin.valueOf(78_500L));
+        assertReceiptsGasUsedAndStatus(result, 36_500L, 21_000L, 21_000L);
     }
 
     @Test
@@ -1461,6 +1526,9 @@ public class BlockExecutorTest {
 
         Assertions.assertEquals(type4TxA, executed.get(0));
         Assertions.assertEquals(type4TxB, executed.get(1));
+
+        assertBlockTotals(block, result, 73_000L, Coin.valueOf(73_000L));
+        assertReceiptsGasUsedAndStatus(result, 36_500L, 36_500L);
     }
 
     @ParameterizedTest(name = "rskip144={0}")
@@ -1523,6 +1591,9 @@ public class BlockExecutorTest {
 
         Assertions.assertEquals(type4TxA, executed.get(0));
         Assertions.assertEquals(type4TxB, executed.get(1));
+
+        assertBlockTotals(block, result, 73_000L, Coin.valueOf(73_000L));
+        assertReceiptsGasUsedAndStatus(result, 36_500L, 36_500L);
     }
 
     @ParameterizedTest(name = "rskip144={0}")
@@ -1618,6 +1689,9 @@ public class BlockExecutorTest {
 
         Assertions.assertEquals(legacyTx, executed.get(0));
         Assertions.assertEquals(hugeType4Tx, executed.get(1));
+
+        assertBlockTotals(block, result, 67_000L, Coin.valueOf(67_000L));
+        assertReceiptsGasUsedAndStatus(result, 21_000L, 46_000L);
     }
 
     @ParameterizedTest(name = "rskip144={0}")
@@ -1677,6 +1751,9 @@ public class BlockExecutorTest {
 
         Assertions.assertEquals(type4TxA, executed.get(0));
         Assertions.assertEquals(type4TxB, executed.get(1));
+
+        assertBlockTotals(block, result, 73_000L, Coin.valueOf(73_000L));
+        assertReceiptsGasUsedAndStatus(result, 36_500L, 36_500L);
     }
 
     @ParameterizedTest(name = "rskip144={0}")
@@ -1757,6 +1834,9 @@ public class BlockExecutorTest {
         Assertions.assertEquals(type4Tx, executed.get(0));
         Assertions.assertEquals(legacyDependingOnAuthorityA, executed.get(1));
         Assertions.assertEquals(legacyDependingOnAuthorityB, executed.get(2));
+
+        assertBlockTotals(block, result, 94_000L, Coin.valueOf(94_000L));
+        assertReceiptsGasUsedAndStatus(result, 52_000L, 21_000L, 21_000L);
     }
 
     @ParameterizedTest(name = "rskip144={0}")
@@ -1812,6 +1892,9 @@ public class BlockExecutorTest {
         List<Transaction> executed = result.getExecutedTransactions();
         Assertions.assertEquals(firstType4Tx, executed.get(0));
         Assertions.assertEquals(secondType4Tx, executed.get(1));
+
+        assertBlockTotals(block, result, 73_000L, Coin.valueOf(73_000L));
+        assertReceiptsGasUsedAndStatus(result, 36_500L, 36_500L);
     }
 
     @ParameterizedTest(name = "rskip144={0}")
@@ -1872,6 +1955,9 @@ public class BlockExecutorTest {
         Assertions.assertEquals(legacyTx, executed.get(0));
         Assertions.assertEquals(type4Tx, executed.get(1));
         Assertions.assertEquals(independentLegacyTx, executed.get(2));
+
+        assertBlockTotals(block, result, 78_500L, Coin.valueOf(78_500L));
+        assertReceiptsGasUsedAndStatus(result, 21_000L, 36_500L, 21_000L);
     }
 
     @ParameterizedTest(name = "rskip144={0}")
@@ -1961,6 +2047,14 @@ public class BlockExecutorTest {
         Assertions.assertArrayEquals(
                 miningResult.getFinalState().getHash().getBytes(),
                 parallelResult.getFinalState().getHash().getBytes());
+
+        assertBlockTotals(block, miningResult, 78_500L, Coin.valueOf(78_500L));
+        assertReceiptsGasUsedAndStatus(miningResult, 36_500L, 21_000L, 21_000L, 0L);
+
+        assertResultTotals(parallelResult, 78_500L, Coin.valueOf(78_500L));
+        assertReceiptsGasUsedAndStatus(parallelResult, 36_500L, 21_000L, 21_000L, 0L);
+
+        Assertions.assertTrue(executor.executeAndValidate(block, parent.getHeader()));
     }
 
     @ParameterizedTest(name = "rskip144={0}")
@@ -2029,6 +2123,9 @@ public class BlockExecutorTest {
 
         Assertions.assertEquals(type4Tx, result.getExecutedTransactions().get(0));
         Assertions.assertEquals(legacyDependingOnValidAuthority, result.getExecutedTransactions().get(1));
+
+        assertBlockTotals(block, result, 82_500L, Coin.valueOf(82_500L));
+        assertReceiptsGasUsedAndStatus(result, 61_500L, 21_000L);
     }
 
     @ParameterizedTest(name = "rskip144={0}")
@@ -2074,6 +2171,9 @@ public class BlockExecutorTest {
 
         Assertions.assertEquals(type4ClearingDelegation, result.getExecutedTransactions().get(0));
         Assertions.assertEquals(legacyDependingOnAuthority, result.getExecutedTransactions().get(1));
+
+        assertBlockTotals(block, result, 57_500L, Coin.valueOf(57_500L));
+        assertReceiptsGasUsedAndStatus(result, 36_500L, 21_000L);
     }
 
     @ParameterizedTest(name = "rskip144={0}")
@@ -2137,6 +2237,9 @@ public class BlockExecutorTest {
         Assertions.assertArrayEquals(activeRskip144 ? new short[] { 2 } : null, result.getTxEdges());
         Assertions.assertEquals(type4Tx, result.getExecutedTransactions().get(0));
         Assertions.assertEquals(legacyDependingOnAuthority, result.getExecutedTransactions().get(1));
+
+        assertBlockTotals(block, result, 73_000L, Coin.valueOf(73_000L));
+        assertReceiptsGasUsedAndStatus(result, 52_000L, 21_000L);
     }
 
     @Test
@@ -2245,6 +2348,9 @@ public class BlockExecutorTest {
         Assertions.assertArrayEquals(activeRskip144 ? new short[] { 2 } : null, result.getTxEdges());
         Assertions.assertEquals(type4Tx, result.getExecutedTransactions().get(0));
         Assertions.assertEquals(legacyDependingOnAuthority, result.getExecutedTransactions().get(1));
+
+        assertBlockTotals(block, result, 57_500L, Coin.valueOf(57_500L));
+        assertReceiptsGasUsedAndStatus(result, 36_500L, 21_000L);
     }
 
     @ParameterizedTest(name = "rskip144={0}")
@@ -2310,6 +2416,9 @@ public class BlockExecutorTest {
         Assertions.assertEquals(independentLegacyTx, result.getExecutedTransactions().get(1));
 
         Assertions.assertArrayEquals(activeRskip144 ? new short[] { 1, 2 } : null, result.getTxEdges());
+
+        assertResultTotals(result, 42_000L, Coin.valueOf(42_000L));
+        assertReceiptsGasUsedAndStatus(result, 21_000L, 21_000L);
     }
 
     @ParameterizedTest(name = "rskip144={0}")
@@ -2365,6 +2474,9 @@ public class BlockExecutorTest {
         Assertions.assertEquals(type4Tx, result.getExecutedTransactions().get(0));
         Assertions.assertEquals(legacyFromAuthority, result.getExecutedTransactions().get(1));
         Assertions.assertEquals(independentLegacyTx, result.getExecutedTransactions().get(2));
+
+        assertBlockTotals(block, result, 88_000L, Coin.valueOf(88_000L));
+        assertReceiptsGasUsedAndStatus(result, 46_000L, 21_000L, 21_000L);
     }
 
     @ParameterizedTest(name = "rskip144={0}")
@@ -2440,6 +2552,9 @@ public class BlockExecutorTest {
         Assertions.assertEquals(type4Tx, result.getExecutedTransactions().get(0));
         Assertions.assertEquals(legacyFromValidAuthority, result.getExecutedTransactions().get(1));
         Assertions.assertEquals(legacyFromInvalidAuthority, result.getExecutedTransactions().get(2));
+
+        assertBlockTotals(block, result, 103_500L, Coin.valueOf(103_500L));
+        assertReceiptsGasUsedAndStatus(result, 61_500L, 21_000L, 21_000L);
     }
 
     @ParameterizedTest(name = "rskip144={0}")
@@ -2495,6 +2610,9 @@ public class BlockExecutorTest {
         Assertions.assertEquals(type4Tx, result.getExecutedTransactions().get(0));
         Assertions.assertEquals(legacyDependingOnAuthority, result.getExecutedTransactions().get(1));
         Assertions.assertTrue(result.getExecutedTransactions().get(2).isRemascTransaction(2, 3));
+
+        assertBlockTotals(block, result, 57_500L, Coin.valueOf(57_500L));
+        assertReceiptsGasUsedAndStatus(result, 36_500L, 21_000L, 0L);
     }
 
     @Test
@@ -2623,6 +2741,12 @@ public class BlockExecutorTest {
         Assertions.assertArrayEquals(
                 miningResult.getFinalState().getHash().getBytes(),
                 parallelResult.getFinalState().getHash().getBytes());
+
+        assertBlockTotals(block, miningResult, 88_000L, Coin.valueOf(88_000L));
+        assertReceiptsGasUsedAndStatus(miningResult, 46_000L, 21_000L, 21_000L, 0L);
+
+        assertResultTotals(parallelResult, 88_000L, Coin.valueOf(88_000L));
+        assertReceiptsGasUsedAndStatus(parallelResult, 46_000L, 21_000L, 21_000L, 0L);
     }
 
     @ParameterizedTest(name = "rskip144={0}")
@@ -2704,6 +2828,12 @@ public class BlockExecutorTest {
         Assertions.assertArrayEquals(
                 miningResult.getFinalState().getHash().getBytes(),
                 parallelResult.getFinalState().getHash().getBytes());
+
+        assertBlockTotals(block, miningResult, 73_000L, Coin.valueOf(73_000L));
+        assertReceiptsGasUsedAndStatus(miningResult, 52_000L, 21_000L, 0L);
+
+        assertResultTotals(parallelResult, 73_000L, Coin.valueOf(73_000L));
+        assertReceiptsGasUsedAndStatus(parallelResult, 52_000L, 21_000L, 0L);
     }
 
     @ParameterizedTest(name = "rskip144={0}")
@@ -2796,6 +2926,9 @@ public class BlockExecutorTest {
         Assertions.assertEquals(parallelLegacyTx, result.getExecutedTransactions().get(0));
         Assertions.assertEquals(hugeType4Tx, result.getExecutedTransactions().get(1));
         Assertions.assertTrue(result.getExecutedTransactions().get(2).isRemascTransaction(2, 3));
+
+        assertBlockTotals(block, result, 67_000L, Coin.valueOf(67_000L));
+        assertReceiptsGasUsedAndStatus(result, 21_000L, 46_000L, 0L);
     }
 
 
@@ -3720,4 +3853,30 @@ public class BlockExecutorTest {
 
         }
     }
+
+    private static void assertResultTotals(BlockResult result, long expectedGasUsed, Coin expectedPaidFees) {
+        Assertions.assertEquals(expectedGasUsed, result.getGasUsed());
+        Assertions.assertEquals(expectedPaidFees, result.getPaidFees());
+    }
+
+    private static void assertBlockTotals(Block block, BlockResult result, long expectedGasUsed, Coin expectedPaidFees) {
+        Assertions.assertEquals(expectedGasUsed, result.getGasUsed());
+        Assertions.assertEquals(expectedPaidFees, result.getPaidFees());
+
+        Assertions.assertEquals(expectedGasUsed, block.getGasUsed());
+        Assertions.assertEquals(expectedPaidFees, block.getFeesPaidToMiner());
+    }
+
+
+    private static void assertReceiptsGasUsedAndStatus(BlockResult result, long... expectedGasUsedPerReceipt) {
+        List<TransactionReceipt> receipts = result.getTransactionReceipts();
+        Assertions.assertEquals(expectedGasUsedPerReceipt.length, receipts.size(), "unexpected receipt count");
+
+        for (int i = 0; i < receipts.size(); i++) {
+            TransactionReceipt receipt = receipts.get(i);
+            Assertions.assertEquals(expectedGasUsedPerReceipt[i], ByteUtil.byteArrayToLong(receipt.getGasUsed()), "unexpected gas used on receipt " + i);
+            Assertions.assertTrue(receipt.isSuccessful(), "unexpected status on receipt " + i);
+        }
+    }
+
 }
