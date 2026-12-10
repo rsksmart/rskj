@@ -1199,7 +1199,7 @@ public class BlockExecutorTest {
         Assertions.assertFalse(executor.executeAndValidate(block, parent.getHeader()));
     }
 
-    @ParameterizedTest
+    @ParameterizedTest(name = "rskip144={0}")
     @ValueSource(booleans = { true, false })
     void executeAndFillBlockWithIndependentLegacyAndType4Transactions(boolean activeRskip144) {
         doReturn(activeRskip144).when(activationConfig).isActive(eq(RSKIP144), anyLong());
@@ -1241,8 +1241,10 @@ public class BlockExecutorTest {
         Assertions.assertNotSame(BlockResult.INTERRUPTED_EXECUTION_BLOCK_RESULT, result);
         Assertions.assertEquals(2, result.getExecutedTransactions().size());
 
-        Assertions.assertArrayEquals(activeRskip144 ? new short[] { 1, 2 } : null, result.getTxEdges());
-        Assertions.assertArrayEquals(activeRskip144 ? new short[] { 1, 2 } : null, block.getHeader().getTxExecutionSublistsEdges());
+        short[] expectedEdges = activeRskip144 ? new short[] { 1, 2 } : null;
+
+        Assertions.assertArrayEquals(expectedEdges, result.getTxEdges());
+        Assertions.assertArrayEquals(expectedEdges, block.getHeader().getTxExecutionSublistsEdges());
 
         Assertions.assertEquals(legacyTx, result.getExecutedTransactions().get(0));
         Assertions.assertEquals(type4Tx, result.getExecutedTransactions().get(1));
@@ -1251,7 +1253,7 @@ public class BlockExecutorTest {
                 block.getReceiptsRoot());
     }
 
-    @ParameterizedTest
+    @ParameterizedTest(name = "rskip144={0}")
     @ValueSource(booleans = { true, false })
     void executeAndFillBlockWithLegacyAndType4DependencyKeepsBothTxsInSameSublist(boolean activeRskip144) {
         doReturn(activeRskip144).when(activationConfig).isActive(eq(RSKIP144), anyLong());
@@ -1305,8 +1307,10 @@ public class BlockExecutorTest {
         Assertions.assertNotSame(BlockResult.INTERRUPTED_EXECUTION_BLOCK_RESULT, result);
         Assertions.assertEquals(3, result.getExecutedTransactions().size());
 
-        Assertions.assertArrayEquals(activeRskip144 ? new short[] { 2, 3 } : null, result.getTxEdges());
-        Assertions.assertArrayEquals(activeRskip144 ? new short[] { 2, 3 } : null, block.getHeader().getTxExecutionSublistsEdges());
+        short[] expectedEdges = activeRskip144 ? new short[] { 2, 3 } : null;
+
+        Assertions.assertArrayEquals(expectedEdges, result.getTxEdges());
+        Assertions.assertArrayEquals(expectedEdges, block.getHeader().getTxExecutionSublistsEdges());
 
         List<Transaction> executed = result.getExecutedTransactions();
 
@@ -1397,7 +1401,7 @@ public class BlockExecutorTest {
         Assertions.assertTrue(executed.get(4).isRemascTransaction(4, 5));
     }
 
-    @ParameterizedTest
+    @ParameterizedTest(name = "rskip144={0}")
     @ValueSource(booleans = { true, false })
     void executeAndFillBlockWithTwoType4SameAuthorityGoToSameParallelSublist(boolean activeRskip144) {
         doReturn(activeRskip144).when(activationConfig).isActive(eq(RSKIP144), anyLong());
@@ -1448,8 +1452,10 @@ public class BlockExecutorTest {
         Assertions.assertNotSame(BlockResult.INTERRUPTED_EXECUTION_BLOCK_RESULT, result);
         Assertions.assertEquals(2, result.getExecutedTransactions().size());
 
-        Assertions.assertArrayEquals(activeRskip144 ? new short[] { 2 } : null, result.getTxEdges());
-        Assertions.assertArrayEquals(activeRskip144 ? new short[] { 2 } : null, block.getHeader().getTxExecutionSublistsEdges());
+        short[] expectedEdges = activeRskip144 ? new short[] { 2 } : null;
+
+        Assertions.assertArrayEquals(expectedEdges, result.getTxEdges());
+        Assertions.assertArrayEquals(expectedEdges, block.getHeader().getTxExecutionSublistsEdges());
 
         List<Transaction> executed = result.getExecutedTransactions();
 
@@ -1457,7 +1463,7 @@ public class BlockExecutorTest {
         Assertions.assertEquals(type4TxB, executed.get(1));
     }
 
-    @ParameterizedTest
+    @ParameterizedTest(name = "rskip144={0}")
     @ValueSource(booleans = { true, false })
     void executeAndFillBlockWithTwoType4DifferentAuthoritiesSameOuterSenderGoToSameSublist(boolean activeRskip144) {
         doReturn(activeRskip144).when(activationConfig).isActive(eq(RSKIP144), anyLong());
@@ -1508,8 +1514,10 @@ public class BlockExecutorTest {
         Assertions.assertNotSame(BlockResult.INTERRUPTED_EXECUTION_BLOCK_RESULT, result);
         Assertions.assertEquals(2, result.getExecutedTransactions().size());
 
-        Assertions.assertArrayEquals(activeRskip144 ? new short[] { 2 } : null, result.getTxEdges());
-        Assertions.assertArrayEquals(activeRskip144 ? new short[] { 2 } : null, block.getHeader().getTxExecutionSublistsEdges());
+        short[] expectedEdges = activeRskip144 ? new short[] { 2 } : null;
+
+        Assertions.assertArrayEquals(expectedEdges, result.getTxEdges());
+        Assertions.assertArrayEquals(expectedEdges, block.getHeader().getTxExecutionSublistsEdges());
 
         List<Transaction> executed = result.getExecutedTransactions();
 
@@ -1517,7 +1525,7 @@ public class BlockExecutorTest {
         Assertions.assertEquals(type4TxB, executed.get(1));
     }
 
-    @ParameterizedTest
+    @ParameterizedTest(name = "rskip144={0}")
     @ValueSource(booleans = { true, false })
     void type4ThatDoesNotFitParallelSublistFallsBackToSequentialSublist(boolean activeRskip144) {
         doReturn(activeRskip144).when(activationConfig).isActive(eq(RSKIP144), anyLong());
@@ -1601,8 +1609,10 @@ public class BlockExecutorTest {
         Assertions.assertNotSame(BlockResult.INTERRUPTED_EXECUTION_BLOCK_RESULT, result);
         Assertions.assertEquals(2, result.getExecutedTransactions().size());
 
-        Assertions.assertArrayEquals(activeRskip144 ? new short[] { 1 } : null, result.getTxEdges());
-        Assertions.assertArrayEquals(activeRskip144 ? new short[] { 1 } : null, block.getHeader().getTxExecutionSublistsEdges());
+        short[] expectedEdges = activeRskip144 ? new short[] { 1 } : null;
+
+        Assertions.assertArrayEquals(expectedEdges, result.getTxEdges());
+        Assertions.assertArrayEquals(expectedEdges, block.getHeader().getTxExecutionSublistsEdges());
 
         List<Transaction> executed = result.getExecutedTransactions();
 
@@ -1610,7 +1620,7 @@ public class BlockExecutorTest {
         Assertions.assertEquals(hugeType4Tx, executed.get(1));
     }
 
-    @ParameterizedTest
+    @ParameterizedTest(name = "rskip144={0}")
     @ValueSource(booleans = { true, false })
     void twoType4WithDifferentAuthoritiesAndSameReceiverGoToSameParallelSublist(boolean activeRskip144) {
         doReturn(activeRskip144).when(activationConfig).isActive(eq(RSKIP144), anyLong());
@@ -1658,8 +1668,10 @@ public class BlockExecutorTest {
         Assertions.assertNotSame(BlockResult.INTERRUPTED_EXECUTION_BLOCK_RESULT, result);
         Assertions.assertEquals(2, result.getExecutedTransactions().size());
 
-        Assertions.assertArrayEquals(activeRskip144 ? new short[] { 2 } : null, result.getTxEdges());
-        Assertions.assertArrayEquals(activeRskip144 ? new short[] { 2 } : null, block.getHeader().getTxExecutionSublistsEdges());
+        short[] expectedEdges = activeRskip144 ? new short[] { 2 } : null;
+
+        Assertions.assertArrayEquals(expectedEdges, result.getTxEdges());
+        Assertions.assertArrayEquals(expectedEdges, block.getHeader().getTxExecutionSublistsEdges());
 
         List<Transaction> executed = result.getExecutedTransactions();
 
@@ -1667,7 +1679,7 @@ public class BlockExecutorTest {
         Assertions.assertEquals(type4TxB, executed.get(1));
     }
 
-    @ParameterizedTest
+    @ParameterizedTest(name = "rskip144={0}")
     @ValueSource(booleans = { true, false })
     void type4WithMultipleAuthoritiesShouldGroupLegacyTxsDependingOnAnyAuthority(boolean activeRskip144) {
         doReturn(activeRskip144).when(activationConfig).isActive(eq(RSKIP144), anyLong());
@@ -1736,8 +1748,10 @@ public class BlockExecutorTest {
         Assertions.assertNotSame(BlockResult.INTERRUPTED_EXECUTION_BLOCK_RESULT, result);
         Assertions.assertEquals(3, result.getExecutedTransactions().size());
 
-        Assertions.assertArrayEquals(activeRskip144 ? new short[] { 3 } : null, result.getTxEdges());
-        Assertions.assertArrayEquals(activeRskip144 ? new short[] { 3 } : null, block.getHeader().getTxExecutionSublistsEdges());
+        short[] expectedEdges = activeRskip144 ? new short[] { 3 } : null;
+
+        Assertions.assertArrayEquals(expectedEdges, result.getTxEdges());
+        Assertions.assertArrayEquals(expectedEdges, block.getHeader().getTxExecutionSublistsEdges());
 
         List<Transaction> executed = result.getExecutedTransactions();
         Assertions.assertEquals(type4Tx, executed.get(0));
@@ -1745,7 +1759,7 @@ public class BlockExecutorTest {
         Assertions.assertEquals(legacyDependingOnAuthorityB, executed.get(2));
     }
 
-    @ParameterizedTest
+    @ParameterizedTest(name = "rskip144={0}")
     @ValueSource(booleans = { true, false })
     void type4AuthorityThatWasPreviousOuterSenderShouldStayInSameSublist(boolean activeRskip144) {
         doReturn(activeRskip144).when(activationConfig).isActive(eq(RSKIP144), anyLong());
@@ -1790,15 +1804,17 @@ public class BlockExecutorTest {
         Assertions.assertNotSame(BlockResult.INTERRUPTED_EXECUTION_BLOCK_RESULT, result);
         Assertions.assertEquals(2, result.getExecutedTransactions().size());
 
-        Assertions.assertArrayEquals(activeRskip144 ? new short[] { 2 } : null, result.getTxEdges());
-        Assertions.assertArrayEquals(activeRskip144 ? new short[] { 2 } : null, block.getHeader().getTxExecutionSublistsEdges());
+        short[] expectedEdges = activeRskip144 ? new short[] { 2 } : null;
+
+        Assertions.assertArrayEquals(expectedEdges, result.getTxEdges());
+        Assertions.assertArrayEquals(expectedEdges, block.getHeader().getTxExecutionSublistsEdges());
 
         List<Transaction> executed = result.getExecutedTransactions();
         Assertions.assertEquals(firstType4Tx, executed.get(0));
         Assertions.assertEquals(secondType4Tx, executed.get(1));
     }
 
-    @ParameterizedTest
+    @ParameterizedTest(name = "rskip144={0}")
     @ValueSource(booleans = { true, false })
     void legacyAndType4WithSameReceiverShouldStayInSameParallelSublist(boolean activeRskip144) {
         doReturn(activeRskip144).when(activationConfig).isActive(eq(RSKIP144), anyLong());
@@ -1847,8 +1863,10 @@ public class BlockExecutorTest {
         Assertions.assertNotSame(BlockResult.INTERRUPTED_EXECUTION_BLOCK_RESULT, result);
         Assertions.assertEquals(3, result.getExecutedTransactions().size());
 
-        Assertions.assertArrayEquals(activeRskip144 ? new short[] { 2, 3 } : null, result.getTxEdges());
-        Assertions.assertArrayEquals(activeRskip144 ? new short[] { 2, 3 } : null, block.getHeader().getTxExecutionSublistsEdges());
+        short[] expectedEdges = activeRskip144 ? new short[] { 2, 3 } : null;
+
+        Assertions.assertArrayEquals(expectedEdges, result.getTxEdges());
+        Assertions.assertArrayEquals(expectedEdges, block.getHeader().getTxExecutionSublistsEdges());
 
         List<Transaction> executed = result.getExecutedTransactions();
         Assertions.assertEquals(legacyTx, executed.get(0));
@@ -1856,7 +1874,7 @@ public class BlockExecutorTest {
         Assertions.assertEquals(independentLegacyTx, executed.get(2));
     }
 
-    @ParameterizedTest
+    @ParameterizedTest(name = "rskip144={0}")
     @ValueSource(booleans = { true, false })
     void type4MiningScheduleShouldBeValidForParallelExecution(boolean activeRskip144) {
         doReturn(activeRskip144).when(activationConfig).isActive(eq(RSKIP144), anyLong());
@@ -1945,7 +1963,7 @@ public class BlockExecutorTest {
                 parallelResult.getFinalState().getHash().getBytes());
     }
 
-    @ParameterizedTest
+    @ParameterizedTest(name = "rskip144={0}")
     @ValueSource(booleans = { true, false })
     void type4WithPartiallyInvalidAuthorizationListShouldStillTrackValidAuthorityDependency(boolean activeRskip144) {
         doReturn(activeRskip144).when(activationConfig).isActive(eq(RSKIP144), anyLong());
@@ -2004,14 +2022,16 @@ public class BlockExecutorTest {
         Assertions.assertNotSame(BlockResult.INTERRUPTED_EXECUTION_BLOCK_RESULT, result);
         Assertions.assertEquals(2, result.getExecutedTransactions().size());
 
-        Assertions.assertArrayEquals(activeRskip144 ? new short[] { 2 } : null, result.getTxEdges());
-        Assertions.assertArrayEquals(activeRskip144 ? new short[] { 2 } : null, block.getHeader().getTxExecutionSublistsEdges());
+        short[] expectedEdges = activeRskip144 ? new short[] { 2 } : null;
+
+        Assertions.assertArrayEquals(expectedEdges, result.getTxEdges());
+        Assertions.assertArrayEquals(expectedEdges, block.getHeader().getTxExecutionSublistsEdges());
 
         Assertions.assertEquals(type4Tx, result.getExecutedTransactions().get(0));
         Assertions.assertEquals(legacyDependingOnValidAuthority, result.getExecutedTransactions().get(1));
     }
 
-    @ParameterizedTest
+    @ParameterizedTest(name = "rskip144={0}")
     @ValueSource(booleans = { true, false })
     void type4ClearingDelegationShouldCollideWithLegacyFromAuthority(boolean activeRskip144) {
         doReturn(activeRskip144).when(activationConfig).isActive(eq(RSKIP144), anyLong());
@@ -2056,7 +2076,7 @@ public class BlockExecutorTest {
         Assertions.assertEquals(legacyDependingOnAuthority, result.getExecutedTransactions().get(1));
     }
 
-    @ParameterizedTest
+    @ParameterizedTest(name = "rskip144={0}")
     @ValueSource(booleans = { true, false })
     void type4WithRepeatedSameAuthorityInAuthorizationListShouldKeepAllDependentTxsTogether(boolean activeRskip144) {
         doReturn(activeRskip144).when(activationConfig).isActive(eq(RSKIP144), anyLong());
@@ -2176,7 +2196,7 @@ public class BlockExecutorTest {
         Assertions.assertSame(BlockResult.INTERRUPTED_EXECUTION_BLOCK_RESULT, result);
     }
 
-    @ParameterizedTest
+    @ParameterizedTest(name = "rskip144={0}")
     @ValueSource(booleans = { true, false })
     void type4WithAlreadyDelegatedAuthorityShouldStillCollideWithLegacyFromAuthority(boolean activeRskip144) {
         doReturn(activeRskip144).when(activationConfig).isActive(eq(RSKIP144), anyLong());
@@ -2227,7 +2247,7 @@ public class BlockExecutorTest {
         Assertions.assertEquals(legacyDependingOnAuthority, result.getExecutedTransactions().get(1));
     }
 
-    @ParameterizedTest
+    @ParameterizedTest(name = "rskip144={0}")
     @ValueSource(booleans = { true, false })
     void invalidType4DiscardedShouldNotForceLaterTransactionsIntoSameSublist(boolean activeRskip144) {
         doReturn(activeRskip144).when(activationConfig).isActive(eq(RSKIP144), anyLong());
@@ -2292,7 +2312,7 @@ public class BlockExecutorTest {
         Assertions.assertArrayEquals(activeRskip144 ? new short[] { 1, 2 } : null, result.getTxEdges());
     }
 
-    @ParameterizedTest
+    @ParameterizedTest(name = "rskip144={0}")
     @ValueSource(booleans = { true, false })
     void validOuterType4WithInvalidAuthorizationShouldStillTrackAuthorityReadDependency(boolean activeRskip144) {
         doReturn(activeRskip144).when(activationConfig).isActive(eq(RSKIP144), anyLong());
@@ -2347,7 +2367,7 @@ public class BlockExecutorTest {
         Assertions.assertEquals(independentLegacyTx, result.getExecutedTransactions().get(2));
     }
 
-    @ParameterizedTest
+    @ParameterizedTest(name = "rskip144={0}")
     @ValueSource(booleans = { true, false })
     void type4WithValidAndInvalidAuthorizationsShouldTrackBothWriteAndReadDependencies(boolean activeRskip144) {
         doReturn(activeRskip144).when(activationConfig).isActive(eq(RSKIP144), anyLong());
@@ -2422,7 +2442,7 @@ public class BlockExecutorTest {
         Assertions.assertEquals(legacyFromInvalidAuthority, result.getExecutedTransactions().get(2));
     }
 
-    @ParameterizedTest
+    @ParameterizedTest(name = "rskip144={0}")
     @ValueSource(booleans = { true, false })
     void type4DependencyGroupShouldRemainParallelAndRemascShouldRemainSequential(boolean activeRskip144) {
         doReturn(activeRskip144).when(activationConfig).isActive(eq(RSKIP144), anyLong());
@@ -2467,8 +2487,10 @@ public class BlockExecutorTest {
         Assertions.assertNotSame(BlockResult.INTERRUPTED_EXECUTION_BLOCK_RESULT, result);
         Assertions.assertEquals(3, result.getExecutedTransactions().size());
 
-        Assertions.assertArrayEquals(activeRskip144 ? new short[] { 2 } : null, result.getTxEdges());
-        Assertions.assertArrayEquals(activeRskip144 ? new short[] { 2 } : null, block.getHeader().getTxExecutionSublistsEdges());
+        short[] expectedEdges = activeRskip144 ? new short[] { 2 } : null;
+
+        Assertions.assertArrayEquals(expectedEdges, result.getTxEdges());
+        Assertions.assertArrayEquals(expectedEdges, block.getHeader().getTxExecutionSublistsEdges());
 
         Assertions.assertEquals(type4Tx, result.getExecutedTransactions().get(0));
         Assertions.assertEquals(legacyDependingOnAuthority, result.getExecutedTransactions().get(1));
@@ -2530,7 +2552,7 @@ public class BlockExecutorTest {
         Assertions.assertSame(BlockResult.INTERRUPTED_EXECUTION_BLOCK_RESULT, result);
     }
 
-    @ParameterizedTest
+    @ParameterizedTest(name = "rskip144={0}")
     @ValueSource(booleans = { true, false })
     void parallelExecutionWithInvalidAuthorizationReadDependencyShouldMatchMiningState(boolean activeRskip144) {
         doReturn(activeRskip144).when(activationConfig).isActive(eq(RSKIP144), anyLong());
@@ -2603,7 +2625,7 @@ public class BlockExecutorTest {
                 parallelResult.getFinalState().getHash().getBytes());
     }
 
-    @ParameterizedTest
+    @ParameterizedTest(name = "rskip144={0}")
     @ValueSource(booleans = { true, false })
     void parallelExecutionWithRepeatedAuthorityAuthorizationsShouldMatchMiningState(boolean activeRskip144) {
         doReturn(activeRskip144).when(activationConfig).isActive(eq(RSKIP144), anyLong());
@@ -2684,7 +2706,7 @@ public class BlockExecutorTest {
                 parallelResult.getFinalState().getHash().getBytes());
     }
 
-    @ParameterizedTest
+    @ParameterizedTest(name = "rskip144={0}")
     @ValueSource(booleans = { true, false })
     void type4ThatDoesNotFitParallelSublistAndRemascShouldBothExecuteSequentially(boolean activeRskip144) {
         doReturn(activeRskip144).when(activationConfig).isActive(eq(RSKIP144), anyLong());
@@ -2766,8 +2788,10 @@ public class BlockExecutorTest {
         Assertions.assertNotSame(BlockResult.INTERRUPTED_EXECUTION_BLOCK_RESULT, result);
         Assertions.assertEquals(3, result.getExecutedTransactions().size());
 
-        Assertions.assertArrayEquals(activeRskip144 ? new short[] { 1 } : null, result.getTxEdges());
-        Assertions.assertArrayEquals(activeRskip144 ? new short[] { 1 } : null, block.getHeader().getTxExecutionSublistsEdges());
+        short[] expectedEdges = activeRskip144 ? new short[] { 1 } : null;
+
+        Assertions.assertArrayEquals(expectedEdges, result.getTxEdges());
+        Assertions.assertArrayEquals(expectedEdges, block.getHeader().getTxExecutionSublistsEdges());
 
         Assertions.assertEquals(parallelLegacyTx, result.getExecutedTransactions().get(0));
         Assertions.assertEquals(hugeType4Tx, result.getExecutedTransactions().get(1));
