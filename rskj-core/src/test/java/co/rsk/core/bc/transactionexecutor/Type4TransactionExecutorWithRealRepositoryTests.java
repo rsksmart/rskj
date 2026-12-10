@@ -408,6 +408,121 @@ class Type4TransactionExecutorWithRealRepositoryTests extends Type4TransactionEx
         assertTrue(repository.isActiveDelegatedEOA(authorityAddress));
     }
 
+
+    @Test
+    void authorityWhoseDelegationWasCleared_isAcceptedAndDelegatesAgain() {
+        MutableRepository repository = createRepository();
+        prepareAuthority(repository, authorityAddress, ONE_NONCE, EMPTY_CODE);
+        fundSender(repository, ZERO_NONCE, 1_000_000);
+        prepareReceiver(repository);
+
+        repository.saveCode(authorityAddress, DelegationCodeResolver.createDelegatedCode(createRandomAddress()));
+        repository.initializeStorage(authorityAddress);
+        repository.setDelegationAuthority(authorityAddress);
+        repository.saveCode(authorityAddress, EMPTY_CODE);
+
+        assertTrue(repository.isClearedDelegatedEOA(authorityAddress), "the authority must start as a cleared delegation");
+        assertFalse(repository.isActiveDelegatedEOA(authorityAddress), "only the empty-code branch may accept it");
+
+        SetCodeAuthorization authorization = createValidAuthorizationTuple(
+                delegatedAddress,
+                ONE_NONCE,
+                constants.getChainId(),
+                authorityKey
+        );
+
+        Transaction tx = createSignedType4Transaction(
+                senderKey,
+                constants.getChainId(),
+                ZERO_NONCE,
+                600_000,
+                1,
+                1,
+                receiver,
+                0,
+                EMPTY_DATA,
+                authorization
+        );
+        mockSuccessfulProgramInvokeForAnyRepository(tx);
+
+        assertTrue(newExecutorWithRealSignatureCache(tx, repository).executeTransaction());
+
+        assertAuthorityDelegatedTo(repository, authorityAddress, delegatedAddress);
+        assertEquals(BigInteger.TWO, repository.getNonce(authorityAddress));
+        assertTrue(repository.isActiveDelegatedEOA(authorityAddress), "the authority must be delegated again");
+    }
+
+
+    @Test
+    void firstTupleClearsAndSecondTupleDelegatesTheSameAuthority() {
+        MutableRepository repository = createRepository();
+        byte[] initialDelegation = DelegationCodeResolver.createDelegatedCode(createRandomAddress());
+        prepareAuthority(repository, authorityAddress, ZERO_NONCE, initialDelegation);
+        fundSender(repository, ZERO_NONCE, 1_000_000);
+        prepareReceiver(repository);
+
+        assertTrue(repository.isActiveDelegatedEOA(authorityAddress), "the authority must start delegated");
+
+        SetCodeAuthorization clearingTuple = createValidAuthorizationTuple(RskAddress.ZERO_ADDRESS, ZERO_NONCE, constants.getChainId(), authorityKey);
+        SetCodeAuthorization redelegatingTuple = createValidAuthorizationTuple(delegatedAddress, ONE_NONCE, constants.getChainId(), authorityKey);
+
+        Transaction tx = createSignedType4Transaction(
+                senderKey,
+                constants.getChainId(),
+                ZERO_NONCE,
+                600_000,
+                1,
+                1,
+                receiver,
+                0,
+                EMPTY_DATA,
+                clearingTuple,
+                redelegatingTuple
+        );
+        mockSuccessfulProgramInvokeForAnyRepository(tx);
+
+        assertTrue(newExecutorWithRealSignatureCache(tx, repository).executeTransaction());
+
+        assertAuthorityDelegatedTo(repository, authorityAddress, delegatedAddress);
+        assertEquals(BigInteger.TWO, repository.getNonce(authorityAddress), "both tuples must have applied");
+        assertTrue(repository.isActiveDelegatedEOA(authorityAddress));
+    }
+
+
+    @Test
+    void firstTupleDelegatesAndSecondTupleClearsTheSameAuthority() {
+        MutableRepository repository = createRepository();
+        prepareAuthority(repository, authorityAddress, ZERO_NONCE, EMPTY_CODE);
+        fundSender(repository, ZERO_NONCE, 1_000_000);
+        prepareReceiver(repository);
+
+        SetCodeAuthorization delegatingTuple = createValidAuthorizationTuple(delegatedAddress, ZERO_NONCE, constants.getChainId(), authorityKey);
+        SetCodeAuthorization clearingTuple = createValidAuthorizationTuple(RskAddress.ZERO_ADDRESS, ONE_NONCE, constants.getChainId(), authorityKey);
+
+        Transaction tx = createSignedType4Transaction(
+                senderKey,
+                constants.getChainId(),
+                ZERO_NONCE,
+                600_000,
+                1,
+                1,
+                receiver,
+                0,
+                EMPTY_DATA,
+                delegatingTuple,
+                clearingTuple
+        );
+        mockSuccessfulProgramInvokeForAnyRepository(tx);
+
+        assertTrue(newExecutorWithRealSignatureCache(tx, repository).executeTransaction());
+
+        assertEquals(BigInteger.TWO, repository.getNonce(authorityAddress), "both tuples must have applied");
+        assertEquals(0, repository.getCodeLength(authorityAddress), "the clearing tuple must have emptied the code");
+        assertTrue(repository.isClearedDelegatedEOA(authorityAddress), "the flag must outlive the delegation it was written with");
+        assertFalse(repository.isActiveDelegatedEOA(authorityAddress));
+        assertTrue(repository.hasInitializedStorage(authorityAddress), "clearing must not remove the storage node");
+    }
+
     // -------------------------------------------------------------------------
     // Sender code validation
     // -------------------------------------------------------------------------
@@ -605,8 +720,6 @@ class Type4TransactionExecutorWithRealRepositoryTests extends Type4TransactionEx
         assertArrayEquals(indicatorCode, normalizeCode(repository.getCode(sender)));
         assertAuthorityStateUnchanged(repository, authorityAddress, EMPTY_CODE, ZERO_NONCE);
     }
-
-
 
     @Test
     void rejectsSenderWithDelegationAuthorityButNonIndicatorCode() {
@@ -1151,6 +1264,93 @@ class Type4TransactionExecutorWithRealRepositoryTests extends Type4TransactionEx
                 repository.getStorageValue(delegatedReceiver, DataWord.valueOf(1)),
                 "ADDRESS opcode must resolve to the delegating receiver, not the delegate contract");
         assertAuthorityDelegatedTo(repository, authorityAddress, authorization.getAddress());
+    }
+
+
+    @Test
+    void senderDelegatingToItselfInTheSameTransaction_runsTheDelegateCode() {
+        MutableRepository repository = createRepository();
+        fundSender(repository, ZERO_NONCE, 1_000_000);
+        saveCode(repository, delegatedAddress, DELEGATION_CONTEXT_PROBE);
+        mockExecutionBlockForRealVm();
+
+        assertTrue(repository.isPlainEOA(sender), "the sender check must see a plain EOA, before any tuple applies");
+
+        // self sponsored: execute() bumps the sender nonce before the tuples, so the tuple signs for nonce + 1
+        SetCodeAuthorization selfAuthorization = createValidAuthorizationTuple(
+                delegatedAddress,
+                ONE_NONCE,
+                constants.getChainId(),
+                senderKey
+        );
+
+        Transaction tx = createSignedType4Transaction(
+                senderKey,
+                constants.getChainId(),
+                ZERO_NONCE,
+                600_000,
+                1,
+                1,
+                sender,
+                0,
+                EMPTY_BYTE_ARRAY,
+                selfAuthorization
+        );
+
+        TransactionExecutor executor = newRealVmExecutor(tx, repository);
+
+        assertTrue(executor.executeTransaction(), "a plain EOA must be able to sponsor its own delegation");
+        assertNull(executor.getResult().getException(), "the delegate probe must execute without VM error");
+
+        assertTrue(repository.isActiveDelegatedEOA(sender), "the tuple must have installed the delegation");
+        assertEquals(DataWord.valueOf(0x42), repository.getStorageValue(sender, DataWord.ZERO), "the delegate code must run in the same transaction that installed the delegation");
+        assertEquals(DataWord.valueOf(sender.getBytes()), repository.getStorageValue(sender, DataWord.valueOf(1)), "ADDRESS must resolve to the sender, not to the delegate contract");
+        assertEquals(BigInteger.TWO, repository.getNonce(sender), "one bump for the transaction, one for its own tuple");
+    }
+
+
+    @Test
+    void senderClearingItsOwnDelegationInTheSameTransaction_runsNoCode() {
+        MutableRepository repository = createRepository();
+        fundSender(repository, ZERO_NONCE, 1_000_000);
+        saveCode(repository, delegatedAddress, DELEGATION_CONTEXT_PROBE);
+
+        repository.saveCode(sender, DelegationCodeResolver.createDelegatedCode(delegatedAddress));
+        repository.initializeStorage(sender);
+        repository.setDelegationAuthority(sender);
+        mockExecutionBlockForRealVm();
+
+        assertTrue(repository.isActiveDelegatedEOA(sender), "the sender check must see an active delegation");
+
+        SetCodeAuthorization clearingTuple = createValidAuthorizationTuple(
+                RskAddress.ZERO_ADDRESS,
+                ONE_NONCE,
+                constants.getChainId(),
+                senderKey
+        );
+
+        Transaction tx = createSignedType4Transaction(
+                senderKey,
+                constants.getChainId(),
+                ZERO_NONCE,
+                600_000,
+                1,
+                1,
+                sender,
+                0,
+                EMPTY_BYTE_ARRAY,
+                clearingTuple
+        );
+
+        TransactionExecutor executor = newRealVmExecutor(tx, repository);
+
+        assertTrue(executor.executeTransaction());
+        assertNull(executor.getResult().getException());
+
+        assertTrue(repository.isClearedDelegatedEOA(sender), "the sender must end the transaction cleared");
+        assertEquals(0, repository.getCodeLength(sender));
+        assertNull(repository.getStorageValue(sender, DataWord.ZERO), "the delegate probe must not run: the tuple emptied the code before call()");
+        assertEquals(BigInteger.TWO, repository.getNonce(sender), "one bump for the transaction, one for its own tuple");
     }
 
     @Test

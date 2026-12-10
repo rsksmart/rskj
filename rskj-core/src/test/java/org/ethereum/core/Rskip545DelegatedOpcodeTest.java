@@ -31,6 +31,7 @@ import org.ethereum.db.BlockStoreDummy;
 import org.ethereum.db.MutableRepository;
 import org.ethereum.util.ByteUtil;
 import org.ethereum.vm.DataWord;
+import org.ethereum.vm.program.Program;
 import org.ethereum.vm.program.invoke.ProgramInvoke;
 import org.ethereum.vm.program.invoke.ProgramInvokeImpl;
 import org.ethereum.vm.program.invoke.ProgramInvokeMockImpl;
@@ -44,6 +45,8 @@ import static com.google.common.primitives.Bytes.concat;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -80,6 +83,7 @@ class Rskip545DelegatedOpcodeTest {
         repository.createAccount(AUTHORITY);
         repository.initializeStorage(AUTHORITY);
         repository.saveCode(AUTHORITY, DelegationCodeResolver.createDelegatedCode(DELEGATE));
+        repository.setDelegationAuthority(AUTHORITY);
         repository.createAccount(DELEGATE);
         repository.initializeStorage(DELEGATE);
         repository.saveCode(DELEGATE, Hex.decode("60006000f3"));
@@ -134,11 +138,32 @@ class Rskip545DelegatedOpcodeTest {
     }
 
     private byte[] resolveExecutionCode() {
-        byte[] stored = repository.getCode(Rskip545DelegatedOpcodeTest.AUTHORITY);
-        if (!DelegationCodeResolver.isDelegatedCode(stored)) {
-            return stored;
-        }
-        return repository.getCode(DelegationCodeResolver.extractDelegatedAddress(stored));
+        return DelegationCodeResolver.getExecutionCode(repository, AUTHORITY, address -> false, activations);
+    }
+
+    @Test
+    void indicatorShapedCodeWithoutTheAuthorityFlag_isNotFollowedAndHaltsOnEf() {
+        RskAddress lookalike = new RskAddress("0x00000000000000000000000000000000000000ff");
+        byte[] indicator = DelegationCodeResolver.createDelegatedCode(DELEGATE);
+
+        repository.createAccount(lookalike);
+        repository.initializeStorage(lookalike);
+        repository.saveCode(lookalike, indicator);
+        repository.saveCode(DELEGATE, compiler.compile("PUSH1 0x01 PUSH1 0x00 SSTORE"));
+
+        invoke.setGas(50_000L);
+
+        byte[] resolved = DelegationCodeResolver.getExecutionCode(repository, lookalike, address -> false, activations);
+        assertArrayEquals(indicator, resolved, "indicator-shaped code without the flag must run as code, not be followed");
+
+        invoke.setOwnerAddress(lookalike);
+        var program = precompiled.run(resolved, invoke, activations, blockFactory);
+
+        Exception halt = program.getResult().getException();
+        assertInstanceOf(Program.IllegalOperationException.class, halt, "the frame must halt on the undefined opcode, not for any other reason");
+        assertTrue(halt.getMessage().contains("Invalid operation code: opcode[ef]"), halt.getMessage());
+        assertEquals(50_000L, program.getResult().getGasUsed(), "an exceptional halt consumes the whole frame's gas");
+        assertNull(repository.getStorageValue(lookalike, DataWord.ZERO), "the pointed-at code must not have run in the lookalike's context");
     }
 
     @Test
@@ -340,6 +365,7 @@ class Rskip545DelegatedOpcodeTest {
         repository.createAccount(OTHER_DELEGATED);
         repository.initializeStorage(OTHER_DELEGATED);
         repository.saveCode(OTHER_DELEGATED, DelegationCodeResolver.createDelegatedCode(OTHER_DELEGATE_TARGET));
+        repository.setDelegationAuthority(OTHER_DELEGATED);
         repository.createAccount(OTHER_DELEGATE_TARGET);
         repository.initializeStorage(OTHER_DELEGATE_TARGET);
         repository.saveCode(OTHER_DELEGATE_TARGET, impl);
@@ -360,6 +386,7 @@ class Rskip545DelegatedOpcodeTest {
         repository.createAccount(OTHER_DELEGATED);
         repository.initializeStorage(OTHER_DELEGATED);
         repository.saveCode(OTHER_DELEGATED, DelegationCodeResolver.createDelegatedCode(OTHER_DELEGATE_TARGET));
+        repository.setDelegationAuthority(OTHER_DELEGATED);
         repository.createAccount(OTHER_DELEGATE_TARGET);
         repository.initializeStorage(OTHER_DELEGATE_TARGET);
         repository.saveCode(OTHER_DELEGATE_TARGET, impl);
@@ -396,6 +423,7 @@ class Rskip545DelegatedOpcodeTest {
         repository.createAccount(OTHER_DELEGATED);
         repository.initializeStorage(OTHER_DELEGATED);
         repository.saveCode(OTHER_DELEGATED, DelegationCodeResolver.createDelegatedCode(OTHER_DELEGATE_TARGET));
+        repository.setDelegationAuthority(OTHER_DELEGATED);
         repository.createAccount(OTHER_DELEGATE_TARGET);
         repository.initializeStorage(OTHER_DELEGATE_TARGET);
         repository.saveCode(OTHER_DELEGATE_TARGET, impl);

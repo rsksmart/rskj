@@ -51,6 +51,7 @@ import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Arrays;
 
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
@@ -197,6 +198,19 @@ class GenesisDelegationAuthorityTest {
         );
     }
 
+
+    @Test
+    void alloc_flagOnlyAccount_loadsTheSameStateRootAsTheEquivalentEmptyCodeContract() {
+        byte[] flagOnly = loadGenesis(GENESIS_TEMPLATE.formatted(flaggedAccountAlloc(null))).getStateRoot();
+        byte[] emptyCodeContract = loadGenesis(GENESIS_TEMPLATE.formatted(flaggedAccountAlloc(""))).getStateRoot();
+        byte[] withoutTheFlag = loadGenesis(GENESIS_TEMPLATE.formatted(plainAccountAlloc())).getStateRoot();
+
+        assertAll(
+                () -> assertArrayEquals(emptyCodeContract, flagOnly, "a flag-only alloc and an empty-code contract node must produce the same state"),
+                () -> assertFalse(Arrays.equals(withoutTheFlag, flagOnly), "and both must differ from the same account without the flag, or the comparison proves nothing")
+        );
+    }
+
     @Test
     void loadGenesisInitalState_indicatorShapedCodeWithoutTheField_isNotDelegated() {
         assertAll(
@@ -270,6 +284,16 @@ class GenesisDelegationAuthorityTest {
                 () -> assertTrue(restored.isClearedDelegatedEOA(CLEARED_DELEGATED_EOA),
                         "a cleared delegation must come back cleared, not as a plain EOA")
         );
+    }
+
+    private static String plainAccountAlloc() {
+        return """
+                {
+                  "%s": {
+                    "balance": "%s"
+                  }
+                }
+                """.formatted(CLEARED_DELEGATED_EOA, BALANCE);
     }
 
     private static String flaggedAccountAlloc(String code) {
