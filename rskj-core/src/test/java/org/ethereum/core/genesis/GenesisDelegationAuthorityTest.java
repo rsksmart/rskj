@@ -42,6 +42,8 @@ import org.ethereum.vm.DataWord;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
@@ -54,6 +56,7 @@ import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -157,7 +160,40 @@ class GenesisDelegationAuthorityTest {
                 () -> assertTrue(repository.hasDelegationAuthority(CLEARED_DELEGATED_EOA)),
                 () -> assertTrue(repository.isClearedDelegatedEOA(CLEARED_DELEGATED_EOA)),
                 () -> assertFalse(repository.isActiveDelegatedEOA(CLEARED_DELEGATED_EOA),
-                        "the flag alone, without the indicator, is not an active delegation")
+                        "the flag alone, without the indicator, is not an active delegation"),
+                () -> assertTrue(repository.hasInitializedStorage(CLEARED_DELEGATED_EOA),
+                        "clearing a delegation does not remove the storage node the delegation created")
+        );
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "60006000f3",                       // an ordinary contract
+            "ef0100",                           // the indicator prefix without its address
+            "ef0100" + DELEGATE_TARGET + "00",  // one byte too long
+            "ef0101" + DELEGATE_TARGET          // the wrong indicator prefix
+    })
+    void alloc_delegatedAuthorityWithNonIndicatorCode_isRejected(String code) {
+        GenesisLoaderException thrown = assertThrows(GenesisLoaderException.class, () -> loadGenesis(GENESIS_TEMPLATE.formatted(flaggedAccountAlloc(code))));
+        assertTrue(thrown.getMessage().contains("neither empty nor a delegation indicator"), thrown.getMessage());
+    }
+
+    @Test
+    void alloc_delegatedAuthorityWithIndicatorCode_isAccepted() {
+        Repository restored = intoRepository(loadGenesis(GENESIS_TEMPLATE.formatted(flaggedAccountAlloc(INDICATOR_CODE))));
+        assertTrue(restored.isActiveDelegatedEOA(CLEARED_DELEGATED_EOA));
+    }
+
+    @Test
+    void loadGenesisInitalState_delegatedAuthorityWithoutContractNode_isRestoredAsAClearedDelegation() {
+        Repository restored = intoRepository(loadGenesis(GENESIS_TEMPLATE.formatted(flaggedAccountAlloc(null))));
+
+        assertAll(
+                () -> assertTrue(restored.hasDelegationAuthority(CLEARED_DELEGATED_EOA)),
+                () -> assertTrue(restored.hasInitializedStorage(CLEARED_DELEGATED_EOA), "an alloc carrying only the flag must get the storage node a cleared delegation has"),
+                () -> assertTrue(restored.isClearedDelegatedEOA(CLEARED_DELEGATED_EOA)),
+                () -> assertFalse(restored.isPlainEOA(CLEARED_DELEGATED_EOA)),
+                () -> assertEquals(0, restored.getCodeLength(CLEARED_DELEGATED_EOA), "the account carries no code, exactly like a delegation cleared on chain")
         );
     }
 
@@ -234,6 +270,19 @@ class GenesisDelegationAuthorityTest {
                 () -> assertTrue(restored.isClearedDelegatedEOA(CLEARED_DELEGATED_EOA),
                         "a cleared delegation must come back cleared, not as a plain EOA")
         );
+    }
+
+    private static String flaggedAccountAlloc(String code) {
+        String contractNode = code == null ? "" : ",\n                \"contract\": { \"code\": \"%s\", \"data\": {} }".formatted(code);
+
+        return """
+                {
+                  "%s": {
+                    "balance": "%s",
+                    "delegatedAuthority": true%s
+                  }
+                }
+                """.formatted(CLEARED_DELEGATED_EOA, BALANCE, contractNode);
     }
 
     private static NetworkStateExporter newExporter(MutableTrieImpl sourceTrie) {
