@@ -39,6 +39,7 @@ import static co.rsk.core.bc.BlockExecutorTest.createAccount;
 import static co.rsk.core.bc.transactionexecutor.DelegatedEoaTestSupport.executeLegacyCall;
 import static co.rsk.core.bc.transactionexecutor.DelegatedEoaTestSupport.rskip545Active;
 import static co.rsk.core.bc.transactionexecutor.DelegatedEoaTestSupport.saveCode;
+import static co.rsk.core.bc.transactionexecutor.DelegatedEoaTestSupport.saveDelegation;
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
@@ -80,7 +81,7 @@ class DelegatedEoaExtCodeOpcodesTest {
 
         // alice ──tx legacy──▶ Caller ──EXTCODE*──▶ Authority (EOA delegated) ┄┄code┄┄▶ precompile
         saveCode(track, caller, extCodeReaderCode(authority));
-        saveCode(track, authority, DelegationCodeResolver.createDelegatedCode(precompile));
+        saveDelegation(track, authority, DelegationCodeResolver.createDelegatedCode(precompile));
         track.commit();
 
         executeLegacyCall(config, track, alice, caller);
