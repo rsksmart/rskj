@@ -254,6 +254,9 @@ public abstract class Type4TransactionExecutorHelperTest {
         when(authorizationTracker.getCode(authorityAddress))
                 .thenReturn(delegatedAddress);
 
+        when(authorizationTracker.isActiveDelegatedEOA(authorityAddress))
+                .thenReturn(DelegationCodeResolver.isDelegatedCode(delegatedAddress));
+
         when(authorizationTracker.getBalance(authorityAddress))
                 .thenReturn(Coin.ZERO);
 
@@ -268,6 +271,9 @@ public abstract class Type4TransactionExecutorHelperTest {
     protected void mockAccountWithCode(Repository repository, RskAddress address, byte[] code)  {
         when(repository.getCode(address)).thenReturn(code);
         when(repository.isExist(address)).thenReturn(true);
+        boolean isDelegated = DelegationCodeResolver.isDelegatedCode(code);
+        when(repository.hasDelegationAuthority(address)).thenReturn(isDelegated);
+        when(repository.isActiveDelegatedEOA(address)).thenReturn(isDelegated);
     }
 
     protected void verifyTransactionCostBiggerOrEqualThan(Transaction tx, long expectedAuthorizationCost) {

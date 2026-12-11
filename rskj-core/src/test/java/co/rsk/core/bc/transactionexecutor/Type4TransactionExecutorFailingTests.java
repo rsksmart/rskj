@@ -97,6 +97,8 @@ class Type4TransactionExecutorFailingTests extends Type4TransactionExecutorHelpe
         repository.createAccount(authorityAddress);
         repository.setNonce(authorityAddress, ZERO_NONCE);
         repository.saveCode(authorityAddress, existingDelegation);
+        repository.initializeStorage(authorityAddress);
+        repository.setDelegationAuthority(authorityAddress);
 
         fundSender(repository, ZERO_NONCE, 1_000_000);
 
@@ -197,6 +199,8 @@ class Type4TransactionExecutorFailingTests extends Type4TransactionExecutorHelpe
         repository.createAccount(authorityAddress);
         repository.setNonce(authorityAddress, ONE_NONCE);
         repository.saveCode(authorityAddress, DelegationCodeResolver.createDelegatedCode(createRandomAddress()));
+        repository.initializeStorage(authorityAddress);
+        repository.setDelegationAuthority(authorityAddress);
 
         fundSender(repository, ZERO_NONCE, 1_000_000);
 
@@ -247,6 +251,8 @@ class Type4TransactionExecutorFailingTests extends Type4TransactionExecutorHelpe
         repository.createAccount(authorityAddress);
         repository.setNonce(authorityAddress, ONE_NONCE);
         repository.saveCode(authorityAddress, DelegationCodeResolver.createDelegatedCode(createRandomAddress()));
+        repository.initializeStorage(authorityAddress);
+        repository.setDelegationAuthority(authorityAddress);
 
         fundSender(repository, ZERO_NONCE, 1_000_000);
 
@@ -286,6 +292,8 @@ class Type4TransactionExecutorFailingTests extends Type4TransactionExecutorHelpe
             repository.createAccount(authorityAddress);
             repository.setNonce(authorityAddress, ZERO_NONCE);
             repository.saveCode(authorityAddress, existingDelegation);
+            repository.initializeStorage(authorityAddress);
+            repository.setDelegationAuthority(authorityAddress);
         }
 
         fundSender(repository, ZERO_NONCE, 1_000_000);

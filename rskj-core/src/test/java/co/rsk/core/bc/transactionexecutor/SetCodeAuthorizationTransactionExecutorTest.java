@@ -233,6 +233,48 @@ import org.ethereum.core.transaction.parser.util.CommonParsingUtils;
         verify(repository, never()).increaseNonce(any());
     }
 
+    @Test
+    void processAuthorizationTuple_shouldThrow_whenAuthorityHasIndicatorCodeButIsNotAnActiveDelegation() {
+        ECKey authorityKey = new ECKey();
+        RskAddress authority = new RskAddress(authorityKey.getAddress());
+
+        var tuple = createValidAuthorizationTuple(
+                randomAddress(),
+                NONCE_ONE,
+                ZERO_CHAIN_ID,
+                authorityKey
+        );
+
+        when(repository.getCode(authority)).thenReturn(createDelegatedCode(randomAddress()));
+        when(repository.isActiveDelegatedEOA(authority)).thenReturn(false);
+        when(repository.getNonce(authority)).thenReturn(ONE);
+
+        IllegalStateException ex = assertThrows(IllegalStateException.class, () -> executor.processAuthorizationTuple(repository, ZERO_CHAIN_ID, tuple));
+
+        assertEquals("Authority contains non-delegated code", ex.getMessage());
+        verify(repository, never()).saveCode(any(), any());
+        verify(repository, never()).increaseNonce(any());
+    }
+
+    @Test
+    void processAuthorizationTuple_shouldAcceptEmptyCodeWithoutClassifyingTheAuthority() {
+        ECKey authorityKey = new ECKey();
+        RskAddress authority = new RskAddress(authorityKey.getAddress());
+        RskAddress delegated = randomAddress();
+
+        var tuple = createValidAuthorizationTuple(delegated, NONCE_ONE, ZERO_CHAIN_ID, authorityKey);
+
+        when(repository.getCode(authority)).thenReturn(EMPTY_CODE);
+        when(repository.hasDelegationAuthority(authority)).thenReturn(true);
+        when(repository.getNonce(authority)).thenReturn(ONE);
+
+        executor.processAuthorizationTuple(repository, ZERO_CHAIN_ID, tuple);
+
+        verify(repository, never()).isActiveDelegatedEOA(any());
+        verify(repository).saveCode(eq(authority), aryEq(createDelegatedCode(delegated)));
+        verify(repository).increaseNonce(authority);
+    }
+
      @ParameterizedTest
      @CsvSource({
              "30, 31",
@@ -545,6 +587,7 @@ import org.ethereum.core.transaction.parser.util.CommonParsingUtils;
         var tuple = createValidAuthorizationTuple(randomAddress(), NONCE_ONE, ZERO_CHAIN_ID, authorityKey);
 
         when(repository.getCode(authority)).thenReturn(createDelegatedCode(delegatedAddress));
+        when(repository.isActiveDelegatedEOA(authority)).thenReturn(true);
         when(repository.getNonce(authority)).thenReturn(ONE);
 
         long refund = executor.processAuthorizationTuple(repository, ZERO_CHAIN_ID, tuple);

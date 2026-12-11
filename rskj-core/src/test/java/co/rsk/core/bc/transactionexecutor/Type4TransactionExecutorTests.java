@@ -173,6 +173,7 @@ class Type4TransactionExecutorTests extends Type4TransactionExecutorHelperTest {
         byte[] existingDelegatedCode = DelegationCodeResolver.createDelegatedCode(new RskAddress("0000000000000000000000000000000000000022"));
 
         when(authorizationTracker.getCode(authority)).thenReturn(existingDelegatedCode);
+        when(authorizationTracker.isActiveDelegatedEOA(authority)).thenReturn(true);
         when(authorizationTracker.getNonce(authority)).thenReturn(ONE_NONCE);
 
         var authorization = createValidAuthorizationTuple(

@@ -35,6 +35,7 @@ import static co.rsk.core.bc.transactionexecutor.DelegatedEoaTestSupport.assertF
 import static co.rsk.core.bc.transactionexecutor.DelegatedEoaTestSupport.executeLegacyCall;
 import static co.rsk.core.bc.transactionexecutor.DelegatedEoaTestSupport.rskip545Active;
 import static co.rsk.core.bc.transactionexecutor.DelegatedEoaTestSupport.saveCode;
+import static co.rsk.core.bc.transactionexecutor.DelegatedEoaTestSupport.saveDelegation;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -149,7 +150,7 @@ class DelegatedCallOpcodesTest {
 
         // alice ──tx legacy──▶ Caller ──OPCODE──▶ Authority (EOA delegated) ┄┄code┄┄▶ D (delegate)
         saveCode(track, caller, callerCode(opcode, authority));
-        saveCode(track, authority, DelegationCodeResolver.createDelegatedCode(delegate.getAddress()));
+        saveDelegation(track, authority, DelegationCodeResolver.createDelegatedCode(delegate.getAddress()));
         saveCode(track, delegate, delegateCode);
         track.commit();
 

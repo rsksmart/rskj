@@ -29,6 +29,7 @@ import org.bouncycastle.util.encoders.Hex;
 import org.ethereum.config.blockchain.upgrades.ActivationConfig;
 import org.ethereum.config.blockchain.upgrades.ConsensusRule;
 import org.ethereum.core.AccountState;
+import org.ethereum.core.DelegationCodeResolver;
 import org.ethereum.core.Genesis;
 import org.ethereum.core.GenesisHeader;
 import org.ethereum.core.Repository;
@@ -46,6 +47,8 @@ import java.io.InputStream;
 import java.math.BigInteger;
 import java.nio.file.Files;
 import java.nio.file.Paths;
+import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -171,18 +174,32 @@ public class GenesisLoaderImpl implements GenesisLoader {
                 }
 
                 AccountState acctState = new AccountState(accountNonce, balance);
+
                 Contract contract = accountEntry.getValue().getContract();
+                boolean delegatedAuthority = accountEntry.getValue().isDelegatedAuthority();
 
                 RskAddress address = new RskAddress(accountEntry.getKey());
                 if (contract != null) {
                     byte[] code = Hex.decode(contract.getCode());
+                    validateCodeHash(address, contract.getCodeHash(), code);
+                    if (delegatedAuthority) {
+                        validateDelegationAuthorityCode(address, code);
+                    }
                     codes.put(address, code);
                     Map<DataWord, byte[]> storage = new HashMap<>(contract.getData().size());
                     for (Map.Entry<String, String> storageData : contract.getData().entrySet()) {
                         storage.put(DataWord.valueFromHex(storageData.getKey()), Hex.decode(storageData.getValue()));
                     }
                     storages.put(address, storage);
+                } else if (delegatedAuthority) {
+                    codes.put(address, ByteUtil.EMPTY_BYTE_ARRAY);
+                    storages.put(address, Collections.emptyMap());
                 }
+
+                if (delegatedAuthority) {
+                    acctState.setDelegationAuthority();
+                }
+
                 accounts.put(address, acctState);
             }
         }
@@ -205,6 +222,26 @@ public class GenesisLoaderImpl implements GenesisLoader {
                 coinbase);
 
         return new Genesis(isRskip126Enabled, accounts, codes, storages, header);
+    }
+
+    private static void validateDelegationAuthorityCode(RskAddress address, byte[] code) {
+        if (code.length == 0 || DelegationCodeResolver.isDelegatedCode(code)) {
+            return;
+        }
+
+        throw new GenesisLoaderException(String.format("Account %s declares delegatedAuthority but its code %s is neither empty nor a delegation indicator", address, ByteUtil.toHexString(code)));
+    }
+
+    private static void validateCodeHash(RskAddress address, String declaredCodeHash, byte[] code) {
+        if (declaredCodeHash == null) {
+            return;
+        }
+
+        byte[] actualCodeHash = HashUtil.keccak256(code);
+
+        if (!Arrays.equals(actualCodeHash, Utils.parseData(declaredCodeHash))) {
+            throw new GenesisLoaderException(String.format("Account %s declares codeHash %s but its code hashes to %s", address, declaredCodeHash, ByteUtil.toHexString(actualCodeHash)));
+        }
     }
 
     private Trie loadGenesisTrie(Genesis genesis) {

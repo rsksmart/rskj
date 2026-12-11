@@ -356,6 +356,8 @@ class PrecompiledContractExceptionActivationTest {
             track.addBalance(sender, Coin.valueOf(1_000_000L));
             track.createAccount(authorityAddress);
             track.saveCode(authorityAddress, DelegationCodeResolver.createDelegatedCode(createRandomAddress()));
+            track.initializeStorage(authorityAddress);
+            track.setDelegationAuthority(authorityAddress);
             track.commit();
 
             SetCodeAuthorization authorization = createValidAuthorizationTuple(delegatedAddress, ZERO_NONCE, chainId, authorityKey);
@@ -410,6 +412,8 @@ class PrecompiledContractExceptionActivationTest {
             track.addBalance(sender, Coin.valueOf(1_000_000L));
             track.createAccount(authorityAddress);
             track.saveCode(authorityAddress, DelegationCodeResolver.createDelegatedCode(createRandomAddress()));
+            track.initializeStorage(authorityAddress);
+            track.setDelegationAuthority(authorityAddress);
             track.commit();
 
             SetCodeAuthorization authorization = createValidAuthorizationTuple(delegatedAddress, ZERO_NONCE, chainId, authorityKey);
