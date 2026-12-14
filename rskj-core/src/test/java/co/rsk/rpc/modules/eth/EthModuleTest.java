@@ -1042,6 +1042,13 @@ class EthModuleTest {
     }
 
     @Test
+    void sendRawTransaction_truncatedRlp_reportsInvalidInput() {
+        // list header announces 95 bytes, one follows
+        assertSendRawTransactionError("0xf85f80",
+                "Invalid input: The RLP byte array doesn't have enough space to hold an element with the specified length");
+    }
+
+    @Test
     void sendRawTransaction_sixFieldLegacy_reportsInvalidParams() {
         // legacy fields without v, r and s
         assertSendRawTransactionError("0xdc80018252089400000000000000000000000000000000000000aa0180",
