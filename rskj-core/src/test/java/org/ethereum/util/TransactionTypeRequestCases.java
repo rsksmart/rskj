@@ -132,7 +132,10 @@ public final class TransactionTypeRequestCases {
 
     /** Shapes the send paths must refuse with -32602. */
     public static Stream<Shape> rejected() {
-        return Stream.concat(rejectedEverywhere(), rejectedOnSendOnly());
+        // eth_call refuses the last shape too, with its own message.
+        return Stream.concat(Stream.concat(rejectedEverywhere(), rejectedOnSendOnly()), Stream.of(
+                rejected("maxPriorityFeePerGas only, no type", null, CHAIN_ID, "Type 2 transaction requires maxFeePerGas",
+                        Field.MAX_PRIORITY_FEE_ONLY)));
     }
 
     /** Shapes that eth_call and eth_estimateGas refuse too. */
@@ -167,6 +170,9 @@ public final class TransactionTypeRequestCases {
                 rejected("type 0x2 + fee caps + authorizationList", "0x2", CHAIN_ID, typeMismatch("0x2", "type 0x4"),
                         Field.FEE_CAPS, Field.AUTHORIZATION_LIST),
                 rejected("type 0x1 + fee caps", "0x1", CHAIN_ID, typeMismatch("0x1", "type 0x2"),
+                        Field.FEE_CAPS),
+                rejected("type 0x4 + fee caps, no authorizationList", "0x4", CHAIN_ID,
+                        typeMismatch("0x4", "type 0x2") + "; authorizationList is missing",
                         Field.FEE_CAPS),
                 rejected("type 0x1 + gasPrice, chainId 0", "0x1", "0x0", typeMismatch("0x1", "legacy (omit type)"),
                         Field.GAS_PRICE),
@@ -208,7 +214,8 @@ public final class TransactionTypeRequestCases {
                 EnumSet.of(Field.GAS_PRICE, Field.AUTHORIZATION_LIST),
                 EnumSet.of(Field.FEE_CAPS, Field.AUTHORIZATION_LIST),
                 EnumSet.of(Field.GAS_PRICE, Field.FEE_CAPS),
-                EnumSet.of(Field.GAS_PRICE, Field.FEE_CAPS, Field.AUTHORIZATION_LIST));
+                EnumSet.of(Field.GAS_PRICE, Field.FEE_CAPS, Field.AUTHORIZATION_LIST),
+                EnumSet.of(Field.FEE_CAPS, Field.ACCESS_LIST, Field.AUTHORIZATION_LIST));
         List<String> types = Arrays.asList(null, "0x0", "0x1", "0x2", "0x4");
         List<String> chainIds = Arrays.asList(null, "0x0", CHAIN_ID);
         return fieldSets.stream().flatMap(fields -> types.stream().flatMap(type -> chainIds.stream().map(chainId ->

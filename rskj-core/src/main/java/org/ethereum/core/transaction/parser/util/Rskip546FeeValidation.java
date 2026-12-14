@@ -18,6 +18,7 @@
 package org.ethereum.core.transaction.parser.util;
 
 import co.rsk.core.Coin;
+import org.ethereum.rpc.CallArguments;
 
 import java.math.BigInteger;
 
@@ -33,6 +34,18 @@ public final class Rskip546FeeValidation {
     public static final String ERR_GAS_PRICE_WITH_FEE_CAPS = "both gasPrice and (maxFeePerGas or maxPriorityFeePerGas) specified";
 
     private Rskip546FeeValidation() {}
+
+    /** Rejects a JSON-RPC request that sets gasPrice together with either fee cap. Empty strings count as absent. */
+    public static void rejectGasPriceWithFeeCaps(CallArguments args) {
+        if (isPresent(args.getGasPrice())
+                && (isPresent(args.getMaxFeePerGas()) || isPresent(args.getMaxPriorityFeePerGas()))) {
+            throw invalidParamError(ERR_GAS_PRICE_WITH_FEE_CAPS);
+        }
+    }
+
+    private static boolean isPresent(String value) {
+        return value != null && !value.isEmpty();
+    }
 
     public static String feeCapExceededMessage(Object maxPriorityFeePerGas, Object maxFeePerGas) {
         return "maxPriorityFeePerGas (" + maxPriorityFeePerGas + ") must not exceed maxFeePerGas (" + maxFeePerGas + ")";

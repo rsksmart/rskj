@@ -64,9 +64,7 @@ public class CallArgumentsToByteArray {
         boolean hasMaxFee = !isAbsent(args.getMaxFeePerGas());
         boolean hasMaxPriority = !isAbsent(args.getMaxPriorityFeePerGas());
 
-        if (hasGasPrice && (hasMaxFee || hasMaxPriority)) {
-            throw invalidParamError(Rskip546FeeValidation.ERR_GAS_PRICE_WITH_FEE_CAPS);
-        }
+        Rskip546FeeValidation.rejectGasPriceWithFeeCaps(args);
         if (hasGasPrice) {
             return HexUtils.strHexOrStrNumberToBigInteger(args.getGasPrice());
         }
