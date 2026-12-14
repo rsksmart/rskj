@@ -60,9 +60,9 @@ public class CallArgumentsToByteArray {
     }
 
     private BigInteger effectiveGasPrice() {
-        boolean hasGasPrice = !isAbsent(args.getGasPrice());
-        boolean hasMaxFee = !isAbsent(args.getMaxFeePerGas());
-        boolean hasMaxPriority = !isAbsent(args.getMaxPriorityFeePerGas());
+        boolean hasGasPrice = args.hasGasPrice();
+        boolean hasMaxFee = args.hasMaxFeePerGas();
+        boolean hasMaxPriority = args.hasMaxPriorityFeePerGas();
 
         Rskip546FeeValidation.rejectGasPriceWithFeeCaps(args);
         if (hasGasPrice) {
@@ -82,10 +82,6 @@ public class CallArgumentsToByteArray {
             return maxPriority.min(maxFee);
         }
         return null;
-    }
-
-    private static boolean isAbsent(String value) {
-        return value == null || value.isEmpty();
     }
 
     public byte[] getGasLimit() {
@@ -151,12 +147,12 @@ public class CallArgumentsToByteArray {
 
 
     public byte[] getMaxPriorityFeePerGasBytes() {
-        return isAbsent(args.getMaxPriorityFeePerGas()) ? null : HexUtils.strHexOrStrNumberToByteArray(args.getMaxPriorityFeePerGas());
+        return args.hasMaxPriorityFeePerGas() ? HexUtils.strHexOrStrNumberToByteArray(args.getMaxPriorityFeePerGas()) : null;
     }
 
 
     public byte[] getMaxFeePerGasBytes() {
-        return isAbsent(args.getMaxFeePerGas()) ? null : HexUtils.strHexOrStrNumberToByteArray(args.getMaxFeePerGas());
+        return args.hasMaxFeePerGas() ? HexUtils.strHexOrStrNumberToByteArray(args.getMaxFeePerGas()) : null;
     }
 
 

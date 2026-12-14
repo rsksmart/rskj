@@ -37,14 +37,9 @@ public final class Rskip546FeeValidation {
 
     /** Rejects a JSON-RPC request that sets gasPrice together with either fee cap. Empty strings count as absent. */
     public static void rejectGasPriceWithFeeCaps(CallArguments args) {
-        if (isPresent(args.getGasPrice())
-                && (isPresent(args.getMaxFeePerGas()) || isPresent(args.getMaxPriorityFeePerGas()))) {
+        if (args.hasGasPrice() && (args.hasMaxFeePerGas() || args.hasMaxPriorityFeePerGas())) {
             throw invalidParamError(ERR_GAS_PRICE_WITH_FEE_CAPS);
         }
-    }
-
-    private static boolean isPresent(String value) {
-        return value != null && !value.isEmpty();
     }
 
     public static String feeCapExceededMessage(Object maxPriorityFeePerGas, Object maxFeePerGas) {

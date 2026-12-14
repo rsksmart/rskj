@@ -153,7 +153,7 @@ public final class TransactionInput {
 
     private static void rejectGasPriceConflicts(CallArguments args) {
         Rskip546FeeValidation.rejectGasPriceWithFeeCaps(args);
-        if (isPresent(args.getGasPrice()) && args.getAuthorizationList() != null
+        if (args.hasGasPrice() && args.getAuthorizationList() != null
                 && !args.getAuthorizationList().isEmpty()) {
             throw invalidParamError(ERR_GAS_PRICE_WITH_AUTHORIZATION_LIST);
         }
@@ -183,17 +183,13 @@ public final class TransactionInput {
         if (args.getAuthorizationList() != null) {
             return TransactionType.TYPE_4;
         }
-        if (isPresent(args.getMaxFeePerGas()) || isPresent(args.getMaxPriorityFeePerGas())) {
+        if (args.hasMaxFeePerGas() || args.hasMaxPriorityFeePerGas()) {
             return TransactionType.TYPE_2;
         }
         if (args.getAccessList() != null) {
             return TransactionType.TYPE_1;
         }
         return TransactionType.LEGACY;
-    }
-
-    private static boolean isPresent(String value) {
-        return value != null && !value.isEmpty();
     }
 
     public static TransactionInput fromBuilderState(

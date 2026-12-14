@@ -186,6 +186,22 @@ public class CallArguments {
         this.maxFeePerGas = maxFeePerGas;
     }
 
+    public boolean hasGasPrice() {
+        return isSet(gasPrice);
+    }
+
+    public boolean hasMaxFeePerGas() {
+        return isSet(maxFeePerGas);
+    }
+
+    public boolean hasMaxPriorityFeePerGas() {
+        return isSet(maxPriorityFeePerGas);
+    }
+
+    private static boolean isSet(String value) {
+        return value != null && !value.isEmpty();
+    }
+
     public String getValue() {
         return value;
     }
