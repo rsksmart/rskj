@@ -45,7 +45,6 @@ public class EthModuleTransactionBase implements EthModuleTransaction {
 
     protected static final Logger LOGGER = LoggerFactory.getLogger("web3");
     public static final String ERR_COULD_NOT_FIND_ACCOUNT = "Could not find account for address: ";
-    private static final String ERR_INVALID_SIGNATURE = "Invalid transaction signature";
     private final Wallet wallet;
     private final TransactionPool transactionPool;
     private final Constants constants;
@@ -124,28 +123,9 @@ public class EthModuleTransactionBase implements EthModuleTransaction {
             }
 
             // Outside the parse catch: a pool or state fault is a node fault, not bad input.
-            TransactionPoolAddResult result;
-            try {
-                result = transactionGateway.receiveTransaction(tx);
-            } catch (IllegalArgumentException e) {
-                // BC throws for an r that is not a curve point. Reuses the pool's recovery; retries it only if it threw.
-                RskAddress sender;
-                try {
-                    sender = tx.getSender();
-                } catch (IllegalArgumentException invalidSignature) {
-                    throw invalidParamError(ERR_INVALID_SIGNATURE, invalidSignature);
-                }
-                if (RskAddress.nullAddress().equals(sender)) {
-                    throw invalidParamError(ERR_INVALID_SIGNATURE, e);
-                }
-                throw e;
-            }
+            TransactionPoolAddResult result = transactionGateway.receiveTransaction(tx);
 
             if (!result.transactionsWereAdded()) {
-                // Native yields the null address. Read what the pool recovered; never recover on a refusal.
-                if (RskAddress.nullAddress().equals(tx.getRecoveredSender())) {
-                    throw invalidParamError(ERR_INVALID_SIGNATURE);
-                }
                 throw RskJsonRpcRequestException.transactionError(result.getErrorMessage());
             }
 
