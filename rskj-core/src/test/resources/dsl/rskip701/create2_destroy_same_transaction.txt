@@ -1,6 +1,6 @@
 comment
 
-RSKIP701 case 9. The same factory as create2_destroy_recreate.txt. The first transaction creates C and
+RSKIP701 cases 1 and 8. The same factory as create2_destroy_recreate.txt. The first transaction creates C and
 calls it, so C executes SELFDESTRUCT in the transaction that created it. A later transaction of the same
 block repeats the CREATE2, and so does a transaction of the next block.
 

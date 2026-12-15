@@ -1,6 +1,6 @@
 comment
 
-RSKIP701 cases 7 and 8. The factory creates C with CREATE2 (salt 1, init code whose runtime stores 42 in
+RSKIP701 cases 4 and 14. The factory creates C with CREATE2 (salt 1, init code whose runtime stores 42 in
 slot 0 and then executes SELFDESTRUCT with the beneficiary taken from the call data). A call to the factory
 with call data also calls C forwarding the call data; a call without call data only creates C.
 

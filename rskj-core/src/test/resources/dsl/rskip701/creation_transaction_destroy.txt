@@ -1,6 +1,6 @@
 comment
 
-RSKIP701 case 10. A contract creation transaction deploys C, whose runtime stores 42 in slot 0 and then
+RSKIP701 case 2. A contract creation transaction deploys C, whose runtime stores 42 in slot 0 and then
 executes SELFDESTRUCT with the beneficiary taken from the call data, so C has nonce 0. A later transaction
 calls C naming accB.
 

@@ -47,7 +47,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * RSKIP701 multi-block cases (7 to 10) run through the DSL, with and without the activation.
+ * RSKIP701 multi-block cases 1, 2, 4, 8 and 14 run through the DSL, with and without the activation.
  * The addresses are fixed by the DSL account names and the factory's CREATE2 salt; see the fixtures.
  */
 class SelfdestructPreservesNonceDslTest {
@@ -70,10 +70,10 @@ class SelfdestructPreservesNonceDslTest {
         RepositorySnapshot afterDestroy = snapshotAt(world, "b02");
         assertClearedAccount(afterDestroy, CONTRACT_C, BigInteger.ONE);
 
-        // Case 8: a call to the cleared account does not pay the cost of an account that does not exist
+        // Case 14: a call to the cleared account does not pay the cost of an account that does not exist
         assertEquals(GasCost.NEW_ACCT_CALL, gasUsed(world, "callZ") - gasUsed(world, "callC"));
 
-        // Case 7: the repeated CREATE2 pushes zero and consumes its gas, so the factory runs out of gas
+        // Case 4: the repeated CREATE2 pushes zero and consumes its gas, so the factory runs out of gas
         assertRefusedCreation(world, "recreateC");
         assertClearedAccount(snapshotAtBest(world), CONTRACT_C, BigInteger.ONE);
     }

@@ -508,7 +508,7 @@ class TraceModuleImplTest {
     }
 
     /**
-     * Pins current behavior: under RSKIP701 a delegated account that executes SELFDESTRUCT only moves its
+     * Pins current behavior: under RSKIP545 a delegated account that executes SELFDESTRUCT only moves its
      * balance and is not deleted, yet the trace still reports a "suicide" subtrace for it.
      */
     @Test
