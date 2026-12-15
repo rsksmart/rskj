@@ -32,6 +32,7 @@ import co.rsk.peg.storage.BridgeStorageAccessorImpl;
 import co.rsk.peg.storage.StorageAccessor;
 import co.rsk.peg.union.UnionBridgeStorageProvider;
 import co.rsk.peg.union.UnionBridgeStorageProviderImpl;
+import co.rsk.remasc.RemascTransaction;
 import com.google.common.annotations.VisibleForTesting;
 import org.ethereum.config.Constants;
 import org.ethereum.config.blockchain.upgrades.ActivationConfig;
@@ -791,7 +792,7 @@ public class BlockExecutor {
                     readWrittenKeysTracker,
                     parallelizeTransactionHandler,
                     tx,
-                    tx.isRemascTransaction(txindex, transactionsList.size()),
+                    tx instanceof RemascTransaction,
                     txExecutor.getGasConsumed(),
                     txExecutor.precompiledContractsCalled().stream().anyMatch(this.concurrentContractsDisallowed::contains));
 

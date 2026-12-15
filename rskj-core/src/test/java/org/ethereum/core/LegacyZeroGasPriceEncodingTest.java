@@ -104,7 +104,7 @@ class LegacyZeroGasPriceEncodingTest {
         byte[] encoded = new RemascTransaction(10).getEncoded();
 
         assertArrayEquals(new byte[]{0}, gasPricePayload(encoded));
-        assertArrayEquals(encoded, new RemascTransaction(encoded).getEncoded());
+        assertArrayEquals(encoded, RemascTransaction.tryParse(encoded).orElseThrow().getEncoded());
     }
 
     @Test

@@ -56,7 +56,6 @@ import org.ethereum.rpc.exception.RskJsonRpcRequestException;
 import org.ethereum.util.ByteUtil;
 import org.ethereum.util.RLP;
 import org.ethereum.vm.GasCost;
-import org.ethereum.vm.PrecompiledContracts;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -150,6 +149,10 @@ public class Transaction {
 
     protected Transaction(byte[] rawData) {
         this(fromParsed(RawTransactionEnvelopeParser.parse(rawData), false));
+    }
+
+    protected Transaction(ParsedRawTransaction parsed) {
+        this(fromParsed(parsed, false));
     }
 
     //TYPE-0 Constructor.
@@ -790,44 +793,6 @@ public class Transaction {
 
     public void setLocalCallTransaction(boolean isLocalCall) {
         this.isLocalCall = isLocalCall;
-    }
-
-    /**
-     * <p>
-     * Returns true if the current transaction is a Remasc transaction by checking if the transaction position is the
-     * last one, if receive address is equals to #PrecompiledContracts.REMASC_ADDR and finally if there is a signature
-     * and data having value, gas limit and gas price equals to 0, otherwise returns false.
-     * </p>
-     * <p>
-     * Use this method when you don't know if the transaction is a remasc transaction from the parameters given above.
-     * </p>
-     *
-     * @param txPosition transaction position
-     * @param txsSize    transaction size
-     * @return true if the current transaction is a Remasc transaction, otherwise returns false.
-     */
-    public boolean isRemascTransaction(int txPosition, int txsSize) {
-        return isLastTx(txPosition, txsSize) && checkRemascAddress() && checkRemascTxZeroValues();
-    }
-
-    private boolean isLastTx(int txPosition, int txsSize) {
-        return txPosition == (txsSize - 1);
-    }
-
-    private boolean checkRemascAddress() {
-        return PrecompiledContracts.REMASC_ADDR.equals(getReceiveAddress());
-    }
-
-    private boolean checkRemascTxZeroValues() {
-        byte[] currentData = getData();
-
-        if ((null != currentData && currentData.length != 0) || null != getSignature()) {
-            return false;
-        }
-
-        return Coin.ZERO.equals(getValue()) &&
-                BigInteger.ZERO.equals(new BigInteger(1, getGasLimit())) &&
-                Coin.ZERO.equals(getGasPrice());
     }
 
     // returning a mutable object from a private method is not that bad and is convenient this time

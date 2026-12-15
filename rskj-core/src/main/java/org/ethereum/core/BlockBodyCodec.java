@@ -88,37 +88,26 @@ public final class BlockBodyCodec {
      * the RLP byte-string envelope for typed transactions, recovering the canonical
      * {@code type || payload} bytes.
      *
+     * <p>Only the last element can be the Remasc transaction. Being last is a property of the
+     * block, so it is decided here. Whether that element is the Remasc transaction is decided by
+     * {@link RemascTransaction#tryParse(byte[])}; when it is not, the element decodes as an
+     * ordinary transaction.
+     *
      * @see #encodeTransaction(Transaction) for the inverse operation
      */
     public static List<Transaction> decodeTransactions(RLPList transactionList) {
         List<Transaction> parsedTxs = new ArrayList<>();
+        int lastIndex = transactionList.size() - 1;
 
         for (int i = 0; i < transactionList.size(); i++) {
-            RLPElement transactionRaw = transactionList.get(i);
-            byte[] rawData = transactionRaw.getRLPData();
-            Transaction tx = new ImmutableTransaction(rawData);
-
-            if (tx.isRemascTransaction(i, transactionList.size())) {
-                validateRemascIsLegacy(tx);
-                validateRemascGasLimitIsEncoded(tx);
-                tx = new RemascTransaction(rawData);
-            }
-            parsedTxs.add(tx);
+            byte[] rawData = transactionList.get(i).getRLPData();
+            parsedTxs.add(i == lastIndex ? decodeRemascTransaction(rawData) : new ImmutableTransaction(rawData));
         }
-
         return Collections.unmodifiableList(parsedTxs);
     }
 
-    public static void validateRemascIsLegacy(Transaction tx) {
-        if (tx.getTypePrefix().isTyped()) {
-            throw new IllegalArgumentException("Remasc transaction must be legacy, but got typed transaction: " + tx.getTypePrefix().toFullString());
-        }
-    }
-
-    public static void validateRemascGasLimitIsEncoded(Transaction tx) {
-        if (tx.isLegacyGasLimitEncodedEmpty()) {
-            throw new IllegalArgumentException("Remasc transaction gasLimit must not be empty");
-        }
+    private static Transaction decodeRemascTransaction(byte[] rawData) {
+        return RemascTransaction.tryParse(rawData).map(Transaction.class::cast).orElseGet(() -> new ImmutableTransaction(rawData));
     }
 
     public static byte[] encodeUncles(List<BlockHeader> uncleList) {

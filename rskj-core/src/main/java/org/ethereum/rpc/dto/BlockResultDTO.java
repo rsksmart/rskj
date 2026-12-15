@@ -21,6 +21,7 @@ import co.rsk.core.BlockDifficulty;
 import co.rsk.core.Coin;
 import co.rsk.core.RskAddress;
 import co.rsk.crypto.Keccak256;
+import co.rsk.remasc.RemascTransaction;
 import co.rsk.util.HexUtils;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import org.ethereum.config.blockchain.upgrades.ActivationConfig;
@@ -173,7 +174,7 @@ public class BlockResultDTO {
         // Useful for geth integration
         byte[] transactionsRoot = skipRemasc &&
                 b.getTransactionsList().size() == 1 &&
-                b.getTransactionsList().get(0).isRemascTransaction(0, 1) ?
+                b.getTransactionsList().get(0) instanceof RemascTransaction ?
                 EMPTY_TRIE_HASH :
                 b.getTxTrieRoot();
 
@@ -213,7 +214,7 @@ public class BlockResultDTO {
     private static Object toTransactionResult(int transactionIndex, Block block, boolean fullTx, boolean skipRemasc, boolean zeroSignatureIfRemasc, SignatureCache signatureCache) {
         Transaction transaction = block.getTransactionsList().get(transactionIndex);
 
-        if (skipRemasc && transaction.isRemascTransaction(transactionIndex, block.getTransactionsList().size())) {
+        if (skipRemasc && transaction instanceof RemascTransaction) {
             return null;
         }
 
