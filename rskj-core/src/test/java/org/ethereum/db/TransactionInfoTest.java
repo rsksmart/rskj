@@ -139,6 +139,7 @@ class TransactionInfoTest {
         byte[] oldBytes = encodeLegacyFormat(receipt, BLOCK_HASH, index);
         byte[] newBytes = new TransactionInfo(receipt, BLOCK_HASH, index).getEncoded();
 
+        assertTrue(receipt.isLegacy());
         // Builds without typed transactions must still read the entries this build stores
         assertArrayEquals(oldBytes, newBytes);
     }
@@ -146,6 +147,7 @@ class TransactionInfoTest {
     @Test
     void legacyReceiptEncodingMatchesPreTypedBuilds() {
         List<TransactionReceipt> receipts = receiptVariants().toList();
+        assertEquals(PRE_TYPED_ENCODINGS.length, receipts.size());
 
         for (int i = 0; i < receipts.size(); i++) {
             byte[] encoded = new TransactionInfo(receipts.get(i), BLOCK_HASH, 1).getEncoded();
@@ -163,6 +165,7 @@ class TransactionInfoTest {
 
         byte[] encoded = new TransactionInfo(receipt, BLOCK_HASH, index).getEncoded();
 
+        assertFalse(receipt.isLegacy());
         assertEquals(type.getByteCode(), receiptBytes[0]);
         assertArrayEquals(
                 RLP.encodeList(RLP.encodeElement(receiptBytes), RLP.encodeElement(BLOCK_HASH), RLP.encodeInt(index)),
