@@ -46,7 +46,6 @@ import org.slf4j.LoggerFactory;
 
 import java.math.BigInteger;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
@@ -583,7 +582,7 @@ public class TransactionPoolImpl implements TransactionPool {
 
         Coin accumTxCost = Coin.ZERO;
         for (Transaction t : transactions) {
-            boolean isReplacedTx = Arrays.equals(t.getNonce(), newTx.getNonce());
+            boolean isReplacedTx = t.getNonceAsInteger().equals(newTx.getNonceAsInteger());
             // a stale tx (nonce already consumed in state) can never be mined, so its cost can never be spent
             boolean isStaleTx = t.getNonceAsInteger().compareTo(stateNonce) < 0;
             // do not consider replaced or stale transactions for the calculations

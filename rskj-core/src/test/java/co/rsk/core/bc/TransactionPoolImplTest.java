@@ -20,7 +20,6 @@ package co.rsk.core.bc;
 
 import co.rsk.blockchain.utils.BlockGenerator;
 import co.rsk.config.RskSystemProperties;
-import org.ethereum.config.Constants;
 import co.rsk.core.Coin;
 import co.rsk.core.genesis.TestGenesisLoader;
 import co.rsk.db.RepositoryLocator;
@@ -28,7 +27,16 @@ import co.rsk.net.handler.quota.TxQuotaChecker;
 import co.rsk.remasc.RemascTransaction;
 import co.rsk.test.builders.BlockBuilder;
 import org.ethereum.TestUtils;
-import org.ethereum.core.*;
+import org.ethereum.config.Constants;
+import org.ethereum.core.Account;
+import org.ethereum.core.Block;
+import org.ethereum.core.Blockchain;
+import org.ethereum.core.DelegationCodeResolver;
+import org.ethereum.core.ReceivedTxSignatureCache;
+import org.ethereum.core.Repository;
+import org.ethereum.core.Transaction;
+import org.ethereum.core.TransactionPoolAddResult;
+import org.ethereum.core.TransactionTypePrefix;
 import org.ethereum.core.genesis.GenesisLoader;
 import org.ethereum.listener.GasPriceTracker;
 import org.ethereum.util.RskTestContext;
@@ -46,9 +54,22 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 
-import static org.ethereum.util.TransactionFactoryHelper.*;
+import static org.ethereum.util.TransactionFactoryHelper.createAccount;
+import static org.ethereum.util.TransactionFactoryHelper.createSampleTransaction;
+import static org.ethereum.util.TransactionFactoryHelper.createSampleTransactionWithData;
+import static org.ethereum.util.TransactionFactoryHelper.createSampleTransactionWithGasPrice;
+import static org.ethereum.util.TransactionFactoryHelper.withZeroNonceSpelledAsZeroByte;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.*;
+import static org.mockito.Mockito.clearInvocations;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.eq;
+import static org.mockito.Mockito.isNull;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 /**
  * Created by ajlopez on 08/08/2016.
@@ -699,6 +720,17 @@ class TransactionPoolImplTest {
     }
 
     @Test
+    void replacementOfZeroByteNonceFromPublicConstructor_isAccepted() {
+        createTestAccounts(2, costOfOneTransferAtGasPrice(2));
+        Transaction pending = withNonceBytes(createZeroNonceTransfer(1), new byte[]{0x00}, createAccount(1));
+        Transaction replacement = createZeroNonceTransfer(2);
+        Assertions.assertArrayEquals(new byte[]{0x00}, pending.getNonce());
+        Assertions.assertArrayEquals(new byte[0], replacement.getNonce());
+
+        assertReplacesPendingTransaction(pending, replacement);
+    }
+
+    @Test
     void checkTxWithHighGasLimitIsRejected() {
         Coin balance = Coin.valueOf(1000000);
         createTestAccounts(2, balance);
@@ -948,6 +980,26 @@ class TransactionPoolImplTest {
     // enough for one transfer at gasPrice, not for that transfer plus the one it replaces
     private static Coin costOfOneTransferAtGasPrice(long gasPrice) {
         return Coin.valueOf(ZERO_NONCE_TRANSFER_VALUE + gasPrice * TRANSFER_GAS_LIMIT);
+    }
+
+    // a signed legacy copy of template whose nonce field holds exactly nonceBytes
+    private static Transaction withNonceBytes(Transaction template, byte[] nonceBytes, Account signer) {
+        Transaction tx = new Transaction(
+                nonceBytes,
+                template.getGasPrice(),
+                template.getGasLimit(),
+                template.getReceiveAddress(),
+                template.getValue(),
+                template.getData(),
+                template.getChainId(),
+                false,
+                TransactionTypePrefix.legacy(),
+                null,
+                null,
+                null,
+                null);
+        tx.sign(signer.getEcKey().getPrivKeyBytes());
+        return tx;
     }
 
     private void assertReplacesPendingTransaction(Transaction pending, Transaction replacement) {

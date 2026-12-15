@@ -27,6 +27,8 @@ import org.ethereum.util.RLPList;
 
 import java.math.BigInteger;
 
+import static org.ethereum.util.ByteUtil.isSingleZero;
+
 public class Type0RawTransactionParser implements RawTransactionTypeParser<ParsedType0Transaction> {
 
     private static final int LEGACY_FIELD_COUNT = 9;
@@ -73,7 +75,7 @@ public class Type0RawTransactionParser implements RawTransactionTypeParser<Parse
      * zero-padded nonces re-encode as received, so rewriting them would change the hash.
      */
     private static byte[] canonicalZeroNonce(byte[] nonce) {
-        if (nonce.length == 1 && nonce[0] == 0) {
+        if (isSingleZero(nonce)) {
             return new byte[0];
         }
         return nonce;
