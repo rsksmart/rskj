@@ -36,6 +36,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.LinkedList;
 import java.util.List;
 import java.util.Optional;
@@ -120,6 +121,15 @@ import org.ethereum.core.transaction.parser.util.CommonParsingUtils;
 public class BlockExecutorTest {
     private static final byte[] EMPTY_TRIE_HASH = sha3(RLP.encodeElement(EMPTY_BYTE_ARRAY));
     private static final boolean RSKIP_126_IS_ACTIVE = true;
+
+    // One access-list entry: an address and one storage key. Its RLP is 58 bytes, charged at 80 gas per byte
+    // (RSKIP-546), so a type-1 transfer uses 21,000 + 4,640 gas.
+    private static final byte[] TYPE1_ACCESS_LIST = RLP.encodeList(RLP.encodeList(
+            RLP.encodeElement(new byte[20]),
+            RLP.encodeList(RLP.encodeElement(DataWord.ONE.getData()))));
+    private static final long TYPE1_TX_GAS = 25_640L;
+    // Type 2 pays min(maxPriorityFeePerGas, maxFeePerGas) = min(2, 3) = 2 per gas: 21,000 x 2.
+    private static final long TYPE2_TX_FEE = 42_000L;
     private static final long MIN_SEQUENTIAL_SET_GAS_LIMIT = Constants.regtest().getMinSequentialSetGasLimit();
 
     private final TestSystemProperties config = new TestSystemProperties();
@@ -1312,6 +1322,165 @@ public class BlockExecutorTest {
         assertReceiptsGasUsedAndStatus(parallelResult, 21_000L, 46_000L, 0L);
         assertResultTotals(sequentialResult, 67_000L, Coin.valueOf(67_000L));
         assertReceiptsGasUsedAndStatus(sequentialResult, 21_000L, 46_000L, 0L);
+    }
+
+    @ParameterizedTest(name = "rskip144={0}")
+    @ValueSource(booleans = { true, false })
+    void executeAndFillBlockWithIndependentLegacyType1AndType2Transactions(boolean activeRskip144) {
+        doReturn(activeRskip144).when(activationConfig).isActive(eq(RSKIP144), anyLong());
+
+        byte chainId = config.getNetworkConstants().getChainId();
+        BlockExecutor executor = buildBlockExecutor(trieStore, activeRskip144, RSKIP_126_IS_ACTIVE);
+
+        Repository track = repository.startTracking();
+        Account legacySender = createAccount("independentTypedLegacySender", track, Coin.valueOf(600_000));
+        Account legacyReceiver = createAccount("independentTypedLegacyReceiver", track, Coin.ZERO);
+        Account type1Sender = createAccount("independentType1Sender", track, Coin.valueOf(600_000));
+        Account type1Receiver = createAccount("independentType1Receiver", track, Coin.ZERO);
+        Account type2Sender = createAccount("independentType2Sender", track, Coin.valueOf(600_000));
+        Account type2Receiver = createAccount("independentType2Receiver", track, Coin.ZERO);
+        track.commit();
+
+        Block parent = blockchain.getBestBlock();
+        parent.setStateRoot(repository.getRoot());
+
+        Transaction legacyTx = createLegacyTx(legacySender, legacyReceiver.getAddress(), BigInteger.ZERO, chainId);
+        Transaction type1Tx = createType1Tx(type1Sender, type1Receiver.getAddress(), BigInteger.ZERO, chainId);
+        Transaction type2Tx = createType2Tx(type2Sender, type2Receiver.getAddress(), BigInteger.ZERO, chainId);
+
+        Block block = createParallelTestBlock(parent, Arrays.asList(legacyTx, type1Tx, type2Tx));
+
+        BlockResult result = executor.executeAndFill(block, parent.getHeader());
+
+        Assertions.assertNotSame(BlockResult.INTERRUPTED_EXECUTION_BLOCK_RESULT, result);
+        Assertions.assertEquals(3, result.getExecutedTransactions().size());
+
+        // How the parallel scheduler splits independent txs is not what this test is about, so only check that
+        // there is a schedule when RSKIP-144 is on and none when it is off.
+        if (activeRskip144) {
+            Assertions.assertNotNull(result.getTxEdges());
+        } else {
+            Assertions.assertNull(result.getTxEdges());
+            Assertions.assertEquals(Arrays.asList(legacyTx, type1Tx, type2Tx), result.getExecutedTransactions());
+        }
+        Assertions.assertArrayEquals(result.getTxEdges(), block.getHeader().getTxExecutionSublistsEdges());
+        Assertions.assertEquals(
+                new HashSet<>(Arrays.asList(legacyTx, type1Tx, type2Tx)),
+                new HashSet<>(result.getExecutedTransactions()));
+
+        assertBlockTotals(block, result, 67_640L, Coin.valueOf(88_640L));
+        assertReceiptsGasUsedAndStatus(
+                result,
+                activeRskip144 ? receiptGasInExecutedOrder(result, type1Tx) : new long[] { 21_000L, TYPE1_TX_GAS, 21_000L });
+
+        Repository finalState = new MutableRepository(trieStore, result.getFinalState());
+        assertNonceAndBalance(finalState, legacySender, 1, 600_000L - 21_000L - 10L);
+        assertNonceAndBalance(finalState, type1Sender, 1, 600_000L - TYPE1_TX_GAS - 10L);
+        assertNonceAndBalance(finalState, type2Sender, 1, 600_000L - TYPE2_TX_FEE - 10L);
+        assertNonceAndBalance(finalState, legacyReceiver, 0, 10L);
+        assertNonceAndBalance(finalState, type1Receiver, 0, 10L);
+        assertNonceAndBalance(finalState, type2Receiver, 0, 10L);
+    }
+
+    @ParameterizedTest(name = "rskip144={0}")
+    @ValueSource(booleans = { true, false })
+    void executeAndFillBlockWithType1AndType2FromSameSenderKeepsThemInSameSublist(boolean activeRskip144) {
+        doReturn(activeRskip144).when(activationConfig).isActive(eq(RSKIP144), anyLong());
+
+        byte chainId = config.getNetworkConstants().getChainId();
+        BlockExecutor executor = buildBlockExecutor(trieStore, activeRskip144, RSKIP_126_IS_ACTIVE);
+
+        Repository track = repository.startTracking();
+        Account typedSender = createAccount("sameSenderTypedSender", track, Coin.valueOf(600_000));
+        Account typedReceiver = createAccount("sameSenderTypedReceiver", track, Coin.ZERO);
+        Account legacySender = createAccount("sameSenderTypedLegacySender", track, Coin.valueOf(600_000));
+        Account legacyReceiver = createAccount("sameSenderTypedLegacyReceiver", track, Coin.ZERO);
+        track.commit();
+
+        Block parent = blockchain.getBestBlock();
+        parent.setStateRoot(repository.getRoot());
+
+        Transaction type1Tx = createType1Tx(typedSender, typedReceiver.getAddress(), BigInteger.ZERO, chainId);
+        Transaction type2Tx = createType2Tx(typedSender, typedReceiver.getAddress(), BigInteger.ONE, chainId);
+        Transaction legacyTx = createLegacyTx(legacySender, legacyReceiver.getAddress(), BigInteger.ZERO, chainId);
+
+        Block block = createParallelTestBlock(parent, Arrays.asList(type1Tx, type2Tx, legacyTx));
+
+        BlockResult result = executor.executeAndFill(block, parent.getHeader());
+
+        Assertions.assertNotSame(BlockResult.INTERRUPTED_EXECUTION_BLOCK_RESULT, result);
+        Assertions.assertEquals(3, result.getExecutedTransactions().size());
+
+        short[] expectedEdges = activeRskip144 ? new short[] { 2, 3 } : null;
+
+        Assertions.assertArrayEquals(expectedEdges, result.getTxEdges());
+        Assertions.assertArrayEquals(expectedEdges, block.getHeader().getTxExecutionSublistsEdges());
+
+        List<Transaction> executed = result.getExecutedTransactions();
+        Assertions.assertEquals(type1Tx, executed.get(0));
+        Assertions.assertEquals(type2Tx, executed.get(1));
+        Assertions.assertEquals(legacyTx, executed.get(2));
+
+        assertBlockTotals(block, result, 67_640L, Coin.valueOf(88_640L));
+        assertReceiptsGasUsedAndStatus(result, TYPE1_TX_GAS, 21_000L, 21_000L);
+
+        Repository finalState = new MutableRepository(trieStore, result.getFinalState());
+        assertNonceAndBalance(finalState, typedSender, 2, 600_000L - TYPE1_TX_GAS - TYPE2_TX_FEE - 20L);
+        assertNonceAndBalance(finalState, typedReceiver, 0, 20L);
+        assertNonceAndBalance(finalState, legacySender, 1, 600_000L - 21_000L - 10L);
+        assertNonceAndBalance(finalState, legacyReceiver, 0, 10L);
+    }
+
+    @Test
+    void type1AndType2BlockReachesSameStateOnBothExecutors() {
+        byte chainId = config.getNetworkConstants().getChainId();
+
+        Repository track = repository.startTracking();
+        Account legacySender = createAccount("bothExecutorsTypedLegacySender", track, Coin.valueOf(600_000));
+        Account legacyReceiver = createAccount("bothExecutorsTypedLegacyReceiver", track, Coin.ZERO);
+        Account type1Sender = createAccount("bothExecutorsType1Sender", track, Coin.valueOf(600_000));
+        Account type1Receiver = createAccount("bothExecutorsType1Receiver", track, Coin.ZERO);
+        Account type2Sender = createAccount("bothExecutorsType2Sender", track, Coin.valueOf(600_000));
+        Account type2Receiver = createAccount("bothExecutorsType2Receiver", track, Coin.ZERO);
+        track.commit();
+
+        Block parent = blockchain.getBestBlock();
+        parent.setStateRoot(repository.getRoot());
+
+        Transaction legacyTx = createLegacyTx(legacySender, legacyReceiver.getAddress(), BigInteger.ZERO, chainId);
+        Transaction type1Tx = createType1Tx(type1Sender, type1Receiver.getAddress(), BigInteger.ZERO, chainId);
+        Transaction type2Tx = createType2Tx(type2Sender, type2Receiver.getAddress(), BigInteger.ZERO, chainId);
+
+        Block block = createParallelTestBlock(parent, Arrays.asList(legacyTx, type1Tx, type2Tx, new RemascTransaction(1L)));
+
+        doReturn(true).when(activationConfig).isActive(eq(RSKIP144), anyLong());
+        BlockResult parallelResult = buildBlockExecutor(trieStore, true, RSKIP_126_IS_ACTIVE)
+                .executeForMining(block, parent.getHeader(), false, false, false);
+
+        doReturn(false).when(activationConfig).isActive(eq(RSKIP144), anyLong());
+        BlockResult sequentialResult = buildBlockExecutor(trieStore, false, RSKIP_126_IS_ACTIVE)
+                .executeForMining(block, parent.getHeader(), false, false, false);
+
+        Assertions.assertNotSame(BlockResult.INTERRUPTED_EXECUTION_BLOCK_RESULT, parallelResult);
+        Assertions.assertNotSame(BlockResult.INTERRUPTED_EXECUTION_BLOCK_RESULT, sequentialResult);
+
+        // They differ in how the block is scheduled...
+        Assertions.assertNotNull(parallelResult.getTxEdges());
+        Assertions.assertNull(sequentialResult.getTxEdges());
+
+        // ...and in nothing else: the same transactions (maybe listed in another order), gas, fees and state.
+        Assertions.assertEquals(
+                new HashSet<>(parallelResult.getExecutedTransactions()),
+                new HashSet<>(sequentialResult.getExecutedTransactions()));
+        Assertions.assertEquals(parallelResult.getGasUsed(), sequentialResult.getGasUsed());
+        Assertions.assertEquals(parallelResult.getPaidFees(), sequentialResult.getPaidFees());
+        Assertions.assertArrayEquals(
+                parallelResult.getFinalState().getHash().getBytes(),
+                sequentialResult.getFinalState().getHash().getBytes());
+
+        assertResultTotals(parallelResult, 67_640L, Coin.valueOf(88_640L));
+        assertResultTotals(sequentialResult, 67_640L, Coin.valueOf(88_640L));
+        assertReceiptsGasUsedAndStatus(sequentialResult, 21_000L, TYPE1_TX_GAS, 21_000L, 0L);
     }
 
     @ParameterizedTest(name = "rskip144={0}")
@@ -3011,6 +3180,51 @@ public class BlockExecutorTest {
 
         tx.sign(sender.getEcKey().getPrivKeyBytes());
         return tx;
+    }
+
+    private Transaction createType1Tx(Account sender, RskAddress receiver, BigInteger nonce, byte chainId) {
+        Transaction tx = Transaction.builder()
+                .type(TransactionType.TYPE_1)
+                .chainId(chainId)
+                .nonce(nonce)
+                .gasPrice(BigInteger.ONE)
+                .gasLimit(BigInteger.valueOf(30_000))
+                .receiveAddress(receiver)
+                .value(BigInteger.TEN)
+                .data(EMPTY_BYTE_ARRAY)
+                .accessList(TYPE1_ACCESS_LIST)
+                .build();
+
+        tx.sign(sender.getEcKey().getPrivKeyBytes());
+        return tx;
+    }
+
+    private Transaction createType2Tx(Account sender, RskAddress receiver, BigInteger nonce, byte chainId) {
+        Transaction tx = Transaction.builder()
+                .type(TransactionType.TYPE_2)
+                .chainId(chainId)
+                .nonce(nonce)
+                .gasLimit(BigInteger.valueOf(21_000))
+                .maxPriorityFeePerGas(Coin.valueOf(2))
+                .maxFeePerGas(Coin.valueOf(3))
+                .receiveAddress(receiver)
+                .value(BigInteger.TEN)
+                .data(EMPTY_BYTE_ARRAY)
+                .build();
+
+        tx.sign(sender.getEcKey().getPrivKeyBytes());
+        return tx;
+    }
+
+    private static void assertNonceAndBalance(Repository state, Account account, long expectedNonce, long expectedBalance) {
+        Assertions.assertEquals(BigInteger.valueOf(expectedNonce), state.getNonce(account.getAddress()));
+        Assertions.assertEquals(Coin.valueOf(expectedBalance), state.getBalance(account.getAddress()));
+    }
+
+    private static long[] receiptGasInExecutedOrder(BlockResult result, Transaction type1Tx) {
+        return result.getExecutedTransactions().stream()
+                .mapToLong(tx -> tx.equals(type1Tx) ? TYPE1_TX_GAS : 21_000L)
+                .toArray();
     }
 
     private Transaction createType4Tx(
