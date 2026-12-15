@@ -25,8 +25,10 @@ import org.bouncycastle.util.encoders.Hex;
 import org.ethereum.TestUtils;
 import org.ethereum.core.Block;
 import org.ethereum.core.Bloom;
+import org.ethereum.core.Rskip545TestSupport;
 import org.ethereum.core.Transaction;
 import org.ethereum.core.TransactionReceipt;
+import org.ethereum.core.transaction.TransactionType;
 import org.ethereum.datasource.HashMapDB;
 import org.ethereum.datasource.KeyValueDataSource;
 import org.ethereum.vm.LogInfo;
@@ -292,6 +294,26 @@ class ReceiptStoreImplTest {
             Assertions.assertArrayEquals(blockHash.getBytes(), result.getBlockHash());
             Assertions.assertEquals(i, result.getIndex());
             Assertions.assertArrayEquals(receipt.getEncoded(), result.getReceipt().getEncoded());
+        }
+    }
+
+    @ParameterizedTest
+    @ArgumentsSource(ReceiptStoreArgumentsProvider.class)
+    void addAndGetTypedTransactions(String version, KeyValueDataSource baseDataSource, ReceiptStore store) {
+        for (TransactionType type : List.of(TransactionType.TYPE_1, TransactionType.TYPE_2, TransactionType.TYPE_4)) {
+            TransactionReceipt receipt = createReceipt();
+            receipt.setTransaction(Rskip545TestSupport.typedTransaction(type));
+            byte[] txHash = receipt.getTransaction().getHash().getBytes();
+            Keccak256 blockHash = TestUtils.generateHash("typed" + type);
+
+            store.add(blockHash.getBytes(), 1, receipt);
+
+            TransactionInfo result = store.get(txHash, blockHash.getBytes()).orElse(null);
+            Assertions.assertNotNull(result);
+            Assertions.assertEquals(type.getByteCode(), result.getReceipt().getEncoded()[0]);
+            Assertions.assertArrayEquals(receipt.getEncoded(), result.getReceipt().getEncoded());
+            Assertions.assertArrayEquals(blockHash.getBytes(), result.getBlockHash());
+            Assertions.assertEquals(1, result.getIndex());
         }
     }
 

@@ -229,6 +229,10 @@ public class TransactionReceipt {
         return rlpEncoded;
     }
 
+    public boolean isLegacy() {
+        return typePrefix.isLegacy();
+    }
+
     private boolean usesFourFieldReceiptEncoding() {
         return usesFourFieldReceiptBody(typePrefix);
     }
