@@ -15,7 +15,7 @@ For example, let's consider that we are using the version 9.0.0 and version name
 The `.git` directory is excluded from the Docker build context (via `.dockerignore`), so the commit hash and branch must be passed explicitly as build arguments to be embedded in the produced jars:
 ```bash
 $ docker build \
-    --build-arg COMMIT_HASH=$(git rev-parse --short=9 HEAD) \
+    --build-arg COMMIT_HASH=$(git rev-parse HEAD | cut -c1-7) \
     --build-arg COMMIT_BRANCH=$(git rev-parse --abbrev-ref HEAD) \
     -t rskj/9.0.0-vetiver .
 $ docker create --name rskj-temp rskj/9.0.0-vetiver

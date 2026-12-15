@@ -35,7 +35,7 @@ jobs:
 
       - name: Get short commit SHA
         id: sha
-        run: echo "short=$(git rev-parse --short HEAD)" >> $GITHUB_OUTPUT
+        run: echo "short=$(git rev-parse HEAD | cut -c1-7)" >> $GITHUB_OUTPUT
 
       - name: Build and push to registry
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc #v7.4.0

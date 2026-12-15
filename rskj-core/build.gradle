@@ -620,8 +620,9 @@ static def gitCurrentBranch() {
     return resolveGitValue("COMMIT_BRANCH", "git rev-parse --abbrev-ref HEAD")
 }
 
+// Exactly 7 characters: `git rev-parse --short` grows with the clone, which would change the jars.
 static def gitCommitHash() {
-    return resolveGitValue("COMMIT_HASH", "git rev-parse --short HEAD")
+    return resolveGitValue("COMMIT_HASH", "git rev-parse HEAD").take(7)
 }
 
 static def resolveGitValue(String envVar, String gitCommand) {
