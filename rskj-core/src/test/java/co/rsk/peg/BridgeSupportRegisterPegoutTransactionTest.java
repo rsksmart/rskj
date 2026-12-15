@@ -118,7 +118,7 @@ class BridgeSupportRegisterPegoutTransactionTest {
     private static final Coin CHANGE_BELOW_MINIMUM_PEGIN_VALUE = bridgeMainnetConstants.getMinimumPeginTxValue(allActivations)
         .subtract(Coin.SATOSHI);
     private static final int MAXIMUM_PEGOUT_INPUTS = 180;
-    private static final int MAXIMUM_PEGOUT_REQUESTS = 57;
+    private static final int MAXIMUM_PEGOUT_REQUESTS = 56;
     // requesting all the inputs value but the change forces every utxo to be spent; the division remainder adds to the change
     private static final Coin MAXIMUM_PEGOUT_REQUEST_VALUE = INPUT_VALUE.multiply(MAXIMUM_PEGOUT_INPUTS)
         .subtract(CHANGE_VALUE)
@@ -391,6 +391,37 @@ class BridgeSupportRegisterPegoutTransactionTest {
             flyoverPegin
         );
         assertFalse(federationSupport.hasFederationsPendingBtcUTXOs(flyoverPegin.getHash()));
+    }
+
+    @Test
+    void registerPegoutTransaction_withCoinbaseToActiveFed_shouldNotRegister() throws BlockStoreException, IOException, BridgeIllegalArgumentException {
+        // arrange
+        setUpBridgeAndFederationSupportWithActivations(PEGOUT_REGISTRATION_BLOCK_NUMBER, allActivations);
+        BtcTransaction coinbaseTx = BitcoinTestUtils.createCoinbaseTransactionWithoutSender(btcMainnetParams, BTC_BLOCK_WITH_RELEASE_HEIGHT);
+        coinbaseTx.addOutput(Coin.COIN, activeFederation.getAddress());
+        PartialMerkleTree pmt = buildPMTAndRecreateChainForTxIdRegistration(
+            bridgeStorageProvider,
+            bridgeMainnetConstants,
+            BTC_BLOCK_WITH_RELEASE_HEIGHT,
+            coinbaseTx,
+            btcBlockStore
+        );
+
+        // act
+        bridgeSupport.registerPegoutTransaction(
+            coinbaseTx.getHash(),
+            BTC_BLOCK_WITH_RELEASE_HEIGHT,
+            pmt.bitcoinSerialize()
+        );
+        bridgeSupport.save();
+
+        // assert
+        assertReleaseWasNotRegistered(
+            bridgeStorageProvider,
+            federationSupport,
+            logs,
+            coinbaseTx
+        );
     }
 
     @Test

@@ -102,14 +102,14 @@ public final class BridgeUtils {
     public static Wallet getFederationSpendWallet(
         Context btcContext,
         Federation federation,
-        List<UTXO> utxos,
+        RskUTXOProvider utxoProvider,
         boolean isFlyoverCompatible,
         BridgeStorageProvider storageProvider
     ) {
         return getFederationsSpendWallet(
             btcContext,
             Collections.singletonList(federation),
-            utxos,
+            utxoProvider,
             isFlyoverCompatible,
             storageProvider
         );
@@ -118,7 +118,7 @@ public final class BridgeUtils {
     public static Wallet getFederationsSpendWallet(
         Context btcContext,
         List<Federation> federations,
-        List<UTXO> utxos,
+        RskUTXOProvider utxoProvider,
         boolean isFlyoverCompatible,
         BridgeStorageProvider storageProvider
     ) {
@@ -129,7 +129,6 @@ public final class BridgeUtils {
             wallet = new BridgeBtcWallet(btcContext, federations);
         }
 
-        RskUTXOProvider utxoProvider = new RskUTXOProvider(btcContext.getParams(), utxos);
         wallet.setUTXOProvider(utxoProvider);
 
         federations.forEach(federation ->
@@ -757,8 +756,11 @@ public final class BridgeUtils {
         int outputIndex = 0;
         int segwitCompatibleScriptSigSize = 36;
         Script segwitCompatibleScriptSig = new Script(new byte[segwitCompatibleScriptSigSize]);
+        Script federationRedeemScript = federation.getRedeemScript();
+        TransactionWitness witness = BitcoinUtils.createBaseWitnessThatSpendsFromErpRedeemScript(federationRedeemScript);
         for (int i = 0; i < inputsCount; i++) {
             tx.addInput(prevTxHash, outputIndex, segwitCompatibleScriptSig);
+            tx.setWitness(i, witness);
         }
         // add representative outputs to simulate calculation
         for (int i = 0; i < outputsCount; i++) {
@@ -770,22 +772,27 @@ public final class BridgeUtils {
 
     public static int estimateUnsignedSegwitTxVSize(BtcTransaction tx, Federation federation) {
         int txWeight = estimateUnsignedSegwitTxWeight(tx, federation);
-        return txWeight / 4;
+        // As described in BIP141, virtual size is ceil(weight / 4)
+        return (txWeight + 3) / 4;
     }
 
     private static int estimateUnsignedSegwitTxWeight(BtcTransaction tx, Federation federation) {
-        int inputsCount = tx.getInputs().size();
-        int signingSizePerInput = estimateSigningSizePerInput(federation);
-        int witnessData = inputsCount * signingSizePerInput;
+        int numberOfSignaturesRequired = federation.getNumberOfSignaturesRequired();
+
+        int witnessData = 0;
+        for (int inputIndex = 0; inputIndex < tx.getInputs().size(); inputIndex++) {
+            Script redeemScript = BitcoinUtils.extractRedeemScriptFromInput(tx, inputIndex).orElseThrow();
+            witnessData += estimateSigningSizePerInput(numberOfSignaturesRequired, redeemScript);
+        }
 
         int baseSize = BitcoinUtils.getTransactionWithoutWitness(tx).bitcoinSerialize().length;
-        int totalSize = baseSize + witnessData;
+        int segwitMarkerAndFlagSize = 2;
+        int totalSize = baseSize + segwitMarkerAndFlagSize + witnessData;
         // As described in BIP141
         return totalSize + (3 * baseSize);
     }
 
-    private static int estimateSigningSizePerInput(Federation federation) {
-        int numberOfSignaturesRequired = federation.getNumberOfSignaturesRequired();
+    private static int estimateSigningSizePerInput(int numberOfSignaturesRequired, Script redeemScript) {
         // the following stack will be pushed in each input:
         // [stack item count]
         // [OP_0]
@@ -809,7 +816,7 @@ public final class BridgeUtils {
 
         int opNotifSize = 1; // empty element = single 0x00 length prefix
 
-        int redeemScriptLength = federation.getRedeemScript().getProgram().length;
+        int redeemScriptLength = redeemScript.getProgram().length;
         int redeemScriptPushPrefixSize = new VarInt(redeemScriptLength).getSizeInBytes();
         int redeemScriptPushSize = redeemScriptPushPrefixSize + redeemScriptLength;
 

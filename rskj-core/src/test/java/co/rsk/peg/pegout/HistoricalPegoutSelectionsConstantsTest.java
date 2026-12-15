@@ -95,7 +95,7 @@ class HistoricalPegoutSelectionsConstantsTest {
     void datasets_haveExpectedSizes() {
         // Guards the consensus-critical datasets against accidental additions/removals.
         assertEquals(17, HistoricalPegoutSelectionsMainNetConstants.getInstance().selections.size());
-        assertEquals(53, HistoricalPegoutSelectionsTestNetConstants.getInstance().selections.size());
+        assertEquals(57, HistoricalPegoutSelectionsTestNetConstants.getInstance().selections.size());
     }
 
     @Test
@@ -106,7 +106,7 @@ class HistoricalPegoutSelectionsConstantsTest {
 
     @Test
     void testnetDataset_matchesPinnedDigest() {
-        assertEquals("1121533b823aeb59483536040683d6b189d32278ec9d45ca5673cda3e1935e1c",
+        assertEquals("abc5fceca2e2a3060da2272270341353d0128c992f3310f3c882391a9321869f",
             digestOf(HistoricalPegoutSelectionsTestNetConstants.getInstance()));
     }
 
