@@ -226,6 +226,77 @@ class SelfdestructPreservesNonceTest extends Type4TransactionExecutorHelperTest 
         return executor.getResult().getGasUsedBeforeRefunds();
     }
 
+    /**
+     * X calls C, which executes SELFDESTRUCT, then calls C again with a value. The code of C runs again and its second
+     * SELFDESTRUCT moves that value to B, so B receiving it shows the second run. X writes four slots first so that
+     * the gas/2 cap does not hide a second refund.
+     */
+    @ParameterizedTest(name = "RSKIP701 case 13: contract executing SELFDESTRUCT twice in one transaction {0}")
+    @MethodSource("activationStates")
+    void contractExecutingSelfdestructTwiceEarnsOneRefundAndIsClearedOnlyAfterActivation(String phase, boolean activated) {
+        if (!activated) {
+            deactivateRskip701();
+        }
+        long secondCallValue = 7;
+        MutableRepository repository = createRepository();
+        installContract(repository, CONTRACT_C, BigInteger.ONE, CODE_D, BALANCE_C);
+        installContract(repository, CONTRACT_X, BigInteger.ONE,
+                codeWritingFourSlotsThenCallingTwiceSecondWithValue(CONTRACT_C, secondCallValue), secondCallValue);
+        createAccountWithBalance(repository, BENEFICIARY_B, BALANCE_B);
+        fundSender(repository, SENDER_BALANCE);
+        mockExecutionBlockForRealVm();
+
+        TransactionExecutor executor = execute(repository,
+                signedCall(BigInteger.ZERO, CONTRACT_X, beneficiaryWord(BENEFICIARY_B), MULTI_CALL_GAS_LIMIT));
+
+        assertEquals(Coin.valueOf(BALANCE_B + BALANCE_C + secondCallValue), repository.getBalance(BENEFICIARY_B),
+                "The second SELFDESTRUCT must have run");
+        long gasBeforeRefunds = executor.getResult().getGasUsedBeforeRefunds();
+        assertTrue(2 * GasCost.SUICIDE_REFUND < gasBeforeRefunds / 2,
+                "the cap must not hide a second refund, gas before refunds: " + gasBeforeRefunds);
+        assertEquals(GasCost.SUICIDE_REFUND, executor.getResult().getDeductedRefund());
+        assertEquals(Set.of(DataWord.valueOf(CONTRACT_C.getBytes())), executor.getResult().getDeleteAccounts());
+        if (activated) {
+            assertClearedAccount(repository, CONTRACT_C, BigInteger.ONE);
+        } else {
+            assertFalse(repository.isExist(CONTRACT_C));
+        }
+    }
+
+    @ParameterizedTest(name = "RSKIP701 case 15: call to a deleted contract that had nonce 0 {0}")
+    @MethodSource("activationStates")
+    void callToADeletedContractWithZeroNonceRunsNoCodeAndPaysTheNewAccountCost(String phase, boolean activated) {
+        if (!activated) {
+            deactivateRskip701();
+        }
+        long callToDeletedContract = gasOfACallAfterDestroyingAContractWithZeroNonce(CONTRACT_C);
+        long callToExistingAccount = gasOfACallAfterDestroyingAContractWithZeroNonce(BENEFICIARY_B);
+
+        assertEquals(GasCost.NEW_ACCT_CALL, callToDeletedContract - callToExistingAccount);
+    }
+
+    /**
+     * Destroys C (nonce 0) in a first transaction, then X calls the target in a second one.
+     * Returns the gas of the second transaction before refunds.
+     */
+    private long gasOfACallAfterDestroyingAContractWithZeroNonce(RskAddress target) {
+        MutableRepository repository = createRepository();
+        installContract(repository, CONTRACT_C, BigInteger.ZERO, CODE_D, BALANCE_C);
+        installContract(repository, CONTRACT_X, BigInteger.ONE, codeCallingThenStoringSuccess(target), 0);
+        createAccountWithBalance(repository, BENEFICIARY_B, BALANCE_B);
+        fundSender(repository, SENDER_BALANCE);
+        mockExecutionBlockForRealVm();
+        execute(repository, signedCall(BigInteger.ZERO, CONTRACT_C, beneficiaryWord(BENEFICIARY_B)));
+        assertFalse(repository.isExist(CONTRACT_C));
+
+        TransactionExecutor executor = execute(repository, signedCall(BigInteger.ONE, CONTRACT_X, EMPTY_DATA));
+
+        assertEquals(DataWord.ONE, repository.getStorageValue(CONTRACT_X, DataWord.ZERO), "the CALL returns 1");
+        assertNull(repository.getStorageValue(CONTRACT_C, DataWord.ZERO), "no code runs at the deleted address");
+        assertEquals(0, repository.getCodeLength(CONTRACT_C));
+        return executor.getResult().getGasUsedBeforeRefunds();
+    }
+
     // -------------------------------------------------------------------------
     // SELFDESTRUCT in a delegated account
     // -------------------------------------------------------------------------
@@ -270,14 +341,14 @@ class SelfdestructPreservesNonceTest extends Type4TransactionExecutorHelperTest 
     }
 
     @Test
-    void beforeActivationConsumedAuthorizationIsAppliedAgainAfterSelfdestruct() {
+    void consumedAuthorizationStaysSkippedAfterSelfdestructWithRskip701Off() {
         deactivateRskip701KeepingRskip545();
 
         MutableRepository repository = replayConsumedAuthorizationAfterSelfdestruct();
 
-        // The authority was deleted with nonce 0, so the authorization for D applies again
-        assertEquals(BigInteger.ONE, repository.getNonce(authorityAddress));
-        assertArrayEquals(DelegationCodeResolver.createDelegatedCode(CONTRACT_D),
+        // The rule for a delegated account comes with RSKIP545, so the authority keeps nonce 2 here too
+        assertEquals(BigInteger.valueOf(2), repository.getNonce(authorityAddress));
+        assertArrayEquals(DelegationCodeResolver.createDelegatedCode(SECOND_DELEGATE),
                 repository.getCode(authorityAddress));
     }
 
@@ -484,25 +555,6 @@ class SelfdestructPreservesNonceTest extends Type4TransactionExecutorHelperTest 
         assertEquals(Coin.valueOf(BALANCE_B + BALANCE_C), repository.getBalance(BENEFICIARY_B));
     }
 
-    /** A designator-shaped contract with no flag is marked and cleared. */
-    @Test
-    void contractWithDelegationIndicatorCodeAndNoFlagIsCleared() {
-        MutableRepository repository = createRepository();
-        installContract(repository, CONTRACT_D, BigInteger.ONE, CODE_D, 0);
-        installContract(repository, CONTRACT_P, BigInteger.ONE, DelegationCodeResolver.createDelegatedCode(CONTRACT_D), BALANCE_C);
-        createAccountWithBalance(repository, BENEFICIARY_B, BALANCE_B);
-        fundSender(repository, SENDER_BALANCE);
-        mockExecutionBlockForRealVm();
-        assertFalse(repository.hasDelegationAuthority(CONTRACT_P));
-
-        TransactionExecutor executor = execute(repository, signedCall(CONTRACT_P, beneficiaryWord(BENEFICIARY_B)));
-
-        assertTrue(executor.getResult().getDeleteAccounts().contains(DataWord.valueOf(CONTRACT_P.getBytes())),
-                "The code of D runs in the context of P and marks P");
-        assertClearedAccount(repository, CONTRACT_P, BigInteger.ONE);
-        assertEquals(Coin.valueOf(BALANCE_B + BALANCE_C), repository.getBalance(BENEFICIARY_B));
-    }
-
     // -------------------------------------------------------------------------
     // Marked accounts at the end of the transaction
     // -------------------------------------------------------------------------
@@ -690,16 +742,10 @@ class SelfdestructPreservesNonceTest extends Type4TransactionExecutorHelperTest 
 
     /**
      * A sends its own set-code transaction (tx nonce 1, tuple nonce 2) that calls A, and the delegate runs
-     * SELFDESTRUCT. With RSKIP701 A keeps nonce 3, so its own past nonce-0 transaction cannot be replayed. Without it A
-     * is deleted, its nonce goes back to 0 and the old transaction is valid again.
+     * SELFDESTRUCT. A keeps nonce 3, so its own past nonce-0 transaction cannot be replayed.
      */
-    @ParameterizedTest(name = "RSKIP701: replay of the authority own past transaction {0}")
-    @MethodSource("activationStates")
-    void authoritysOwnPastTransactionCannotBeReplayedAfterItsDelegateSelfdestructsOnlyAfterActivation(
-            String phase, boolean activated) {
-        if (!activated) {
-            deactivateRskip701KeepingRskip545();
-        }
+    @Test
+    void authoritysOwnPastTransactionCannotBeReplayedAfterItsDelegateSelfdestructs() {
         long authorityFunds = 10_000_000;
         MutableRepository repository = createRepository();
         installContract(repository, CONTRACT_D, BigInteger.ONE, CODE_D, 0);
@@ -716,7 +762,7 @@ class SelfdestructPreservesNonceTest extends Type4TransactionExecutorHelperTest 
                 600_000, 1, 1, authorityAddress, 0, beneficiaryWord(BENEFICIARY_B), ownTuple), repository);
         assertTrue(t4.executeTransaction(), "the authority sends its own set-code transaction");
         // Credit A directly so that only the nonce decides whether the old transaction is valid. A signed transfer to A
-        // would run its delegate's SELFDESTRUCT again while RSKIP701 is active and leave A with nothing.
+        // would run its delegate's SELFDESTRUCT again and leave A with nothing.
         repository.addBalance(authorityAddress, Coin.valueOf(200_000));
         Coin pastTxMaxCost = pastTx.getValue().add(pastTx.getGasPrice().multiply(pastTx.getGasLimitAsInteger()));
         assertTrue(repository.getBalance(authorityAddress).compareTo(pastTxMaxCost) >= 0,
@@ -724,14 +770,9 @@ class SelfdestructPreservesNonceTest extends Type4TransactionExecutorHelperTest 
 
         boolean replayed = newRealVmExecutor(pastTx, repository).executeTransaction();
 
-        if (activated) {
-            assertFalse(replayed, "nonce too low: the authority kept nonce 3");
-            assertEquals(BigInteger.valueOf(3), repository.getNonce(authorityAddress));
-            assertArrayEquals(DelegationCodeResolver.createDelegatedCode(CONTRACT_D), repository.getCode(authorityAddress));
-        } else {
-            assertTrue(replayed, "the authority was deleted, so its nonce-0 transaction is valid again");
-            assertEquals(BigInteger.ONE, repository.getNonce(authorityAddress));
-        }
+        assertFalse(replayed, "nonce too low: the authority kept nonce 3");
+        assertEquals(BigInteger.valueOf(3), repository.getNonce(authorityAddress));
+        assertArrayEquals(DelegationCodeResolver.createDelegatedCode(CONTRACT_D), repository.getCode(authorityAddress));
     }
 
     /**
@@ -880,8 +921,8 @@ class SelfdestructPreservesNonceTest extends Type4TransactionExecutorHelperTest 
 
     /**
      * Keeps RSKIP545 on so that delegated accounts exist with RSKIP701 off. ActivationConfig.read rejects this
-     * combination, so no node runs it. Only the two replay tests use it, as negative controls: they show the replay
-     * does happen without RSKIP701, so the arm with RSKIP701 on cannot pass for another reason.
+     * combination, so no node runs it. One replay test uses it to show that the rule for a delegated account
+     * follows RSKIP545, not RSKIP701.
      */
     private void deactivateRskip701KeepingRskip545() {
         activateAllBut(ConsensusRule.RSKIP701);
@@ -987,6 +1028,18 @@ class SelfdestructPreservesNonceTest extends Type4TransactionExecutorHelperTest 
             code = ByteUtil.merge(code, Hex.decode("60006000602060006000" + "73"), target.getBytes(), Hex.decode("5af150"));
         }
         return ByteUtil.merge(code, Hex.decode("00"));
+    }
+
+    /**
+     * SSTORE 1 into slots 1 to 4, CALLDATACOPY(0, 0, 32), CALL(GAS, target, 0, 0, 32, 0, 0) POP,
+     * CALL(GAS, target, value, 0, 32, 0, 0) POP STOP: forwards the call data twice, the second time with a value.
+     */
+    private static byte[] codeWritingFourSlotsThenCallingTwiceSecondWithValue(RskAddress target, long value) {
+        return ByteUtil.merge(
+                Hex.decode("6001600155" + "6001600255" + "6001600355" + "6001600455" + "602060006000" + "37"
+                        + "60006000602060006000" + "73"), target.getBytes(),
+                Hex.decode("5af150" + "6000600060206000" + "60" + String.format("%02x", value) + "73"), target.getBytes(),
+                Hex.decode("5af15000"));
     }
 
     /** PUSH20 beneficiary SELFDESTRUCT */

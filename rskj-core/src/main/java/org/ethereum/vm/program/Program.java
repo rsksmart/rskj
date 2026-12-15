@@ -417,8 +417,8 @@ public class Program {
         RskAddress owner = getOwnerRskAddress();
         Coin balance = getStorage().getBalance(owner);
         RskAddress obtainer = new RskAddress(obtainerAddress);
-        // RSKIP701: a delegated account only moves its balance; it is never marked for deletion
-        boolean accountSurvivesSelfdestruct = getActivations().isActive(ConsensusRule.RSKIP701)
+        // RSKIP545: a delegated account only moves its balance; it is never marked for deletion
+        boolean accountSurvivesSelfdestruct = getActivations().isActive(ConsensusRule.RSKIP545)
                 && getStorage().isActiveDelegatedEOA(owner);
 
         if (!balance.equals(Coin.ZERO)) {
