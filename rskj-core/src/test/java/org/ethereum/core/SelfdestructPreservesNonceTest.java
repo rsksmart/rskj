@@ -141,7 +141,7 @@ class SelfdestructPreservesNonceTest extends Type4TransactionExecutorHelperTest 
         assertEquals(Coin.valueOf(BALANCE_B + BALANCE_C), repository.getBalance(BENEFICIARY_B));
     }
 
-    @ParameterizedTest(name = "RSKIP701: contract naming itself as beneficiary {0}")
+    @ParameterizedTest(name = "RSKIP701 case 12: contract naming itself as beneficiary {0}")
     @MethodSource("activationStates")
     void contractWithNonZeroNonceNamingItselfBurnsItsBalanceAndIsClearedOnlyAfterActivation(String phase, boolean activated) {
         if (!activated) {
@@ -392,14 +392,14 @@ class SelfdestructPreservesNonceTest extends Type4TransactionExecutorHelperTest 
         assertFalse(executor.getResult().getDeleteAccounts().contains(DataWord.valueOf(authorityAddress.getBytes())));
     }
 
-    /** RSKIP701 case 4: both opcodes run D's SELFDESTRUCT in the context of A, via the same owner address path. */
+    /** RSKIP545: both opcodes run D's SELFDESTRUCT in the context of A, via the same owner address path. */
     static Stream<Arguments> codeSharingCallOpcodes() {
         return Stream.of(
                 Arguments.of("DELEGATECALL", OP_DELEGATECALL),
                 Arguments.of("CALLCODE", OP_CALLCODE));
     }
 
-    @ParameterizedTest(name = "RSKIP701 case 4: delegated account reached through {0} only moves its balance")
+    @ParameterizedTest(name = "RSKIP545: delegated account reached through {0} only moves its balance")
     @MethodSource("codeSharingCallOpcodes")
     void delegatedAccountReachedThroughCodeSharingCallOnlyMovesItsBalance(String opcodeName, byte opcode) {
         MutableRepository repository = createRepository();
@@ -476,7 +476,7 @@ class SelfdestructPreservesNonceTest extends Type4TransactionExecutorHelperTest 
         assertTrue(delegatedArm.isActiveDelegatedEOA(authorityAddress));
     }
 
-    @ParameterizedTest(name = "RSKIP701 case 12: balance received after marking {0}")
+    @ParameterizedTest(name = "RSKIP701 case 10: balance received after marking {0}")
     @MethodSource("activationStates")
     void balanceReceivedAfterMarkingIsRemovedWithTheRestOnlyAfterActivation(String phase, boolean activated) {
         if (!activated) {
@@ -502,7 +502,7 @@ class SelfdestructPreservesNonceTest extends Type4TransactionExecutorHelperTest 
         assertFalse(repository.isExist(CONTRACT_Y));
     }
 
-    @ParameterizedTest(name = "RSKIP701 case 11: contract raising its nonce before SELFDESTRUCT {0}")
+    @ParameterizedTest(name = "RSKIP701 case 9: contract raising its nonce before SELFDESTRUCT {0}")
     @MethodSource("activationStates")
     void contractRaisingItsNonceBeforeSelfdestructIsClearedWithTheRaisedNonceOnlyAfterActivation(String phase, boolean activated) {
         if (!activated) {
