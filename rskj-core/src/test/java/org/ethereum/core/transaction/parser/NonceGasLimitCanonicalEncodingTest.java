@@ -17,12 +17,15 @@
  */
 package org.ethereum.core.transaction.parser;
 
+import co.rsk.core.Coin;
 import co.rsk.crypto.Keccak256;
+import org.bouncycastle.util.encoders.Hex;
 import org.ethereum.core.BlockTxSignatureCache;
 import org.ethereum.core.CallTransaction;
 import org.ethereum.core.ReceivedTxSignatureCache;
 import org.ethereum.core.Rskip545TestSupport;
 import org.ethereum.core.Transaction;
+import org.ethereum.core.TransactionTypePrefix;
 import org.ethereum.core.transaction.SetCodeAuthorization;
 import org.ethereum.core.transaction.TransactionType;
 import org.ethereum.core.transaction.parser.util.AuthorizationListCodec;
@@ -33,6 +36,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import javax.annotation.Nullable;
 import java.math.BigInteger;
@@ -136,6 +140,24 @@ class NonceGasLimitCanonicalEncodingTest {
         assertArrayEquals(canonicalRaw, zeroByteTx.getEncoded());
         assertEquals(new Keccak256(HashUtil.keccak256(canonicalRaw)), zeroByteTx.getHash());
         assertEquals(signed.getSender(), zeroByteTx.getSender());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"0000", "0001"})
+    void legacyNonceWithLeadingZeros_keepsItsBytesHashAndSender(String nonceHex) {
+        byte[] paddedNonce = Hex.decode(nonceHex);
+        Transaction signed = new Transaction(paddedNonce, Coin.valueOf(1), new byte[]{0x52, 0x08},
+                DEFAULT_RECEIVER, Coin.ZERO, new byte[0], REGTEST_CHAIN_ID, false,
+                TransactionTypePrefix.legacy(), null, null, null, null);
+        signed.sign(PRIVATE_KEY);
+        byte[] wire = signed.getEncoded();
+
+        Transaction parsed = Transaction.fromRaw(wire);
+
+        assertArrayEquals(paddedNonce, parsed.getNonce());
+        assertArrayEquals(wire, parsed.getEncoded());
+        assertEquals(new Keccak256(HashUtil.keccak256(wire)), parsed.getHash());
+        assertEquals(signed.getSender(), parsed.getSender());
     }
 
     @Test
