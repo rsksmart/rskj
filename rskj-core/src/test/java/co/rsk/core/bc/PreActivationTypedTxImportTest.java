@@ -65,7 +65,8 @@ class PreActivationTypedTxImportTest {
     @ParameterizedTest(name = "{0}, parallel={1}")
     @MethodSource("typedTxsAndExecutionPaths")
     void typedTx_beforeRskip546_interruptsBlock(TransactionType type, boolean parallel) {
-        World world = newWorld(ACTIVE, ACTIVE, INACTIVE, parallel);
+        // RSKIP-545 cannot activate before RSKIP-546, so it stays inactive with RSKIP-546
+        World world = newWorld(ACTIVE, INACTIVE, INACTIVE, parallel);
 
         assertEquals(BlockResult.INTERRUPTED_EXECUTION_BLOCK_RESULT, executeAsValidation(world, type));
     }
@@ -131,10 +132,10 @@ class PreActivationTypedTxImportTest {
                 Arguments.of(TransactionType.TYPE_1, INACTIVE, INACTIVE, INACTIVE),
                 Arguments.of(TransactionType.TYPE_2, INACTIVE, INACTIVE, INACTIVE),
                 Arguments.of(TransactionType.TYPE_4, INACTIVE, INACTIVE, INACTIVE),
-                // RSKIP-543 and RSKIP-545 active: only the RSKIP-546 gate rejects the typed tx
-                Arguments.of(TransactionType.TYPE_1, ACTIVE, ACTIVE, INACTIVE),
-                Arguments.of(TransactionType.TYPE_2, ACTIVE, ACTIVE, INACTIVE),
-                Arguments.of(TransactionType.TYPE_4, ACTIVE, ACTIVE, INACTIVE),
+                // RSKIP-543 active, RSKIP-546 inactive: RSKIP-545 cannot activate before RSKIP-546
+                Arguments.of(TransactionType.TYPE_1, ACTIVE, INACTIVE, INACTIVE),
+                Arguments.of(TransactionType.TYPE_2, ACTIVE, INACTIVE, INACTIVE),
+                Arguments.of(TransactionType.TYPE_4, ACTIVE, INACTIVE, INACTIVE),
                 // RSKIP-543 and RSKIP-546 active: only the RSKIP-545 gate rejects the type-4 tx
                 Arguments.of(TransactionType.TYPE_4, ACTIVE, INACTIVE, ACTIVE));
     }
