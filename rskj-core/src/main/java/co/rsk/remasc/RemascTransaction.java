@@ -17,17 +17,17 @@
  */
 package co.rsk.remasc;
 
+import co.rsk.core.Coin;
 import co.rsk.core.RskAddress;
 import co.rsk.util.HexUtils;
 import org.ethereum.config.Constants;
 import org.ethereum.config.blockchain.upgrades.ActivationConfig;
-import co.rsk.core.Coin;
 import org.ethereum.core.SignatureCache;
-import org.ethereum.crypto.ECKey;
-import org.ethereum.crypto.signature.ECDSASignature;
 import org.ethereum.core.Transaction;
 import org.ethereum.core.transaction.parser.ParsedType0Transaction;
 import org.ethereum.core.transaction.parser.RawTransactionEnvelopeParser;
+import org.ethereum.crypto.ECKey;
+import org.ethereum.crypto.signature.ECDSASignature;
 import org.ethereum.util.ByteUtil;
 import org.ethereum.vm.PrecompiledContracts;
 
@@ -42,8 +42,6 @@ import java.util.Optional;
  * {@link #tryParse(byte[])}, which decodes the Remasc slot of an incoming block and enforces every
  * Remasc rule, and {@link #RemascTransaction(long)}, which the miner uses to build the one for the
  * block it is mining.
- *
- * @author Oscar Guindzberg
  */
 public class RemascTransaction extends Transaction {
     private static final byte[] ZERO_BYTE_ARRAY = new byte[]{0};
@@ -125,7 +123,10 @@ public class RemascTransaction extends Transaction {
     }
 
     @Override
-    public long transactionCost(Constants constants, ActivationConfig.ForBlock activations, SignatureCache signatureCache) {
+    public long transactionCost(
+            Constants constants,
+            ActivationConfig.ForBlock activations,
+            SignatureCache signatureCache) {
         // RemascTransaction does not pay any fees
         return 0;
     }

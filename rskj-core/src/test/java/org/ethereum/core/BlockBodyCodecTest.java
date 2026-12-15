@@ -89,7 +89,6 @@ class BlockBodyCodecTest {
                 () -> BlockBodyCodec.decodeTransactions(RLP.decodeList(RLP.encodeList(emptyGasLimit))));
     }
 
-
     @Test
     void decodeTransactions_typedTxAtLastPosition_isNotTreatedAsRemasc() {
         byte[] encoded = BlockBodyCodec.encodeTransaction(buildSignedType1());
@@ -113,14 +112,12 @@ class BlockBodyCodecTest {
                 "A typed envelope must never become the Remasc transaction");
     }
 
-
     @Test
     void decodeTransactions_emptyList_returnsNoTransactions() {
         RLPList txList = RLP.decodeList(RLP.encodeList());
 
         assertEquals(0, BlockBodyCodec.decodeTransactions(txList).size());
     }
-
 
     @Test
     void decodeTransactions_remascShapedTxBeforeTheLastPosition_isNotConverted() {
@@ -171,7 +168,6 @@ class BlockBodyCodecTest {
                 Arguments.of("not an RLP list", Hex.decode("83616263")));
     }
 
-
     @Test
     void decodeTransactions_fullBodyWithRemascLast_roundTripsUnchanged() {
         List<Transaction> original = List.of(buildSignedLegacy(), buildSignedType1(), new RemascTransaction(1));
@@ -200,7 +196,6 @@ class BlockBodyCodecTest {
         assertInstanceOf(RemascTransaction.class, decoded.get(0));
         assertArrayEquals(Hex.decode("0001"), decoded.get(0).getNonce());
     }
-
 
     @Test
     void decodeTransactions_ordinaryLegacyTxAtLastPosition_isNotTreatedAsRemasc() {

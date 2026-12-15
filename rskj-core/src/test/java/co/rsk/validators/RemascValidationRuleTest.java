@@ -125,7 +125,6 @@ class RemascValidationRuleTest {
         Assertions.assertTrue(rule.isValid(b));
     }
 
-
     @ParameterizedTest(name = "{0}")
     @MethodSource("typedRemascShapedEnvelopes")
     void typedRemascShapedLastTx_decodedFromTheWire_makesTheBlockInvalid(String label, byte[] typedEnvelope) {

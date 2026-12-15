@@ -144,7 +144,6 @@ class RemascTransactionTryParseTest {
         assertTrue(ex.getMessage().contains("gasLimit must not be empty"));
     }
 
-
     @Test
     void validatedRemasc_cannotBeSignedWithAPrivateKey() {
         RemascTransaction remascTx = RemascTransaction.tryParse(new RemascTransaction(1).getEncoded()).orElseThrow();

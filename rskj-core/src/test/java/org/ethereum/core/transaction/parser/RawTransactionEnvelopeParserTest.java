@@ -550,7 +550,6 @@ class RawTransactionEnvelopeParserTest {
         for (int i = 0; i < 32; i++) PRIVATE_KEY[i] = (byte) (i + 1);
     }
 
-
     private static byte[] rlpListPayload(byte[] rlpList) {
         int firstByte = rlpList[0] & 0xFF;
         int headerLength = firstByte <= 0xF7 ? 1 : 1 + (firstByte - 0xF7);

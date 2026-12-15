@@ -130,7 +130,6 @@ public final class Rskip546TestSupport {
         return Transaction.fromRaw(buildRawType2Bytes(fields));
     }
 
-
     public static byte[] unsignedRemascShapedType1Bytes() {
         byte[] empty = RLP.encodeElement(null);
         return buildRawType1Bytes(
