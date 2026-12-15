@@ -125,12 +125,45 @@ class Rskip545DelegationStateEndToEndTest {
         assertFalse(after.hasDelegationAuthority(lookalike));
     }
 
+    @Test
+    void lookalikeDeployedBeforeRskip544_keepsRunningItsOwnCodeOnceRskip545Activates() {
+        // RSKIP-544 from block 3, RSKIP-545 from block 5: the order the upgrades follow on a live network.
+        World world = newWorld(3, 5);
+        Account sponsor = world.getAccountByName("sponsor");
+
+        RskAddress counter = deploy(world, sponsor, 0, COUNTER_RUNTIME);
+        byte[] designator = DelegationCodeResolver.createDelegatedCode(counter);
+        RskAddress lookalike = deploy(world, sponsor, 1, designator);
+        assertEquals(2, world.getBlockChain().getBestBlock().getNumber(), "the lookalike must be created before RSKIP-544");
+
+        Transaction lateCreate = createDeployTx(sponsor, 2, designator);
+        Block lateBlock = connect(world, lateCreate);
+        assertFalse(receipt(world, lateBlock, lateCreate).isSuccessful(), "from block 3 on, RSKIP-544 refuses the same code");
+
+        Transaction callBefore = legacyCall(sponsor, 3, lookalike);
+        Block blockBefore = connect(world, callBefore);
+        assertEquals(4, blockBefore.getNumber());
+        assertFalse(receipt(world, blockBefore, callBefore).isSuccessful(), "before RSKIP-545 the lookalike runs its own code and halts on 0xEF");
+
+        Transaction callAfter = legacyCall(sponsor, 4, lookalike);
+        Block blockAfter = connect(world, callAfter);
+        assertEquals(5, blockAfter.getNumber());
+        assertFalse(receipt(world, blockAfter, callAfter).isSuccessful(),
+                "once RSKIP-545 is active the lookalike must still run its own code, not the counter it points to");
+
+        RepositorySnapshot after = snapshotAtBest(world);
+        assertArrayEquals(designator, after.getCode(lookalike));
+        assertFalse(after.hasDelegationAuthority(lookalike));
+        assertNotEquals(DataWord.ONE, after.getStorageValue(lookalike, DataWord.ZERO),
+                "the counter code must not have run in the lookalike's storage");
+    }
+
     private static byte[] extcodehashProbeRuntime(RskAddress target) {
         // PUSH20 target, EXTCODEHASH, PUSH1 0, SSTORE, STOP
         return ByteUtil.merge(new byte[]{0x73}, target.getBytes(), Hex.decode("3f60005500"));
     }
 
-    private static RskAddress deploy(World world, Account sender, long nonce, byte[] runtime) {
+    private static Transaction createDeployTx(Account sender, long nonce, byte[] runtime) {
         Transaction create = Transaction.builder()
                 .nonce(BigInteger.valueOf(nonce))
                 .gasPrice(BigInteger.ONE)
@@ -140,7 +173,11 @@ class Rskip545DelegationStateEndToEndTest {
                 .data(initCodeReturning(runtime))
                 .build();
         create.sign(sender.getEcKey().getPrivKeyBytes());
-        connect(world, create);
+        return create;
+    }
+
+    private static RskAddress deploy(World world, Account sender, long nonce, byte[] runtime) {
+        connect(world, createDeployTx(sender, nonce, runtime));
         RskAddress address = new RskAddress(HashUtil.calcNewAddr(sender.getAddress().getBytes(), BigInteger.valueOf(nonce).toByteArray()));
         assertArrayEquals(runtime, snapshotAtBest(world).getCode(address), "deployment must store the runtime code");
         return address;
@@ -189,10 +226,14 @@ class Rskip545DelegationStateEndToEndTest {
     }
 
     private static World newWorld(long rskip544Activation) {
+        return newWorld(rskip544Activation, 0);
+    }
+
+    private static World newWorld(long rskip544Activation, long aaActivation) {
         TestSystemProperties config = new TestSystemProperties(rawConfig -> rawConfig
-                .withValue("blockchain.config.consensusRules.rskip543", ConfigValueFactory.fromAnyRef(0))
-                .withValue("blockchain.config.consensusRules.rskip546", ConfigValueFactory.fromAnyRef(0))
-                .withValue("blockchain.config.consensusRules.rskip545", ConfigValueFactory.fromAnyRef(0))
+                .withValue("blockchain.config.consensusRules.rskip543", ConfigValueFactory.fromAnyRef(aaActivation))
+                .withValue("blockchain.config.consensusRules.rskip546", ConfigValueFactory.fromAnyRef(aaActivation))
+                .withValue("blockchain.config.consensusRules.rskip545", ConfigValueFactory.fromAnyRef(aaActivation))
                 .withValue("blockchain.config.consensusRules.rskip544", ConfigValueFactory.fromAnyRef(rskip544Activation)));
         World world = new World(config);
         world.saveAccount("sponsor", new AccountBuilder(world).name("sponsor").balance(Coin.valueOf(1_000_000_000_000L)).build());
