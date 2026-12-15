@@ -129,7 +129,8 @@ public class EthModuleTransactionBase implements EthModuleTransaction {
                 throw RskJsonRpcRequestException.transactionError(result.getErrorMessage());
             }
 
-            return tx.getHash().toJsonString();
+            s = tx.getHash().toJsonString();
+            return s;
         } finally {
             if (LOGGER.isDebugEnabled()) {
                 LOGGER.debug("eth_sendRawTransaction({}): {}", rawData, s);

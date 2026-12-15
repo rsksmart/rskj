@@ -1078,7 +1078,7 @@ class EthModuleTest {
     }
 
     @Test
-    void sendRawTransaction_nodeFaultBeforeRecovery_doesNotRecover() throws SignatureException {
+    void sendRawTransaction_nodeFaultBeforeRecovery_doesNotRecover() {
         Secp256k1Service secp = mock(Secp256k1Service.class);
         TransactionGateway gateway = poolLikeGateway(tx -> {
             throw new IllegalArgumentException("The trie with root 0xabc is missing in this store");
