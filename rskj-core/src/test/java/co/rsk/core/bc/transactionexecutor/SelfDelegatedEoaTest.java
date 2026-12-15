@@ -45,6 +45,7 @@ import static co.rsk.core.bc.transactionexecutor.DelegatedEoaTestSupport.execute
 import static co.rsk.core.bc.transactionexecutor.DelegatedEoaTestSupport.legacyCall;
 import static co.rsk.core.bc.transactionexecutor.DelegatedEoaTestSupport.rskip545Active;
 import static co.rsk.core.bc.transactionexecutor.DelegatedEoaTestSupport.saveCode;
+import static co.rsk.core.bc.transactionexecutor.DelegatedEoaTestSupport.saveDelegation;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
@@ -150,7 +151,7 @@ class SelfDelegatedEoaTest {
     }
 
     private void delegate(Account eoa, Account target) {
-        saveCode(track, eoa, indicatorOf(target));
+        saveDelegation(track, eoa, indicatorOf(target));
     }
 
     private static byte[] indicatorOf(Account target) {

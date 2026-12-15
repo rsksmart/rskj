@@ -52,6 +52,7 @@ import org.ethereum.core.BlockHeader;
 import org.ethereum.core.BlockHeaderV2;
 import org.ethereum.core.BlockTxSignatureCache;
 import org.ethereum.core.Blockchain;
+import org.ethereum.core.DelegationCodeResolver;
 import org.ethereum.core.ReceivedTxSignatureCache;
 import org.ethereum.core.Repository;
 import org.ethereum.core.Transaction;
@@ -1254,7 +1255,6 @@ public class BlockExecutorTest {
         assertReceiptsGasUsedAndStatus(result, 21_000L, 46_000L);
     }
 
-
     @Test
     void typedTransactionBlockReachesSameStateOnBothExecutors() {
         byte chainId = config.getNetworkConstants().getChainId();
@@ -2316,6 +2316,8 @@ public class BlockExecutorTest {
         track.saveCode(
                 authority.getAddress(),
                 org.ethereum.core.DelegationCodeResolver.createDelegatedCode(new RskAddress(new ECKey().getAddress())));
+        track.initializeStorage(authority.getAddress());
+        track.setDelegationAuthority(authority.getAddress());
 
         track.commit();
 
@@ -2351,6 +2353,71 @@ public class BlockExecutorTest {
 
         assertBlockTotals(block, result, 57_500L, Coin.valueOf(57_500L));
         assertReceiptsGasUsedAndStatus(result, 36_500L, 21_000L);
+    }
+
+    @Test
+    void blockWithType4FromSenderHoldingIndicatorShapedCodeWithoutTheFlagMustBeRejected() {
+        doReturn(true).when(activationConfig).isActive(eq(RSKIP144), anyLong());
+
+
+        BlockExecutor executor = buildBlockExecutor(trieStore, true, RSKIP_126_IS_ACTIVE);
+
+        Block block = blockWithType4FromLookalikeSender( config.getNetworkConstants().getChainId(), "rejected");
+
+        BlockResult result = executor.execute(
+                null,
+                0,
+                block,
+                blockchain.getBestBlock().getHeader(),
+                false,
+                false,
+                false);
+
+        Assertions.assertSame(BlockResult.INTERRUPTED_EXECUTION_BLOCK_RESULT, result, "a block carrying a type 4 transaction whose sender holds non-delegated code must be invalid");
+    }
+
+    @Test
+    void miningMustDropTheType4FromSenderHoldingIndicatorShapedCodeWithoutTheFlag() {
+        doReturn(true).when(activationConfig).isActive(eq(RSKIP144), anyLong());
+
+
+        BlockExecutor executor = buildBlockExecutor(trieStore, true, RSKIP_126_IS_ACTIVE);
+
+        Block block = blockWithType4FromLookalikeSender( config.getNetworkConstants().getChainId(), "dropped");
+
+        BlockResult result = executor.executeAndFill(block, blockchain.getBestBlock().getHeader());
+
+        Assertions.assertNotSame(BlockResult.INTERRUPTED_EXECUTION_BLOCK_RESULT, result);
+        Assertions.assertTrue(result.getExecutedTransactions().isEmpty(), "mining must drop the transaction instead of stalling block production");
+    }
+
+    /** A block with one type 4 transaction sent from an account carrying indicator-shaped code and no flag. */
+    private Block blockWithType4FromLookalikeSender(byte chainId, String seed) {
+        Repository track = repository.startTracking();
+        Account authority = createAccount(seed + "LookalikeAuthority", track, Coin.valueOf(1_000_000));
+        Account lookalikeSender = createAccount(seed + "LookalikeSender", track, Coin.valueOf(1_000_000));
+        Account receiver = createAccount(seed + "LookalikeReceiver", track, Coin.ZERO);
+
+        // the code of a contract deployed before RSKIP-544: indicator shaped, and with no way to hold the flag
+        track.saveCode(lookalikeSender.getAddress(), DelegationCodeResolver.createDelegatedCode(new RskAddress(new ECKey().getAddress())));
+        track.initializeStorage(lookalikeSender.getAddress());
+        track.commit();
+
+        Assertions.assertFalse(repository.isActiveDelegatedEOA(lookalikeSender.getAddress()), "the sender must look delegated by its code alone, and not be delegated");
+
+        Block parent = blockchain.getBestBlock();
+        parent.setStateRoot(repository.getRoot());
+
+        Transaction type4Tx = createType4Tx(
+                lookalikeSender,
+                receiver.getAddress(),
+                BigInteger.ZERO,
+                chainId,
+                new RskAddress(new ECKey().getAddress()),
+                BigInteger.ZERO,
+                authority.getEcKey());
+
+        return createParallelTestBlock(parent, Collections.singletonList(type4Tx));
     }
 
     @ParameterizedTest(name = "rskip144={0}")

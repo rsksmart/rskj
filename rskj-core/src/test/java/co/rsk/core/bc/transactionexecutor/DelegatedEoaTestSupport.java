@@ -57,11 +57,17 @@ final class DelegatedEoaTestSupport {
                 .withValue("blockchain.config.consensusRules.rskip545", ConfigValueFactory.fromAnyRef(0)));
     }
 
+
     static void saveCode(Repository track, Account account, byte[] code) {
         track.initializeStorage(account.getAddress());
         track.saveCode(account.getAddress(), code);
     }
 
+
+    static void saveDelegation(Repository track, Account authority, byte[] delegationCode) {
+        saveCode(track, authority, delegationCode);
+        track.setDelegationAuthority(authority.getAddress());
+    }
 
     static TransactionExecutor executeLegacyCall(TestSystemProperties config, Repository track, Account sender, Account receiver) {
         TransactionExecutor executor = execute(config, track, legacyCall(config, sender, receiver, Coin.ZERO));
