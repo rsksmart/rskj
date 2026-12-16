@@ -20,7 +20,9 @@ package co.rsk.rpc.modules.eth;
 import co.rsk.core.Coin;
 import co.rsk.core.RskAddress;
 import org.ethereum.config.blockchain.upgrades.ActivationConfig;
+import org.ethereum.config.blockchain.upgrades.ConsensusRule;
 import org.ethereum.core.Block;
+import org.ethereum.core.DelegationCodeResolver;
 import org.ethereum.core.Repository;
 import org.ethereum.vm.DataWord;
 import org.ethereum.vm.OverrideablePrecompiledContracts;
@@ -67,7 +69,7 @@ public class DefaultStateOverrideApplier implements StateOverrideApplier {
         }
 
         if (accountOverride.getCode() != null) {
-            repository.saveCode(accountOverride.getAddress(), accountOverride.getCode());
+            applyCode(block, repository, accountOverride.getAddress(), accountOverride.getCode());
         }
 
         if (accountOverride.getStateDiff() != null && accountOverride.getState() != null) {
@@ -103,6 +105,20 @@ public class DefaultStateOverrideApplier implements StateOverrideApplier {
             overrideablePrecompiledContracts.addOverride(accountOverride.getAddress(), accountOverride.getMovePrecompileToAddress(), blockActivations);
         }
 
+    }
+
+    // Leave the account as the protocol leaves an account with this code: code written by the
+    // protocol always comes with the storage initialization entry, and a delegation indicator
+    // written after RSKIP-545 also sets the delegation authority flag. Nothing clears the flag.
+    private void applyCode(Block block, Repository repository, RskAddress address, byte[] code) {
+        repository.saveCode(address, code);
+        if (code.length > 0) {
+            repository.initializeStorage(address);
+        }
+        if (DelegationCodeResolver.isDelegatedCode(code)
+                && activationConfig.isActive(ConsensusRule.RSKIP545, block.getNumber())) {
+            repository.setDelegationAuthority(address);
+        }
     }
 
     private boolean containsStateChange(AccountOverride accountOverride) {
