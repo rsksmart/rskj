@@ -479,7 +479,7 @@ public class CallArgumentsParamTest {
     }
 
     @ParameterizedTest(name = "storageKeys {0}")
-    @ValueSource(strings = {"\"0x0000000000000000000000000000000000000000000000000000000000000007\"", "{}", "1"})
+    @ValueSource(strings = {"\"0x0000000000000000000000000000000000000000000000000000000000000007\"", "{}", "1", "true"})
     void testNonArrayStorageKeysIsInvalidParams(String value) throws JsonProcessingException {
         assertInvalidParams("{\"accessList\": [{\"address\": \"0x" + "aa".repeat(20) + "\", \"storageKeys\": " + value + "}]}",
                 "Access list entry storageKeys must be an array at index 0");
