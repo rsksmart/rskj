@@ -1063,6 +1063,15 @@ class EthModuleTest {
     }
 
     @Test
+    void sendRawTransaction_rEqualToCurveOrder_reportsInvalidSignature() {
+        // chainId 33, r = n (secp256k1 order): out of range [1, n - 1]
+        assertSendRawTransactionError("0xf85f80018252089400000000000000000000000000000000000000aa018065"
+                        + "a0fffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141"
+                        + "a0455260f1987677b1c28f3b5ec5271593f01f338c59389e7306d42baa6ac2c389",
+                "Invalid transaction signature");
+    }
+
+    @Test
     void sendRawTransaction_recoveryThrowsInsideAdmission_isNotReportedAsInvalidParams() throws SignatureException {
         // Bouncy Castle throws for an r that is not a curve point (r = n - 1 here); the answer stays as on master
         Secp256k1Service bc = mock(Secp256k1Service.class);
