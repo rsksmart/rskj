@@ -109,23 +109,28 @@ public class EthModuleTransactionBase implements EthModuleTransaction {
     public String sendRawTransaction(HexDataParam rawData) {
         String s = null;
         try {
-            Transaction tx =  new ImmutableTransaction(rawData.getRawDataBytes());
-            if (tx.isLegacyGasLimitEncodedEmpty()) {
-                throw invalidParamError("Missing parameter, gasPrice, gas or value");
+            Transaction tx;
+            try {
+                tx = new ImmutableTransaction(rawData.getRawDataBytes());
+                if (tx.isLegacyGasLimitEncodedEmpty()) {
+                    throw invalidParamError("Missing parameter, gasPrice, gas or value");
+                }
+                tx.checkInvalidChain(constants);
+            } catch (RLPException e) {
+                throw invalidParamError("Invalid input: " + e.getMessage(), e);
+            } catch (IllegalArgumentException | TransactionException e) {
+                throw invalidParamError("Invalid transaction: " + e.getMessage(), e);
             }
-            tx.checkInvalidChain(constants);
 
+            // Outside the parse catch: a pool or state fault is a node fault, not bad input.
             TransactionPoolAddResult result = transactionGateway.receiveTransaction(tx);
 
             if (!result.transactionsWereAdded()) {
                 throw RskJsonRpcRequestException.transactionError(result.getErrorMessage());
             }
 
-            return tx.getHash().toJsonString();
-        } catch (RLPException e) {
-            throw invalidParamError("Invalid input: " + e.getMessage(), e);
-        } catch (IllegalArgumentException | TransactionException e) {
-            throw invalidParamError("Invalid transaction: " + e.getMessage(), e);
+            s = tx.getHash().toJsonString();
+            return s;
         } finally {
             if (LOGGER.isDebugEnabled()) {
                 LOGGER.debug("eth_sendRawTransaction({}): {}", rawData, s);
