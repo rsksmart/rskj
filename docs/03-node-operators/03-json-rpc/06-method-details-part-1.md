@@ -468,7 +468,7 @@ Returns the balance of the account of given address.
 ##### Parameters
 
 1. `DATA`, 20 Bytes - address to check for balance.
-2. `QUANTITY|TAG|MAP` - integer block number, or the string `"latest"`, `"earliest"` or `"pending"`, see the [default block parameter](https://ethereum.org/en/developers/docs/apis/json-rpc/#default-block), or a map containing a block hash string, under the key `"blockHash"` or a string hexadecimal number, under the key `"blockNumber"`.
+2. `QUANTITY|TAG|DATA|MAP` - integer block number, or the string `"latest"`, `"earliest"` or `"pending"`, see the [default block parameter](https://ethereum.org/en/developers/docs/apis/json-rpc/#default-block), or a 32-byte block hash, or a map containing a block hash string, under the key `"blockHash"` or a string hexadecimal number, under the key `"blockNumber"`.
 
 ##### Example Parameters
 
@@ -504,7 +504,7 @@ Returns the value from a storage position at a given address.
 
 1. `DATA`, 20 Bytes - address of the storage.
 2. `QUANTITY` - integer of the position in the storage.
-3. `QUANTITY|TAG|MAP` - integer block number, or the string `"latest"`, `"earliest"` or `"pending"`, see the [default block parameter](https://ethereum.org/en/developers/docs/apis/json-rpc/#default-block), or a map containing a block hash string, under the key `"blockHash"` or a string hexadecimal number, under the key `"blockNumber"`.
+3. `QUANTITY|TAG|DATA|MAP` - integer block number, or the string `"latest"`, `"earliest"` or `"pending"`, see the [default block parameter](https://ethereum.org/en/developers/docs/apis/json-rpc/#default-block), or a 32-byte block hash, or a map containing a block hash string, under the key `"blockHash"` or a string hexadecimal number, under the key `"blockNumber"`.
 
 ##### Returns
 
@@ -579,7 +579,7 @@ Returns the number of transactions _sent_ from an address.
 ##### Parameters
 
 1. `DATA`, 20 Bytes - address.
-2. `QUANTITY|TAG|MAP` - integer block number, or the string `"latest"`, `"earliest"` or `"pending"`, see the [default block parameter](https://ethereum.org/en/developers/docs/apis/json-rpc/#default-block), or a map containing a block hash string, under the key `"blockHash"` or a string hexadecimal number, under the key `"blockNumber"`.
+2. `QUANTITY|TAG|DATA|MAP` - integer block number, or the string `"latest"`, `"earliest"` or `"pending"`, see the [default block parameter](https://ethereum.org/en/developers/docs/apis/json-rpc/#default-block), or a 32-byte block hash, or a map containing a block hash string, under the key `"blockHash"` or a string hexadecimal number, under the key `"blockNumber"`.
 
 ##### Example Parameters
 
@@ -755,7 +755,7 @@ Returns code at a given address.
 ##### Parameters
 
 1. `DATA`, 20 Bytes - address.
-2. `QUANTITY|TAG|MAP` - integer block number, or the string `"latest"`, `"earliest"` or `"pending"`, see the [default block parameter](https://ethereum.org/en/developers/docs/apis/json-rpc/#default-block), or a map containing a block hash string, under the key `"blockHash"` or a string hexadecimal number, under the key `"blockNumber"`.
+2. `QUANTITY|TAG|DATA|MAP` - integer block number, or the string `"latest"`, `"earliest"` or `"pending"`, see the [default block parameter](https://ethereum.org/en/developers/docs/apis/json-rpc/#default-block), or a 32-byte block hash, or a map containing a block hash string, under the key `"blockHash"` or a string hexadecimal number, under the key `"blockNumber"`.
 
 ##### Example Parameters
 
@@ -765,6 +765,8 @@ params: [
   "0x2", // 2
 ];
 ```
+
+Before [CARDAMOM-10.0.0](https://github.com/rsksmart/rskj/releases/tag/CARDAMOM-10.0.0), `eth_getCode` returned `null` for a bare block hash.
 
 ##### Returns
 
@@ -908,6 +910,15 @@ curl -X POST --data '{"jsonrpc":"2.0","method":"eth_sendRawTransaction","params"
 }
 ```
 
+##### Signature errors
+
+The node checks the signature before the chain id, and reports each failure with its own message:
+
+- `-32602` `Invalid transaction signature`: the signature is missing, a component is out of range, or `s` is not in the lower half of the curve order.
+- `-32602` `Invalid chainId: <id>`: the signature is valid, but the chain id does not match the node's network.
+
+Before [CARDAMOM-10.0.0](https://github.com/rsksmart/rskj/releases/tag/CARDAMOM-10.0.0), the node reported `Invalid chainId: <id>` for both failures.
+
 ---
 
 #### eth_call
@@ -920,12 +931,12 @@ Executes a new message call immediately without creating a transaction on the bl
 
 - `from`: `DATA`, 20 Bytes - (optional) The address the transaction is sent from.
 - `to`: `DATA`, 20 Bytes - The address the transaction is directed to.
-- `gas`: `QUANTITY` - (optional) Integer of the gas provided for the transaction execution. eth_call consumes zero gas, but this parameter may be needed by some executions.
+- `gas`: `QUANTITY` - (optional) Integer of the gas provided for the transaction execution. eth_call consumes zero gas, but this parameter may be needed by some executions. If omitted, it defaults to `100000000000000`. The node reads the value as an unsigned integer. It reduces any value above its `rpc.callGasCap` setting, `10000000` by default, to that cap.
 - `gasPrice`: `QUANTITY` - (optional) Integer of the gasPrice used for each paid gas
 - `value`: `QUANTITY` - (optional) Integer of the value sent with this transaction
 - `data|input`: `DATA` - (optional) Hash of the method signature and encoded parameters. For details see [Ethereum Contract ABI in the Solidity documentation](https://solidity.readthedocs.io/en/latest/abi-spec.html)
 
-2. `QUANTITY|TAG` - integer block number, or the string `"latest"`, `"earliest"` or `"pending"`, see the [default block parameter](https://ethereum.org/en/developers/docs/apis/json-rpc/#default-block)
+2. `QUANTITY|TAG|DATA|MAP` - integer block number, or the string `"latest"`, `"earliest"` or `"pending"`, see the [default block parameter](https://ethereum.org/en/developers/docs/apis/json-rpc/#default-block), or a 32-byte block hash, or a map containing a block hash string, under the key `"blockHash"` or a string hexadecimal number, under the key `"blockNumber"`. A string of `0x` followed by exactly 64 hex digits is always read as a block hash, never as a block number. The bare block hash is accepted from [CARDAMOM-10.0.0](https://github.com/rsksmart/rskj/releases/tag/CARDAMOM-10.0.0) on.
 
 3. `Object` - From [LOVELL-7.2.0](https://rootstock.io/blog/introducing-rskj-lovell-7-2-0/) release and on, we support the State Override Set. The state override set is an optional address-to-state mapping, used in `eth_call`, where each entry specifies some state to be momentarily overridden prior to executing the call. Each address maps to an object containing the following fields:
 
@@ -1047,6 +1058,22 @@ curl -X POST --data '{"jsonrpc":"2.0","method":"eth_call","params":[{see above}]
    }
 }
 ```
+
+##### Errors
+
+- `-32015`: the execution reverts, or ends with an exception such as a failing native contract call or running out of gas. A revert reports `VM Exception while processing transaction: revert <reason>` or `VM Exception while processing transaction: transaction reverted`. An exception reports `VM Exception while processing transaction: execution failed`.
+- `-32010`: the transaction fails a check that runs before execution, such as gas below its intrinsic cost, or create init code above the [RSKIP-438](https://github.com/rsksmart/RSKIPs/blob/master/IPs/RSKIP438.md) size limit. The message gives the reason, for example `Not enough gas for transaction execution: tx needs: 21000 tx sent: 20000`.
+- `-32602`: the block parameter is malformed.
+
+:::info[Starting with Cardamom 10.0.0]
+
+- A direct call to a native contract that throws returns `-32015` with `execution failed`. Before, it returned an empty result.
+- A transaction that fails a check before execution returns `-32010` with the reason. Before, the node answered `-32603` or `-32015`, or ran the call.
+- A gas value of 2^63 or more is reduced to `rpc.callGasCap`. Before, the node ran the call with that gas, or answered `-32603`.
+- A malformed block parameter returns `-32602` instead of `-32603`.
+
+:::
+
 ---
 
 #### eth_estimateGas
@@ -1117,7 +1144,11 @@ Response on Ethereum:
 
 ##### Parameters
 
-See [eth_call](#eth_call) parameters, expect that all properties are optional. If no gas limit is specified geth uses the block gas limit from the pending block as an upper bound. As a result the returned estimate might not be enough to executed the call/transaction when the amount of gas is higher than the pending block gas limit.
+See [eth_call](#eth_call) parameters, except that all properties are optional. The block parameter is optional too. When it is omitted, the estimate runs against the best block.
+
+The estimate ignores the `gas` property. It always runs with the node's `rpc.gasEstimationCap` setting as its gas limit, `6800000` by default. A transaction that needs more gas than the cap fails the estimate.
+
+The estimate simulates the transaction as it runs once mined, not as a local call. A direct call to a native contract method that accepts only local calls therefore fails the estimate with error `-32015`. When a contract makes that call, the call returns 0 to the contract, and the estimate fails only if the contract then reverts.
 
 ##### Returns
 
@@ -1136,5 +1167,20 @@ curl -X POST --data '{"jsonrpc":"2.0","method":"eth_estimateGas","params":[{see 
   "result": "0x5208" // 21000
 }
 ```
+
+##### Errors
+
+- `-32015`: the execution reverts, or ends with an exception such as a failing native contract call or running out of gas. The messages are the same as for [eth_call](#eth_call).
+- `-32010`: the transaction fails a check that runs before execution, such as an intrinsic cost above the cap, or create init code above the [RSKIP-438](https://github.com/rsksmart/RSKIPs/blob/master/IPs/RSKIP438.md) size limit. The message gives the reason, for example `Not enough gas for transaction execution: tx needs: 7221000 tx sent: 6800000`.
+- `-32602`: the block parameter is malformed.
+
+:::info[Starting with Cardamom 10.0.0]
+
+- The block parameter accepts a 32-byte block hash, or a map with the key `"blockHash"` or `"blockNumber"`.
+- A direct call to a native contract that throws, or to a native contract method that accepts only local calls, returns `-32015` instead of an estimate.
+- A transaction that fails a check before execution returns `-32010` with the reason. Before, the node answered `-32603` or `-32015`, or ran the estimate.
+- A malformed block parameter returns `-32602` instead of `-32603`.
+
+:::
 
 ---

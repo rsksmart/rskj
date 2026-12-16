@@ -1,6 +1,6 @@
 # JSON-RPC Method Reference (Part 2)
 
-Part 1 of the JSON-RPC method reference. Continue with [part 2](/node-operators/json-rpc/method-details-part-2/). See the [method index](/node-operators/json-rpc/methods/).
+Part 2 of the JSON-RPC method reference. Start with [part 1](/node-operators/json-rpc/method-details-part-1/). See the [method index](/node-operators/json-rpc/methods/).
 
 #### eth_getBlockByHash
 
@@ -281,6 +281,18 @@ It also returns _either_ :
 
 - `root` : `DATA` 32 bytes of post-transaction stateroot (pre Byzantium)
 - `status`: `QUANTITY` either `1` (success) or `0` (failure)
+
+:::info[Starting with the Cardamom network upgrade]
+
+The Cardamom network upgrade activates at block 9,583,600 on Mainnet and block 8,479,600 on Testnet. From that block, [RSKIP-692](https://github.com/rsksmart/RSKIPs/blob/master/IPs/RSKIP692.md) applies to a transaction sent directly to a native contract, such as the Bridge, that throws:
+
+- The receipt has `status` `0`.
+- `gasUsed` is the transaction gas limit.
+- The contract's state changes and logs are discarded.
+
+Before the upgrade, such a transaction could get `status` `1`, with `gasUsed` equal to the contract's declared cost. The fee does not change. The sender pays for the full gas limit before and after the upgrade.
+
+:::
 
 ##### Example
 
