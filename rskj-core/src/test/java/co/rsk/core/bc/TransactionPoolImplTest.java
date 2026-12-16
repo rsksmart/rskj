@@ -20,7 +20,6 @@ package co.rsk.core.bc;
 
 import co.rsk.blockchain.utils.BlockGenerator;
 import co.rsk.config.RskSystemProperties;
-import org.ethereum.config.Constants;
 import co.rsk.core.Coin;
 import co.rsk.core.genesis.TestGenesisLoader;
 import co.rsk.db.RepositoryLocator;
@@ -28,7 +27,16 @@ import co.rsk.net.handler.quota.TxQuotaChecker;
 import co.rsk.remasc.RemascTransaction;
 import co.rsk.test.builders.BlockBuilder;
 import org.ethereum.TestUtils;
-import org.ethereum.core.*;
+import org.ethereum.config.Constants;
+import org.ethereum.core.Account;
+import org.ethereum.core.Block;
+import org.ethereum.core.Blockchain;
+import org.ethereum.core.DelegationCodeResolver;
+import org.ethereum.core.ReceivedTxSignatureCache;
+import org.ethereum.core.Repository;
+import org.ethereum.core.Transaction;
+import org.ethereum.core.TransactionPoolAddResult;
+import org.ethereum.core.TransactionTypePrefix;
 import org.ethereum.core.genesis.GenesisLoader;
 import org.ethereum.listener.GasPriceTracker;
 import org.ethereum.util.RskTestContext;
@@ -46,9 +54,22 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 
-import static org.ethereum.util.TransactionFactoryHelper.*;
+import static org.ethereum.util.TransactionFactoryHelper.createAccount;
+import static org.ethereum.util.TransactionFactoryHelper.createSampleTransaction;
+import static org.ethereum.util.TransactionFactoryHelper.createSampleTransactionWithData;
+import static org.ethereum.util.TransactionFactoryHelper.createSampleTransactionWithGasPrice;
+import static org.ethereum.util.TransactionFactoryHelper.withZeroNonceSpelledAsZeroByte;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.*;
+import static org.mockito.Mockito.clearInvocations;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.eq;
+import static org.mockito.Mockito.isNull;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 /**
  * Created by ajlopez on 08/08/2016.
@@ -661,6 +682,54 @@ class TransactionPoolImplTest {
         Assertions.assertFalse(transactionPool.getPendingTransactions().stream().anyMatch(tx -> tx.getHash().equals(tx1.getHash())));
     }
 
+    // Nonce 0 has two RLP spellings, 0x80 and 0x00. A same-nonce replacement in the other spelling
+    // replaces the pending transaction, so the balance check must count only the replacement.
+    @Test
+    void zeroByteNonceReplacementOfCanonicalZeroNonce_isAccepted() {
+        createTestAccounts(2, costOfOneTransferAtGasPrice(2));
+        Transaction pending = createZeroNonceTransfer(1);
+        Transaction replacement = Transaction.fromRaw(withZeroNonceSpelledAsZeroByte(createZeroNonceTransfer(2).getEncoded()));
+
+        assertReplacesPendingTransaction(pending, replacement);
+    }
+
+    @Test
+    void canonicalZeroNonceReplacementOfZeroByteNonce_isAccepted() {
+        createTestAccounts(2, costOfOneTransferAtGasPrice(2));
+        Transaction pending = Transaction.fromRaw(withZeroNonceSpelledAsZeroByte(createZeroNonceTransfer(1).getEncoded()));
+        Transaction replacement = createZeroNonceTransfer(2);
+
+        assertReplacesPendingTransaction(pending, replacement);
+    }
+
+    @Test
+    void typedReplacementOfZeroByteNonce_isAccepted() {
+        createTestAccounts(2, costOfOneTransferAtGasPrice(2));
+        Transaction pending = Transaction.fromRaw(withZeroNonceSpelledAsZeroByte(createZeroNonceTransfer(1).getEncoded()));
+        Transaction replacement = new co.rsk.test.builders.TransactionBuilder()
+                .sender(createAccount(1))
+                .receiver(createAccount(2))
+                .nonce(0)
+                .value(BigInteger.valueOf(ZERO_NONCE_TRANSFER_VALUE))
+                .transactionType((byte) 0x02)
+                .maxFeePerGas(BigInteger.TWO)
+                .maxPriorityFeePerGas(BigInteger.TWO)
+                .build();
+
+        assertReplacesPendingTransaction(pending, replacement);
+    }
+
+    @Test
+    void replacementOfZeroByteNonceFromPublicConstructor_isAccepted() {
+        createTestAccounts(2, costOfOneTransferAtGasPrice(2));
+        Transaction pending = withNonceBytes(createZeroNonceTransfer(1), new byte[]{0x00}, createAccount(1));
+        Transaction replacement = createZeroNonceTransfer(2);
+        Assertions.assertArrayEquals(new byte[]{0x00}, pending.getNonce());
+        Assertions.assertArrayEquals(new byte[0], replacement.getNonce());
+
+        assertReplacesPendingTransaction(pending, replacement);
+    }
+
     @Test
     void checkTxWithHighGasLimitIsRejected() {
         Coin balance = Coin.valueOf(1000000);
@@ -899,6 +968,49 @@ class TransactionPoolImplTest {
         }
 
         Assertions.assertNotNull(signatureCache.getSender(tx));
+    }
+
+    private static final long ZERO_NONCE_TRANSFER_VALUE = 1000;
+    private static final long TRANSFER_GAS_LIMIT = 21000;
+
+    private static Transaction createZeroNonceTransfer(long gasPrice) {
+        return createSampleTransactionWithGasPrice(1, 2, ZERO_NONCE_TRANSFER_VALUE, 0, gasPrice);
+    }
+
+    // enough for one transfer at gasPrice, not for that transfer plus the one it replaces
+    private static Coin costOfOneTransferAtGasPrice(long gasPrice) {
+        return Coin.valueOf(ZERO_NONCE_TRANSFER_VALUE + gasPrice * TRANSFER_GAS_LIMIT);
+    }
+
+    // a signed legacy copy of template whose nonce field holds exactly nonceBytes
+    private static Transaction withNonceBytes(Transaction template, byte[] nonceBytes, Account signer) {
+        Transaction tx = new Transaction(
+                nonceBytes,
+                template.getGasPrice(),
+                template.getGasLimit(),
+                template.getReceiveAddress(),
+                template.getValue(),
+                template.getData(),
+                template.getChainId(),
+                false,
+                TransactionTypePrefix.legacy(),
+                null,
+                null,
+                null,
+                null);
+        tx.sign(signer.getEcKey().getPrivKeyBytes());
+        return tx;
+    }
+
+    private void assertReplacesPendingTransaction(Transaction pending, Transaction replacement) {
+        Assertions.assertTrue(transactionPool.addTransaction(pending).pendingTransactionsWereAdded());
+
+        TransactionPoolAddResult result = transactionPool.addTransaction(replacement);
+
+        Assertions.assertTrue(result.pendingTransactionsWereAdded(), result.getErrorMessage());
+        List<Transaction> pendingTransactions = transactionPool.getPendingTransactions();
+        Assertions.assertEquals(1, pendingTransactions.size());
+        Assertions.assertEquals(replacement.getHash(), pendingTransactions.get(0).getHash());
     }
 
     private void createTestAccounts(int naccounts, Coin balance) {
