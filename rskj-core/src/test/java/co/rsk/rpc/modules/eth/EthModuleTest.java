@@ -2246,7 +2246,7 @@ class EthModuleTest {
         Wallet wallet = new Wallet(new HashMapDB());
         RskAddress sender = wallet.addAccount();
         CallArguments args = shape.applyTo(TransactionFactoryHelper.createArguments(sender, wallet.addAccount()),
-                typeRequestAccessListEntry(), Rskip545TestSupport.defaultType4AuthorizationEntry());
+                TransactionTypeRequestCases.accessListEntry(), Rskip545TestSupport.defaultType4AuthorizationEntry());
         TransactionPoolAddResult added = mock(TransactionPoolAddResult.class);
         when(added.transactionsWereAdded()).thenReturn(true);
         TransactionGateway transactionGateway = mock(TransactionGateway.class);
@@ -2267,7 +2267,7 @@ class EthModuleTest {
     void sendTransaction_typeFollowsFields_keepsEveryField(TransactionTypeRequestCases.Shape shape) {
         Wallet wallet = new Wallet(new HashMapDB());
         RskAddress sender = wallet.addAccount();
-        CallArguments.AccessListEntry accessListEntry = typeRequestAccessListEntry();
+        CallArguments.AccessListEntry accessListEntry = TransactionTypeRequestCases.accessListEntry();
         CallArguments args = shape.applyTo(TransactionFactoryHelper.createArguments(sender, wallet.addAccount()),
                 accessListEntry, Rskip545TestSupport.defaultType4AuthorizationEntry());
         TransactionPoolAddResult added = mock(TransactionPoolAddResult.class);
@@ -2282,13 +2282,6 @@ class EthModuleTest {
         ArgumentCaptor<Transaction> captor = ArgumentCaptor.forClass(Transaction.class);
         verify(transactionGateway).receiveTransaction(captor.capture());
         shape.assertCarriedBy(captor.getValue(), accessListEntry);
-    }
-
-    private static CallArguments.AccessListEntry typeRequestAccessListEntry() {
-        CallArguments.AccessListEntry entry = new CallArguments.AccessListEntry();
-        entry.setAddress("0x" + "11".repeat(20));
-        entry.setStorageKeys(List.of("0x" + "00".repeat(31) + "01"));
-        return entry;
     }
 
     private Transaction createMockTransaction(String fromAddress) {

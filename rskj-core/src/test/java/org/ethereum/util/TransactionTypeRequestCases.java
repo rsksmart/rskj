@@ -42,6 +42,9 @@ public final class TransactionTypeRequestCases {
     public static final String MAX_FEE = "0x2";
     public static final String MAX_PRIORITY = "0x1";
 
+    private static final String GAS_PRICE_WITH_FEE_CAPS =
+            "both gasPrice and (maxFeePerGas or maxPriorityFeePerGas) specified";
+
     public enum Field {
         GAS_PRICE, FEE_CAPS, MAX_PRIORITY_FEE_ONLY, ACCESS_LIST, EMPTY_ACCESS_LIST, AUTHORIZATION_LIST,
         EMPTY_AUTHORIZATION_LIST
@@ -117,10 +120,6 @@ public final class TransactionTypeRequestCases {
             return new Shape(name, newType, chainId, fields, expectedType, sendError);
         }
 
-        public Shape withExpectedType(TransactionType newExpectedType) {
-            return new Shape(name, type, chainId, fields, newExpectedType, sendError);
-        }
-
         @Override
         public String toString() {
             return name;
@@ -128,6 +127,14 @@ public final class TransactionTypeRequestCases {
     }
 
     private TransactionTypeRequestCases() {
+    }
+
+    /** The access-list entry the shapes carry when they set {@link Field#ACCESS_LIST}. */
+    public static CallArguments.AccessListEntry accessListEntry() {
+        CallArguments.AccessListEntry entry = new CallArguments.AccessListEntry();
+        entry.setAddress("0x" + "11".repeat(20));
+        entry.setStorageKeys(List.of("0x" + "00".repeat(31) + "01"));
+        return entry;
     }
 
     /** Shapes the send paths must refuse with -32602. */
@@ -241,9 +248,6 @@ public final class TransactionTypeRequestCases {
         }
         return implied.isTyped() && !CHAIN_ID.equals(chainId) ? null : implied;
     }
-
-    private static final String GAS_PRICE_WITH_FEE_CAPS =
-            "both gasPrice and (maxFeePerGas or maxPriorityFeePerGas) specified";
 
     private static String typeMismatch(String declared, String implied) {
         return "Transaction type " + declared + " does not match the fields given, which imply " + implied;

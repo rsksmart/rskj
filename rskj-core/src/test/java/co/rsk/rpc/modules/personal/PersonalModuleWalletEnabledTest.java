@@ -172,7 +172,7 @@ class PersonalModuleWalletEnabledTest {
         when(eth.submitTransaction(any())).thenReturn(added);
         PersonalModuleWalletEnabled personalModuleWalletEnabled = new PersonalModuleWalletEnabled(config, eth, wallet, mock(TransactionPool.class));
         CallArguments args = shape.applyTo(TransactionFactoryHelper.createArguments(sender, new RskAddress(new ECKey().getAddress())),
-                typeRequestAccessListEntry(), Rskip545TestSupport.defaultType4AuthorizationEntry());
+                TransactionTypeRequestCases.accessListEntry(), Rskip545TestSupport.defaultType4AuthorizationEntry());
         CallArgumentsParam argsParam = TransactionFactoryHelper.toCallArgumentsParam(args);
 
         RskJsonRpcRequestException ex = Assertions.assertThrows(RskJsonRpcRequestException.class,
@@ -192,7 +192,7 @@ class PersonalModuleWalletEnabledTest {
         when(added.transactionsWereAdded()).thenReturn(true);
         when(eth.submitTransaction(any())).thenReturn(added);
         PersonalModuleWalletEnabled personalModuleWalletEnabled = new PersonalModuleWalletEnabled(config, eth, wallet, mock(TransactionPool.class));
-        CallArguments.AccessListEntry accessListEntry = typeRequestAccessListEntry();
+        CallArguments.AccessListEntry accessListEntry = TransactionTypeRequestCases.accessListEntry();
         CallArguments args = shape.applyTo(TransactionFactoryHelper.createArguments(sender, new RskAddress(new ECKey().getAddress())),
                 accessListEntry, Rskip545TestSupport.defaultType4AuthorizationEntry());
 
@@ -201,13 +201,6 @@ class PersonalModuleWalletEnabledTest {
         ArgumentCaptor<Transaction> captor = ArgumentCaptor.forClass(Transaction.class);
         verify(eth).submitTransaction(captor.capture());
         shape.assertCarriedBy(captor.getValue(), accessListEntry);
-    }
-
-    private static CallArguments.AccessListEntry typeRequestAccessListEntry() {
-        CallArguments.AccessListEntry entry = new CallArguments.AccessListEntry();
-        entry.setAddress("0x" + "11".repeat(20));
-        entry.setStorageKeys(List.of("0x" + "00".repeat(31) + "01"));
-        return entry;
     }
 
     private void assertSendTransactionInvalidParams(

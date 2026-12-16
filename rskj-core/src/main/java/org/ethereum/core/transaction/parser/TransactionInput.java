@@ -110,7 +110,7 @@ public final class TransactionInput {
             throw invalidParamError(TransactionTypePrefix.RSK_NAMESPACE_UNSUPPORTED_MESSAGE);
         }
         rejectGasPriceConflicts(args);
-        typePrefix = requireTypeMatchesFields(args, typePrefix);
+        typePrefix = resolveTypeFromFields(args, typePrefix);
 
         if (args.getNonce() == null && nonceSupplier != null) {
             args.setNonce(nonceSupplier.get());
@@ -159,8 +159,8 @@ public final class TransactionInput {
         }
     }
 
-    /** The type eth_call infers from the fields; a declared type must agree, so no field is dropped. */
-    private static TransactionTypePrefix requireTypeMatchesFields(CallArguments args, TransactionTypePrefix declared) {
+    /** The type the fields imply. A declared type must agree with it, so no field is dropped. */
+    private static TransactionTypePrefix resolveTypeFromFields(CallArguments args, TransactionTypePrefix declared) {
         if (declared.type() == TransactionType.TYPE_3) {
             return declared; // refused by the envelope parser, as an unsupported type
         }
