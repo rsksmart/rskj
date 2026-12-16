@@ -59,33 +59,72 @@ public class DelegationCodeResolver {
         return new RskAddress(addressBytes);
     }
 
-    public static byte[] getExecutionCode(
+    public static final class ExecutionCode {
+
+        private static final ExecutionCode EMPTY = new ExecutionCode(ByteUtil.EMPTY_BYTE_ARRAY, false);
+
+        private final byte[] code;
+        private final boolean delegationFollowed;
+
+        private ExecutionCode(byte[] code, boolean delegationFollowed) {
+            this.code = code;
+            this.delegationFollowed = delegationFollowed;
+        }
+
+        //Never null: an empty array means no executable code
+        public byte[] getCode() {
+            return code;
+        }
+
+        public boolean delegationFollowed() {
+            return delegationFollowed;
+        }
+
+        @Override
+        public boolean equals(Object o) {
+            if (this == o) {
+                return true;
+            }
+            if (!(o instanceof ExecutionCode other)) {
+                return false;
+            }
+            return delegationFollowed == other.delegationFollowed && Arrays.equals(code, other.code);
+        }
+
+        @Override
+        public int hashCode() {
+            return 31 * Arrays.hashCode(code) + Boolean.hashCode(delegationFollowed);
+        }
+    }
+
+    public static ExecutionCode resolveExecutionCode(
             Repository repository,
             RskAddress address,
             Predicate<RskAddress> isPrecompile,
             ActivationConfig.ForBlock activationConfig) {
 
         if (!repository.isExist(address)) {
-            return ByteUtil.EMPTY_BYTE_ARRAY;
+            return ExecutionCode.EMPTY;
         }
 
         byte[] code = repository.getCode(address);
 
         if (code == null || code.length == 0) {
-            return ByteUtil.EMPTY_BYTE_ARRAY;
+            return ExecutionCode.EMPTY;
         }
 
-        if (!activationConfig.isActive(ConsensusRule.RSKIP545) || !repository.isActiveDelegatedEOA(address)) {
-            return code;
+        if (!activationConfig.isActive(ConsensusRule.RSKIP545)
+                || !repository.isActiveDelegatedEOA(address)) {
+            return new ExecutionCode(code, false);
         }
 
         RskAddress delegatedAddress = extractDelegatedAddress(code);
 
         if (isPrecompile.test(delegatedAddress) || !repository.isExist(delegatedAddress)) {
-            return ByteUtil.EMPTY_BYTE_ARRAY;
+            return new ExecutionCode(ByteUtil.EMPTY_BYTE_ARRAY, true);
         }
 
         byte[] delegatedCode = repository.getCode(delegatedAddress);
-        return delegatedCode == null ? ByteUtil.EMPTY_BYTE_ARRAY : delegatedCode;
+        return new ExecutionCode(delegatedCode == null ? ByteUtil.EMPTY_BYTE_ARRAY : delegatedCode, true);
     }
 }

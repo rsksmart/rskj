@@ -21,17 +21,28 @@ import co.rsk.core.RskAddress;
 import org.ethereum.config.blockchain.upgrades.ActivationConfig;
 import org.ethereum.config.blockchain.upgrades.ConsensusRule;
 import org.ethereum.util.ByteUtil;
+
+import java.util.function.Predicate;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 
 import static co.rsk.RskTestUtils.createRepository;
 import static org.ethereum.core.DelegationCodeResolver.createDelegatedCode;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -83,7 +94,7 @@ class DelegationCodeResolverTest {
         when(activationConfig.isActive(ConsensusRule.RSKIP545)).thenReturn(true);
         when(repository.isExist(target)).thenReturn(false);
 
-        byte[] code = DelegationCodeResolver.getExecutionCode(
+        byte[] code = executionCode(
                 repository,
                 target,
                 address -> false,
@@ -101,7 +112,7 @@ class DelegationCodeResolverTest {
         when(repository.getCode(target)).thenReturn(ByteUtil.EMPTY_BYTE_ARRAY);
         when(activationConfig.isActive(ConsensusRule.RSKIP545)).thenReturn(true);
 
-        byte[] code = DelegationCodeResolver.getExecutionCode(
+        byte[] code = executionCode(
                 repository,
                 target,
                 address -> false,
@@ -121,7 +132,7 @@ class DelegationCodeResolverTest {
         when(repository.isActiveDelegatedEOA(target)).thenReturn(true);
         when(activationConfig.isActive(ConsensusRule.RSKIP545)).thenReturn(true);
 
-        byte[] code = DelegationCodeResolver.getExecutionCode(
+        byte[] code = executionCode(
                 repository,
                 target,
                 delegated::equals,
@@ -146,7 +157,7 @@ class DelegationCodeResolverTest {
         when(repository.getCode(delegated)).thenReturn(delegatedRuntimeCode);
         when(activationConfig.isActive(ConsensusRule.RSKIP545)).thenReturn(true);
 
-        byte[] code = DelegationCodeResolver.getExecutionCode(
+        byte[] code = executionCode(
                 repository,
                 target,
                 address -> false,
@@ -173,7 +184,7 @@ class DelegationCodeResolverTest {
 
         when(activationConfig.isActive(ConsensusRule.RSKIP545)).thenReturn(true);
 
-        byte[] code = DelegationCodeResolver.getExecutionCode(
+        byte[] code = executionCode(
                 repository,
                 target,
                 address -> false,
@@ -190,7 +201,7 @@ class DelegationCodeResolverTest {
         when(repository.getCode(target)).thenReturn(null);
         when(activationConfig.isActive(ConsensusRule.RSKIP545)).thenReturn(true);
 
-        byte[] code = DelegationCodeResolver.getExecutionCode(
+        byte[] code = executionCode(
                 repository,
                 target,
                 address -> false,
@@ -207,7 +218,7 @@ class DelegationCodeResolverTest {
         when(repository.getCode(target)).thenReturn(new byte[0]);
         when(activationConfig.isActive(ConsensusRule.RSKIP545)).thenReturn(true);
 
-        byte[] code = DelegationCodeResolver.getExecutionCode(
+        byte[] code = executionCode(
                 repository,
                 target,
                 address -> false,
@@ -233,7 +244,7 @@ class DelegationCodeResolverTest {
         when(repository.getCode(delegated)).thenReturn(delegatedRuntimeCode);
         when(activationConfig.isActive(ConsensusRule.RSKIP545)).thenReturn(true);
 
-        byte[] code = DelegationCodeResolver.getExecutionCode(
+        byte[] code = executionCode(
                 repository,
                 target,
                 address -> false,
@@ -260,7 +271,7 @@ class DelegationCodeResolverTest {
 
         when(activationConfig.isActive(ConsensusRule.RSKIP545)).thenReturn(true);
 
-        byte[] code = DelegationCodeResolver.getExecutionCode(
+        byte[] code = executionCode(
                 repository,
                 target,
                 address -> false,
@@ -279,7 +290,7 @@ class DelegationCodeResolverTest {
         when(repository.getCode(target)).thenReturn(runtimeCode);
         when(activationConfig.isActive(ConsensusRule.RSKIP545)).thenReturn(true);
 
-        byte[] code = DelegationCodeResolver.getExecutionCode(
+        byte[] code = executionCode(
                 repository,
                 target,
                 address -> false,
@@ -305,7 +316,7 @@ class DelegationCodeResolverTest {
 
         when(activationConfig.isActive(ConsensusRule.RSKIP545)).thenReturn(false);
 
-        byte[] code = DelegationCodeResolver.getExecutionCode(
+        byte[] code = executionCode(
                 repository,
                 target,
                 address -> false,
@@ -332,7 +343,7 @@ class DelegationCodeResolverTest {
 
         when(activationConfig.isActive(ConsensusRule.RSKIP545)).thenReturn(true);
 
-        byte[] code = DelegationCodeResolver.getExecutionCode(repository,
+        byte[] code = executionCode(repository,
                 target,
                 address -> false,
                 activationConfig
@@ -356,7 +367,7 @@ class DelegationCodeResolverTest {
 
         when(activationConfig.isActive(ConsensusRule.RSKIP545)).thenReturn(false);
 
-        byte[] code = DelegationCodeResolver.getExecutionCode(
+        byte[] code = executionCode(
                 repository,
                 target,
                 address -> false,
@@ -387,7 +398,7 @@ class DelegationCodeResolverTest {
 
         when(activationConfig.isActive(ConsensusRule.RSKIP545)).thenReturn(true);
 
-        byte[] code = DelegationCodeResolver.getExecutionCode(
+        byte[] code = executionCode(
                 realRepository,
                 lookalike,
                 address -> false,
@@ -395,6 +406,149 @@ class DelegationCodeResolverTest {
         );
 
         assertArrayEquals(lookalikeCode, code);
+    }
+
+    private static byte[] executionCode(Repository repository, RskAddress address,
+                                       Predicate<RskAddress> isPrecompile,
+                                       ActivationConfig.ForBlock activations) {
+        return DelegationCodeResolver.resolveExecutionCode(repository, address, isPrecompile, activations).getCode();
+    }
+
+
+    @Test
+    void resolveExecutionCode_readsTheAuthoritysCodeTwice() {
+        var realRepository = spy(createRepository());
+        var authority = new RskAddress("0x1111111111111111111111111111111111111111");
+        var delegate = new RskAddress("0x2222222222222222222222222222222222222222");
+        byte[] delegateCode = new byte[] { 0x01, 0x02, 0x03 };
+
+        //delegated EOA
+        realRepository.createAccount(authority);
+        realRepository.initializeStorage(authority);
+        realRepository.saveCode(authority, createDelegatedCode(delegate));
+        realRepository.setDelegationAuthority(authority);
+
+        //contract
+        realRepository.createAccount(delegate);
+        realRepository.initializeStorage(delegate);
+        realRepository.saveCode(delegate, delegateCode);
+
+        when(activationConfig.isActive(ConsensusRule.RSKIP545)).thenReturn(true);
+
+        var resolved = DelegationCodeResolver.resolveExecutionCode(realRepository, authority, address -> false, activationConfig);
+
+        assertArrayEquals(delegateCode, resolved.getCode());
+        assertTrue(resolved.delegationFollowed(), "the caller learns the delegation was followed without asking again");
+
+
+        verify(realRepository, times(2)).getCode(authority);
+        verify(realRepository, times(1)).getCode(delegate);
+    }
+
+
+    @Test
+    void resolveExecutionCode_asksTheAuthorityFlagForOrdinaryCodeButDoesNotRereadIt() {
+        var realRepository = spy(createRepository());
+        var contract = new RskAddress("0x3333333333333333333333333333333333333333");
+        byte[] runtime = new byte[] { 0x60, 0x00, 0x00 };
+
+        realRepository.createAccount(contract);
+        realRepository.initializeStorage(contract);
+        realRepository.saveCode(contract, runtime);
+
+        when(activationConfig.isActive(ConsensusRule.RSKIP545)).thenReturn(true);
+
+        var resolved = DelegationCodeResolver.resolveExecutionCode(
+                realRepository, contract, address -> false, activationConfig);
+
+        assertArrayEquals(runtime, resolved.getCode());
+        assertFalse(resolved.delegationFollowed());
+
+        verify(realRepository, times(1)).getCode(contract);
+        verify(realRepository, times(1)).hasDelegationAuthority(contract);
+    }
+
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("accountShapes")
+    void resolveExecutionCode_agreesWithIsActiveDelegatedEOA(String name, byte[] accountCode, boolean withAuthorityFlag) {
+        var realRepository = createRepository();
+        var account = new RskAddress("0x4444444444444444444444444444444444444444");
+        var delegate = new RskAddress("0x5555555555555555555555555555555555555555");
+
+        realRepository.createAccount(account);
+        realRepository.initializeStorage(account);
+        realRepository.saveCode(account, accountCode);
+        if (withAuthorityFlag) {
+            realRepository.setDelegationAuthority(account);
+        }
+
+        realRepository.createAccount(delegate);
+        realRepository.initializeStorage(delegate);
+        realRepository.saveCode(delegate, new byte[] { 0x01 });
+
+        when(activationConfig.isActive(ConsensusRule.RSKIP545)).thenReturn(true);
+
+        var resolved = DelegationCodeResolver.resolveExecutionCode(realRepository, account, address -> false, activationConfig);
+
+        assertEquals(realRepository.isActiveDelegatedEOA(account), resolved.delegationFollowed(), "the repository predicate and the resolver must not drift apart");
+    }
+
+    static Stream<Arguments> accountShapes() {
+        var delegate = new RskAddress("0x5555555555555555555555555555555555555555");
+        return Stream.of(
+                Arguments.of("marker with the authority flag", createDelegatedCode(delegate), true),
+                Arguments.of("marker without the authority flag", createDelegatedCode(delegate), false),
+                Arguments.of("ordinary code with the authority flag", new byte[] { 0x60, 0x00 }, true),
+                Arguments.of("ordinary code", new byte[] { 0x60, 0x00 }, false),
+                Arguments.of("marker-length code with a wrong prefix", new byte[23], false)
+        );
+    }
+
+
+    @Test
+    void executionCode_equalsAndHashCodeCompareTheCodeByContent() {
+        var authority = new RskAddress("0x6666666666666666666666666666666666666666");
+        var delegate = new RskAddress("0x7777777777777777777777777777777777777777");
+        var plain = new RskAddress("0x8888888888888888888888888888888888888888");
+        byte[] runtime = new byte[] { 0x01, 0x02, 0x03 };
+
+        when(activationConfig.isActive(ConsensusRule.RSKIP545)).thenReturn(true);
+
+        var first = resolveInFreshRepository(authority, delegate, plain, runtime, authority);
+        var second = resolveInFreshRepository(authority, delegate, plain, runtime, authority);
+        // same bytes, but reached without following a delegation
+        var undelegated = resolveInFreshRepository(authority, delegate, plain, runtime, plain);
+
+        assertNotSame(first, second, "two resolutions build two objects");
+        assertEquals(first, second);
+        assertEquals(first.hashCode(), second.hashCode());
+
+        assertArrayEquals(first.getCode(), undelegated.getCode());
+        assertNotEquals(first, undelegated, "delegationFollowed is part of the identity");
+
+        assertEquals(first, first);
+        assertNotEquals(first, null);
+        assertNotEquals(first, runtime);
+    }
+
+    private DelegationCodeResolver.ExecutionCode resolveInFreshRepository(RskAddress authority, RskAddress delegate, RskAddress plain, byte[] runtime, RskAddress target) {
+        var repo = createRepository();
+
+        repo.createAccount(authority);
+        repo.initializeStorage(authority);
+        repo.saveCode(authority, createDelegatedCode(delegate));
+        repo.setDelegationAuthority(authority);
+
+        repo.createAccount(delegate);
+        repo.initializeStorage(delegate);
+        repo.saveCode(delegate, runtime);
+
+        repo.createAccount(plain);
+        repo.initializeStorage(plain);
+        repo.saveCode(plain, runtime);
+
+        return DelegationCodeResolver.resolveExecutionCode(repo, target, address -> false, activationConfig);
     }
 
 }

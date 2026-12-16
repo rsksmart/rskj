@@ -60,6 +60,9 @@ class Rskip545OriginInvariantDslTest {
             GasCost.PER_EMPTY_ACCOUNT_COST - GasCost.PER_AUTH_BASE_COST;
     private static final long RE_AUTH_BASELINE = SINGLE_AUTH_INTRINSIC - DELEGATION_REPLACEMENT_REFUND;
 
+    private static final long TOP_FRAME_DELEGATE_EXECUTION = 40_010L;
+    private static final long NESTED_CALL_DELEGATE_EXECUTION = 40_730L;
+
     /** Probe: slot 0 = {@code tx.origin}, slot 1 = {@code msg.sender}. */
     private static final byte[] ORIGIN_CALLER_PROBE =
             Hex.decode("326000553360015500");
@@ -183,17 +186,15 @@ class Rskip545OriginInvariantDslTest {
     }
 
     @Test
-    void type4_originTopFrame_gasUsed_exceedsRefundedAuthCostForDelegatedExecution() {
+    void type4_originTopFrame_gasUsed_chargesTheDelegatedDestinationResolution() {
         long used = gasUsedInBlock("b01", "txOriginTopFrame");
-        assertTrue(used > RE_AUTH_BASELINE, "Delegated probe execution must consume gas beyond the refunded auth cost");
+        assertEquals(RE_AUTH_BASELINE + GasCost.DELEGATION_RESOLUTION_COST + TOP_FRAME_DELEGATE_EXECUTION, used, "the delegated destination is resolved and charged before the probe's code runs");
     }
 
     @Test
-    void type4_originNestedCall_gasUsed_exceedsReAuthBaseline() {
+    void type4_originNestedCall_gasUsed_chargesTheDelegatedDestinationResolution() {
         long nested = gasUsedInBlock("b02", "txOriginNestedCall");
-        assertTrue(nested > RE_AUTH_BASELINE,
-                "Nested CALL execution must add gas beyond the re-auth baseline "
-                        + "(SINGLE_AUTH_INTRINSIC - DELEGATION_REPLACEMENT_REFUND)");
+        assertEquals(RE_AUTH_BASELINE + GasCost.DELEGATION_RESOLUTION_COST + NESTED_CALL_DELEGATE_EXECUTION, nested, "the delegated destination is resolved and charged before the nested CALL runs");
     }
 
     @Test

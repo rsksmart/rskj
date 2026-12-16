@@ -857,7 +857,8 @@ public class Program {
 
         // FETCH THE CODE
         byte[] programCode = DelegationCodeResolver
-                .getExecutionCode(getStorage(), codeAddress, this::isPrecompile, this.activations);
+                .resolveExecutionCode(getStorage(), codeAddress, this::isPrecompile, this.activations)
+                .getCode();
         // programCode is never null; empty array means no executable code
 
         // Always first remove funds from sender
