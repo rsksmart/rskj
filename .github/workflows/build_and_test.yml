@@ -206,6 +206,20 @@ jobs:
           token: ${{ secrets.GITHUB_TOKEN }}
           path: mining-integration-tests
 
+      # npm ci compiles node-libcurl from source when its prebuilt binary download fails.
+      # That build needs Python 3.10 or older (npm 6 ships node-gyp 5.1.0, which opens files
+      # with mode 'rU', removed in Python 3.11) and the libcurl headers (curl-config).
+      # Python 3.10 is end of life. Drop both steps once the tests move off Node 12.
+      - name: Setup Python for node-gyp
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.10'
+
+      - name: Install libcurl headers for the node-libcurl source build
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libcurl4-openssl-dev
+
       - name: Install Mining Integration Tests dependencies
         working-directory: mining-integration-tests
         run: |
