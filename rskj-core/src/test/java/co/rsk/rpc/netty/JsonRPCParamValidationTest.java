@@ -118,6 +118,32 @@ class JsonRPCParamValidationTest {
     }
 
     @Test
+    void eth_sendTransaction_accessListEntryNotObject_returnsInvalidParams() throws Exception {
+        JsonResponse response = sendTransaction("""
+                "type": "0x1",
+                "accessList": [["0x%s", ["0x%s"]]]
+                """.formatted("11".repeat(20), "00".repeat(31) + "07"));
+
+        assertEquals(-32602, response.getCode());
+        assertEquals("Access list entry must be an object at index 0",
+                response.getResponse().get("error").get("message").asText());
+        verify(handler, never()).eth_sendTransaction(any());
+    }
+
+    @Test
+    void eth_call_authorizationListEntryNotObject_returnsInvalidParams() throws Exception {
+        JsonResponse response = jsonRpcServer.handleJsonNodeRequest(objectMapper.readTree("""
+                {"jsonrpc": "2.0", "method": "eth_call", "id": 1,
+                 "params": [{"to": "0x%s", "authorizationList": ["0x00"]}, "latest"]}
+                """.formatted("11".repeat(20))));
+
+        assertEquals(-32602, response.getCode());
+        assertEquals("Authorization list entry must be an object at index 0",
+                response.getResponse().get("error").get("message").asText());
+        verify(handler, never()).eth_call(any(), any());
+    }
+
+    @Test
     void eth_call_authorizationListNotArray_returnsInvalidParams() throws Exception {
         JsonResponse response = jsonRpcServer.handleJsonNodeRequest(objectMapper.readTree("""
                 {"jsonrpc": "2.0", "method": "eth_call", "id": 1,

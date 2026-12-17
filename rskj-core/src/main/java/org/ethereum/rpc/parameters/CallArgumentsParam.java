@@ -239,6 +239,7 @@ public class CallArgumentsParam {
             }
             List<CallArguments.AccessListEntry> entries = new ArrayList<>();
             for (JsonNode entryNode : arrayNode) {
+                requireObject(entryNode, "Access list entry must be an object at index " + entries.size());
                 CallArguments.AccessListEntry entry = new CallArguments.AccessListEntry();
                 entry.setAddress(paramOrNull(entryNode, "address", Function.identity()));
                 JsonNode keysNode = arrayOrNull(entryNode.get("storageKeys"),
@@ -263,6 +264,7 @@ public class CallArgumentsParam {
             }
             List<CallArguments.AuthorizationListEntry> entries = new ArrayList<>();
             for (JsonNode entryNode : arrayNode) {
+                requireObject(entryNode, "Authorization list entry must be an object at index " + entries.size());
                 CallArguments.AuthorizationListEntry entry = new CallArguments.AuthorizationListEntry();
                 entry.setChainId(paramOrNull(entryNode, "chainId", Function.identity()));
                 entry.setAddress(paramOrNull(entryNode, "address", Function.identity()));
@@ -285,6 +287,12 @@ public class CallArgumentsParam {
                 throw RskJsonRpcRequestException.invalidParamError(errorMessage);
             }
             return node;
+        }
+
+        private static void requireObject(JsonNode node, String errorMessage) {
+            if (!node.isObject()) {
+                throw RskJsonRpcRequestException.invalidParamError(errorMessage);
+            }
         }
 
         @Nullable

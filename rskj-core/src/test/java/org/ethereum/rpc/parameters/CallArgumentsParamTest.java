@@ -492,6 +492,29 @@ public class CallArgumentsParamTest {
                 "Access list entry storageKeys must be an array at index 1");
     }
 
+    @ParameterizedTest(name = "accessList entry {0}")
+    @ValueSource(strings = {"[\"0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\", [\"0x0000000000000000000000000000000000000000000000000000000000000007\"]]",
+            "\"0x00\"", "1", "true", "null"})
+    void testNonObjectAccessListEntryIsInvalidParams(String entry) throws JsonProcessingException {
+        assertInvalidParams("{\"accessList\": [" + entry + "]}", "Access list entry must be an object at index 0");
+    }
+
+    @ParameterizedTest(name = "authorizationList entry {0}")
+    @ValueSource(strings = {"[\"0x21\", \"0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\", \"0x0\", \"0x1\", \"0x01\", \"0x02\"]",
+            "\"0x00\"", "1", "true", "null"})
+    void testNonObjectAuthorizationListEntryIsInvalidParams(String entry) throws JsonProcessingException {
+        assertInvalidParams("{\"authorizationList\": [" + entry + "]}", "Authorization list entry must be an object at index 0");
+    }
+
+    @Test
+    void testNonObjectEntryInSecondPositionNamesItsIndex() throws JsonProcessingException {
+        String address = "\"address\": \"0x" + "aa".repeat(20) + "\"";
+        assertInvalidParams("{\"accessList\": [{" + address + "}, \"0x00\"]}",
+                "Access list entry must be an object at index 1");
+        assertInvalidParams("{\"authorizationList\": [{" + address + "}, 1]}",
+                "Authorization list entry must be an object at index 1");
+    }
+
     @Test
     void testOmittedOrNullListsAreNoList() throws JsonProcessingException {
         CallArgumentsParam omitted = objectMapper.convertValue(objectMapper.readTree("{}"), CallArgumentsParam.class);
