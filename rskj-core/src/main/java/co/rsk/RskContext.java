@@ -174,6 +174,7 @@ import co.rsk.validators.BlockRootValidationRule;
 import co.rsk.validators.BlockTimeStampValidationRule;
 import co.rsk.validators.BlockTxsFieldsValidationRule;
 import co.rsk.validators.BlockTxsMaxGasPriceRule;
+import co.rsk.validators.BlockTxsTypeActivationRule;
 import co.rsk.validators.BlockTxsValidationRule;
 import co.rsk.validators.BlockUnclesHashValidationRule;
 import co.rsk.validators.BlockUnclesValidationRule;
@@ -1252,6 +1253,7 @@ public class RskContext implements NodeContext, NodeBootstrapper {
             blockValidationRule = new BlockCompositeRule(
                     new TxsMinGasPriceRule(),
                     new BlockTxsMaxGasPriceRule(rskSystemProperties.getActivationConfig()),
+                    new BlockTxsTypeActivationRule(rskSystemProperties.getActivationConfig()),
                     new BlockUnclesValidationRule(
                             getBlockStore(),
                             commonConstants.getUncleListLimit(),
@@ -1915,7 +1917,10 @@ public class RskContext implements NodeContext, NodeBootstrapper {
                     blockTimeStampValidationRule
             );
 
-            final BlockValidationRule blockValidator = new ExtraDataRule(commonConstants.getMaximumExtraDataSize());
+            final BlockValidationRule blockValidator = new BlockCompositeRule(
+                    new ExtraDataRule(commonConstants.getMaximumExtraDataSize()),
+                    new BlockTxsTypeActivationRule(rskSystemProperties.getActivationConfig())
+            );
 
             blockRelayValidator = new BlockRelayValidatorImpl(
                     getBlockStore(),
