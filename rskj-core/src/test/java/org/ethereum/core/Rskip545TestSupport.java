@@ -19,6 +19,7 @@ package org.ethereum.core;
 
 import co.rsk.core.Coin;
 import co.rsk.core.RskAddress;
+import co.rsk.core.bc.AccountInformationProvider;
 import co.rsk.db.RepositorySnapshot;
 import co.rsk.test.World;
 import org.bouncycastle.util.encoders.Hex;
@@ -34,6 +35,7 @@ import org.ethereum.rpc.CallArguments;
 import org.ethereum.util.ByteUtil;
 import org.ethereum.util.RLP;
 import org.ethereum.util.RLPList;
+import org.ethereum.vm.DataWord;
 
 import java.math.BigInteger;
 import java.util.List;
@@ -58,6 +60,16 @@ public final class Rskip545TestSupport {
     public static final byte[] INDICATOR_TO_SPEC_DELEGATE =
             Hex.decode("ef01001234567890123456789012345678901234567890");
 
+    /**
+     * A delegate for the protocol-credit tests. Each run of its code adds 1 to storage slot 0 of the
+     * account it runs as, so slot 0 counts the runs. The incrementer is deployed at the spec's
+     * delegate address.
+     */
+    public static final RskAddress SLOT_0_INCREMENTER = SPEC_DELEGATE;
+    /** PUSH1 1 PUSH1 0 SLOAD ADD PUSH1 0 SSTORE STOP. */
+    public static final byte[] SLOT_0_INCREMENTING_CODE = Hex.decode("60016000540160005500");
+    public static final byte[] INDICATOR_TO_SLOT_0_INCREMENTER = INDICATOR_TO_SPEC_DELEGATE;
+
     private Rskip545TestSupport() {
     }
 
@@ -71,6 +83,12 @@ public final class Rskip545TestSupport {
         }
         byte len = (byte) runtime.length;
         return ByteUtil.merge(new byte[]{0x60, len, 0x60, 0x0c, 0x60, 0x00, 0x39, 0x60, len, 0x60, 0x00, (byte) 0xf3}, runtime);
+    }
+
+    /** Slot 0 of the account, zero when it was never written. */
+    public static DataWord storageSlot0(AccountInformationProvider repository, RskAddress account) {
+        DataWord value = repository.getStorageValue(account, DataWord.ZERO);
+        return value == null ? DataWord.ZERO : value;
     }
 
     public static RepositorySnapshot snapshotAtBest(World world) {
