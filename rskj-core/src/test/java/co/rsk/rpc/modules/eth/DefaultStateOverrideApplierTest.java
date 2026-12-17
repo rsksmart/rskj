@@ -27,8 +27,12 @@ import co.rsk.peg.BridgeSupportFactory;
 import co.rsk.trie.Trie;
 import co.rsk.trie.TrieStore;
 import co.rsk.trie.TrieStoreImpl;
+import co.rsk.util.HexUtils;
 import org.ethereum.TestUtils;
 import org.ethereum.config.blockchain.upgrades.ActivationConfig;
+import org.ethereum.config.blockchain.upgrades.ActivationConfigsForTest;
+import org.ethereum.config.blockchain.upgrades.ConsensusRule;
+import org.ethereum.config.blockchain.upgrades.NetworkUpgrade;
 import org.ethereum.core.Block;
 import org.ethereum.core.BlockTxSignatureCache;
 import org.ethereum.core.ReceivedTxSignatureCache;
@@ -49,8 +53,10 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.math.BigInteger;
+import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -72,6 +78,8 @@ class DefaultStateOverrideApplierTest {
     private static final DataWord DEFAULT_STORAGE_KEY_TWO = DataWord.valueOf(2);
     private static final DataWord DEFAULT_STORAGE_VALUE_ONE = DataWord.valueOf(100);
     private static final DataWord DEFAULT_STORAGE_VALUE_TWO = DataWord.valueOf(200);
+    private static final String DELEGATION_INDICATOR_PREFIX = "0xef0100";
+    private static final byte[] DELEGATION_INDICATOR = HexUtils.stringHexToByteArray(DELEGATION_INDICATOR_PREFIX + "3000000000000000000000000000000000000003");
 
     private MutableRepository repository;
     private RskAddress address;
@@ -326,4 +334,118 @@ class DefaultStateOverrideApplierTest {
         return accountOverride.fromAccountOverrideParam(accountOverrideParam);
     }
 
+    private static Block mockBlockAt(long number) {
+        Block block = mock(Block.class);
+        when(block.getNumber()).thenReturn(number);
+        return block;
+    }
+
+    private RskAddress delegatedAccount() {
+        // Same writes as a type-4 delegation: code, storage entry, authority flag
+        RskAddress authority = TestUtils.generateAddress("authority");
+        repository.saveCode(authority, DELEGATION_INDICATOR);
+        repository.initializeStorage(authority);
+        repository.setDelegationAuthority(authority);
+        return authority;
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"0x", "0x6103e760005260206000f3"})
+    void applyCodeOnDelegatedAccount_keepsAuthorityFlagAndDelegationIsNotActive(String code) {
+        RskAddress authority = delegatedAccount();
+        AccountOverride accountOverride = new AccountOverride(authority);
+        accountOverride.setCode(HexUtils.stringHexToByteArray(code));
+
+        stateOverrideApplier.applyToRepository(mockBlockAt(0), repository, accountOverride, null);
+
+        assertTrue(repository.hasDelegationAuthority(authority));
+        assertFalse(repository.isActiveDelegatedEOA(authority));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "0xef0101" + "3000000000000000000000000000000000000003",
+            DELEGATION_INDICATOR_PREFIX + "3000000000000000000000000000000000000003" + "00",
+            DELEGATION_INDICATOR_PREFIX + "30000000000000000000000000000000000000"
+    })
+    void applyDelegationIndicatorLookalike_doesNotSetAuthorityFlag(String code) {
+        RskAddress account = TestUtils.generateAddress("lookalike");
+        AccountOverride accountOverride = new AccountOverride(account);
+        accountOverride.setCode(HexUtils.stringHexToByteArray(code));
+
+        stateOverrideApplier.applyToRepository(mockBlockAt(0), repository, accountOverride, null);
+
+        assertFalse(repository.hasDelegationAuthority(account));
+        assertTrue(repository.hasInitializedStorage(account));
+    }
+
+    @Test
+    void applyDelegationIndicatorBeforeRskip545_doesNotSetAuthorityFlag() {
+        DefaultStateOverrideApplier preRskip545Applier = new DefaultStateOverrideApplier(ActivationConfigsForTest.allBut(ConsensusRule.RSKIP545));
+        RskAddress account = TestUtils.generateAddress("preRskip545");
+        AccountOverride accountOverride = new AccountOverride(account);
+        accountOverride.setCode(DELEGATION_INDICATOR);
+
+        preRskip545Applier.applyToRepository(mockBlockAt(0), repository, accountOverride, null);
+
+        assertFalse(repository.hasDelegationAuthority(account));
+        assertTrue(repository.hasInitializedStorage(account));
+    }
+
+    @Test
+    void applyDelegationIndicatorAfterRskip545_setsAuthorityFlag() {
+        RskAddress account = TestUtils.generateAddress("postRskip545");
+        AccountOverride accountOverride = new AccountOverride(account);
+        accountOverride.setCode(DELEGATION_INDICATOR);
+
+        stateOverrideApplier.applyToRepository(mockBlockAt(0), repository, accountOverride, null);
+
+        assertTrue(repository.isActiveDelegatedEOA(account));
+    }
+
+    @Test
+    void applyEmptyCodeOnPlainEoa_doesNotWriteStorageEntry() {
+        RskAddress eoa = TestUtils.generateAddress("plainEoa");
+        repository.addBalance(eoa, Coin.valueOf(1));
+        AccountOverride accountOverride = new AccountOverride(eoa);
+        accountOverride.setCode(new byte[0]);
+
+        stateOverrideApplier.applyToRepository(mockBlockAt(0), repository, accountOverride, null);
+
+        assertFalse(repository.hasInitializedStorage(eoa));
+        assertTrue(repository.isPlainEOA(eoa));
+    }
+
+    @Test
+    void applyDelegationIndicator_setsAuthorityFlagFromRskip545ActivationHeight() {
+        Map<ConsensusRule, Long> heights = new EnumMap<>(ConsensusRule.class);
+        for (ConsensusRule rule : ConsensusRule.values()) {
+            heights.put(rule, 0L);
+        }
+        heights.put(ConsensusRule.RSKIP545, 10L);
+        DefaultStateOverrideApplier applier = new DefaultStateOverrideApplier(new ActivationConfig(heights, new EnumMap<>(NetworkUpgrade.class)));
+        RskAddress beforeActivation = TestUtils.generateAddress("atBlock9");
+        RskAddress atActivation = TestUtils.generateAddress("atBlock10");
+        AccountOverride overrideBefore = new AccountOverride(beforeActivation);
+        overrideBefore.setCode(DELEGATION_INDICATOR);
+        AccountOverride overrideAt = new AccountOverride(atActivation);
+        overrideAt.setCode(DELEGATION_INDICATOR);
+
+        applier.applyToRepository(mockBlockAt(9), repository, overrideBefore, null);
+        applier.applyToRepository(mockBlockAt(10), repository, overrideAt, null);
+
+        assertFalse(repository.hasDelegationAuthority(beforeActivation));
+        assertTrue(repository.hasDelegationAuthority(atActivation));
+    }
+
+    @Test
+    void applyDelegationIndicatorToZeroAddress_setsAuthorityFlag() {
+        RskAddress account = TestUtils.generateAddress("zeroDelegate");
+        AccountOverride accountOverride = new AccountOverride(account);
+        accountOverride.setCode(HexUtils.stringHexToByteArray(DELEGATION_INDICATOR_PREFIX + "0000000000000000000000000000000000000000"));
+
+        stateOverrideApplier.applyToRepository(mockBlockAt(0), repository, accountOverride, null);
+
+        assertTrue(repository.isActiveDelegatedEOA(account));
+    }
 }
