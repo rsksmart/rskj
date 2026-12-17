@@ -21,6 +21,7 @@ import co.rsk.core.Coin;
 import co.rsk.core.RskAddress;
 import co.rsk.db.RepositorySnapshot;
 import co.rsk.test.World;
+import org.bouncycastle.util.encoders.Hex;
 import org.ethereum.config.Constants;
 import org.ethereum.core.transaction.SetCodeAuthorization;
 import org.ethereum.core.transaction.TransactionType;
@@ -51,6 +52,11 @@ public final class Rskip545TestSupport {
     public static final byte[] EMPTY_AUTH_LIST = RLP.encodeList();
     public static final RskAddress DEFAULT_DELEGATE =
             new RskAddress("0x0000000000000000000000000000000000000003");
+    /** The delegate address of the RSKIP-545 test cases, and its delegation indicator. */
+    public static final RskAddress SPEC_DELEGATE =
+            new RskAddress("0x1234567890123456789012345678901234567890");
+    public static final byte[] INDICATOR_TO_SPEC_DELEGATE =
+            Hex.decode("ef01001234567890123456789012345678901234567890");
 
     private Rskip545TestSupport() {
     }
@@ -312,6 +318,25 @@ public final class Rskip545TestSupport {
                 RLP.encodeElement(null)
         };
         return Transaction.fromRaw(buildRawType4Bytes(fields));
+    }
+
+    /**
+     * Replaces any existing account with one holding empty storage and the given code, so its
+     * balance and nonce become zero.
+     */
+    public static void saveContract(Repository repository, RskAddress account, byte[] code) {
+        repository.createAccount(account);
+        repository.initializeStorage(account);
+        repository.saveCode(account, code);
+    }
+
+    /**
+     * Writes a delegation directly into state, as a set-code transaction would have. Like
+     * {@link #saveContract}, it replaces any existing account, so its balance and nonce become zero.
+     */
+    public static void saveDelegation(Repository repository, RskAddress authority, byte[] indicator) {
+        saveContract(repository, authority, indicator);
+        repository.setDelegationAuthority(authority);
     }
 
     private static byte[] reencodeAuthTupleField(org.ethereum.util.RLPElement element, int fieldIndex) {

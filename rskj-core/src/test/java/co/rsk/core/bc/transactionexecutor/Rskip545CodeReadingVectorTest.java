@@ -23,10 +23,13 @@ import co.rsk.core.RskAddress;
 import org.bouncycastle.util.encoders.Hex;
 import org.ethereum.core.Account;
 import org.ethereum.core.Repository;
+import org.ethereum.core.Rskip545TestSupport;
 import org.ethereum.vm.DataWord;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import static co.rsk.core.bc.transactionexecutor.Rskip545BlockLevelSupport.DELEGATE;
+import static co.rsk.core.bc.transactionexecutor.Rskip545BlockLevelSupport.INDICATOR_TO_DELEGATE;
 import static co.rsk.RskTestUtils.createRepository;
 import static co.rsk.core.bc.BlockExecutorTest.createAccount;
 import static co.rsk.core.bc.transactionexecutor.DelegatedEoaTestSupport.executeLegacyCall;
@@ -42,10 +45,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
  */
 class Rskip545CodeReadingVectorTest {
 
-    private static final RskAddress DELEGATE = new RskAddress("1234567890123456789012345678901234567890");
     /** CODESIZE PUSH1 0x00 MSTORE PUSH1 0x20 PUSH1 0x00 RETURN: returns the size of the executing code. */
     private static final byte[] DELEGATE_CODE = Hex.decode("3860005260206000f3");
-    private static final byte[] INDICATOR_TO_DELEGATE = Hex.decode("ef01001234567890123456789012345678901234567890");
     private static final byte[] DELEGATION_INDICATOR_HASH = Hex.decode("50ee8ea5591e28c2efaa0b2d630b17069144a5c286ff271c822335086104b976");
 
     private static final DataWord EXTCODESIZE_OF_A = DataWord.valueOf(0);
@@ -68,9 +69,7 @@ class Rskip545CodeReadingVectorTest {
         Account authority = createAccount("rskip545CodeReadingAuthority", track, Coin.ZERO);
         reader = readerAccount.getAddress();
 
-        track.createAccount(DELEGATE);
-        track.initializeStorage(DELEGATE);
-        track.saveCode(DELEGATE, DELEGATE_CODE);
+        Rskip545TestSupport.saveContract(track, DELEGATE, DELEGATE_CODE);
         saveDelegation(track, authority, INDICATOR_TO_DELEGATE);
         saveCode(track, readerAccount, readerCode(authority.getAddress()));
         track.commit();

@@ -110,13 +110,18 @@ final class DelegatedEoaTestSupport {
     }
 
     private static Block createBlock(TestSystemProperties config, Repository track, Transaction tx) {
+        return createBlock(config, track, tx, null);
+    }
+
+    /** Block 1 on top of a genesis whose state is the track's, holding only {@code tx}. */
+    static Block createBlock(TestSystemProperties config, Repository track, Transaction tx, BigInteger minimumGasPrice) {
         BlockGenerator blockGenerator = new BlockGenerator(Constants.regtest(), config.getActivationConfig());
         Block genesis = blockGenerator.getGenesisBlock();
         genesis.setStateRoot(track.getRoot());
-        return blockGenerator.createChildBlock(genesis, Collections.singletonList(tx), Collections.emptyList(), 1, null);
+        return blockGenerator.createChildBlock(genesis, Collections.singletonList(tx), Collections.emptyList(), 1, minimumGasPrice);
     }
 
-    private static TransactionExecutorFactory executorFactory(TestSystemProperties config) {
+    static TransactionExecutorFactory executorFactory(TestSystemProperties config) {
         BlockTxSignatureCache signatureCache = new BlockTxSignatureCache(new ReceivedTxSignatureCache());
         var btcBlockStoreFactory = new RepositoryBtcBlockStoreWithCache.Factory(config.getNetworkConstants().getBridgeConstants().getBtcParams());
         var bridgeSupportFactory = new BridgeSupportFactory(btcBlockStoreFactory, config.getNetworkConstants().getBridgeConstants(), config.getActivationConfig(), signatureCache);
