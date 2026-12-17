@@ -172,11 +172,6 @@ jobs:
   mining-tests:
     needs: build
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        build-from-source: ['false', 'true']
-    name: mining-tests (build-from-source ${{ matrix.build-from-source }})
     services:
       bitcoind1:
         image: ghcr.io/rsksmart/rskj/mit_bitcoind1:latest
@@ -207,8 +202,8 @@ jobs:
       - name: Checkout Mining Integration Tests Repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 #v7.0.1
         with:
-          repository: fmacleal/mining-integration-tests
-          ref: fmacleal/node-libcurl-5
+          repository: rsksmart/mining-integration-tests
+          ref: ${{ secrets.MINING_INTEGRATION_TESTS_REF }}
           token: ${{ secrets.GITHUB_TOKEN }}
           path: mining-integration-tests
 
@@ -222,12 +217,7 @@ jobs:
       - name: Install Mining Integration Tests dependencies
         working-directory: mining-integration-tests
         run: |
-          if [ "${{ matrix.build-from-source }}" = true ]; then
-            export npm_config_build_from_source=node-libcurl
-          fi
           npm ci
-          ls -la node_modules/node-libcurl/lib/binding/
-          node -e "console.log('node-libcurl uses', require('node-libcurl').Curl.getVersion())"
 
       - name: Change mining-integration-tests bitcoind url in config.json to localhost
         working-directory: mining-integration-tests
@@ -291,7 +281,6 @@ jobs:
 
           npm test
           kill $rskpid
-          grep -o '<testsuites[^>]*>' Results/mocha/Test-Results.xml
 
   unit-tests-java17:
     needs: build
