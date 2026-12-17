@@ -159,10 +159,10 @@ public class ReversibleTransactionExecutor {
 
         /**
          * We don't call Transaction.fromCallArguments(...) directly because it would
-         * reject a Type 2/4 call that omits the fee-cap fields, and it picks the transaction type
-         * from the RPC call's type field, which callers often leave out or set wrong. So we
-         * resolve the type ourselves and fill in the missing fee-cap defaults (see #applyFees)
-         * before building.
+         * reject a Type 2/4 call that omits the fee-cap fields, and it refuses a type field that
+         * disagrees with the fields, which callers often leave out or set wrong. So we resolve
+         * the type from the fields, ignore the type field, and fill in the missing fee-cap
+         * defaults (see #applyFees) before building.
          */
         private static Transaction buildReversibleTransaction(byte[] nonce, ReversibleTransactionParams params) {
             TransactionType type = params.type();

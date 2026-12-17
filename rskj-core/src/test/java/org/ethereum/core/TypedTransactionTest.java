@@ -293,7 +293,25 @@ class TypedTransactionTest {
     }
 
     @Test
-    void type1FromRpcArgs_withoutAccessList_encodeDecodePreservesBytes() {
+    void fromRpcArgs_emptyFeeCapStrings_areAbsent_onSendAndCall() {
+        org.ethereum.rpc.CallArguments args = new org.ethereum.rpc.CallArguments();
+        args.setTo("0x7986b3df570230288501eea3d890bd66948c9b79");
+        args.setGas("0x5208");
+        args.setGasPrice("0x1");
+        args.setMaxFeePerGas("");
+        args.setMaxPriorityFeePerGas("");
+        args.setValue("0x0");
+
+        Transaction tx = Transaction.fromCallArguments(args, () -> "0", (byte) 33);
+
+        assertEquals(TransactionType.LEGACY, tx.getType());
+        assertEquals(Coin.valueOf(1), tx.getGasPrice());
+        assertEquals(TransactionType.LEGACY,
+                new org.ethereum.rpc.converters.CallArgumentsToByteArray(args).resolveType());
+    }
+
+    @Test
+    void type1FromRpcArgs_emptyAccessList_encodeDecodePreservesBytes() {
         org.ethereum.rpc.CallArguments args = new org.ethereum.rpc.CallArguments();
         args.setFrom("0xcd2a3d9f938e13cd947ec05abc7fe734df8dd826");
         args.setTo("0x7986b3df570230288501eea3d890bd66948c9b79");
@@ -303,7 +321,7 @@ class TypedTransactionTest {
         args.setNonce("0x1");
         args.setChainId("0x21");
         args.setType("0x1");
-
+        args.setAccessList(java.util.List.of());
 
         Transaction tx = Transaction.fromCallArguments(args, () -> "0", (byte) 33);
         tx.sign(TEST_KEY.getPrivKeyBytes());
@@ -313,7 +331,7 @@ class TypedTransactionTest {
 
         assertEquals(TransactionType.TYPE_1, decoded.getType());
         assertArrayEquals(encoded, decoded.getEncoded(),
-            "Type 1 RPC envelope without access list must stay identical through encode/decode");
+            "Type 1 RPC envelope with an empty access list must stay identical through encode/decode");
     }
 
     @Test
@@ -351,6 +369,7 @@ class TypedTransactionTest {
         args.setValue("0x0");
         args.setChainId("0x21");
         args.setType("0x1");
+        args.setAccessList(java.util.List.of());
         // Intentionally omit nonce; the supplier must produce it.
         BigInteger nonce = BigInteger.valueOf(nonceValue);
 
