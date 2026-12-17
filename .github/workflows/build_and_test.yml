@@ -222,11 +222,8 @@ jobs:
 
       - name: Install Mining Integration Tests dependencies
         working-directory: mining-integration-tests
-        env:
-          npm_config_build_from_source: node-libcurl
         run: |
           npm ci
-          node -e "console.log('node-libcurl links', require('node-libcurl').Curl.getVersion())"
 
       - name: Change mining-integration-tests bitcoind url in config.json to localhost
         working-directory: mining-integration-tests
