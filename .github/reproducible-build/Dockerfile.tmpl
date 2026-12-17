@@ -1,4 +1,4 @@
-FROM eclipse-temurin:17-jdk@sha256:08295ab0f5007a37cbcc6679a8447a7278d9403f9f82acd80ed08cd10921e026 AS builder
+FROM eclipse-temurin:17-jdk@sha256:b077006a4e93bbc3c07575d09b2fd528d7f720b3ee31ee879d2433e437dbcbb1 AS builder
 
 RUN apt-get update -y && \
     apt-get install -y -qq --no-install-recommends git curl gnupg && \
@@ -20,7 +20,7 @@ RUN curl -sSL https://secchannel.rsk.co/SUPPORT.asc | gpg --import && \
     ./gradlew publishRskjPublicationToMavenLocal
 
 
-FROM eclipse-temurin:17-jre@sha256:f1515395c0695910a3ca665e973cc11013d1f50d265e61cb8c9156e999d914b4 AS runner
+FROM eclipse-temurin:17-jre@sha256:ce7dece87d45d67f2534fa4941e0db105c0daf5094600d1cbf1eee30cc8173d6 AS runner
 
 RUN useradd -m rsk
 
