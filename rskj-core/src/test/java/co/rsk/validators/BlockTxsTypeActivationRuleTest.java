@@ -18,21 +18,17 @@
 package co.rsk.validators;
 
 import co.rsk.blockchain.utils.BlockGenerator;
-import co.rsk.core.Coin;
 import co.rsk.remasc.RemascTransaction;
 import org.ethereum.config.blockchain.upgrades.ActivationConfig;
 import org.ethereum.config.blockchain.upgrades.ConsensusRule;
 import org.ethereum.config.blockchain.upgrades.NetworkUpgrade;
 import org.ethereum.core.Block;
-import org.ethereum.core.Rskip545TestSupport;
 import org.ethereum.core.Transaction;
 import org.ethereum.core.transaction.TransactionType;
-import org.ethereum.crypto.ECKey;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
-import java.math.BigInteger;
 import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.EnumSet;
@@ -41,6 +37,7 @@ import java.util.Map;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
+import static org.ethereum.core.Rskip545TestSupport.signedTransaction;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -57,15 +54,12 @@ class BlockTxsTypeActivationRuleTest {
     private static final long ACTIVE = BLOCK_HEIGHT;
     private static final long INACTIVE = BLOCK_HEIGHT + 1;
 
-    private static final ECKey SENDER_KEY = ECKey.fromPrivate(BigInteger.valueOf(1_000_001L));
-    private static final ECKey AUTHORITY_KEY = ECKey.fromPrivate(BigInteger.valueOf(1_000_002L));
-
     @ParameterizedTest(name = "{0}")
     @EnumSource(value = TransactionType.class, names = {"TYPE_1", "TYPE_2", "TYPE_4"})
     void isValid_typedTxBeforeRskip543_shouldReject(TransactionType type) {
         // Arrange
         BlockTxsTypeActivationRule rule = ruleWithActivations(INACTIVE, INACTIVE, INACTIVE);
-        Block block = blockWith(typedTx(type));
+        Block block = blockWith(signedTransaction(type));
 
         // Act
         boolean isValid = rule.isValid(block);
@@ -79,7 +73,7 @@ class BlockTxsTypeActivationRuleTest {
     void isValid_typedTxBeforeRskip546_shouldReject(TransactionType type) {
         // Arrange
         BlockTxsTypeActivationRule rule = ruleWithActivations(ACTIVE, ACTIVE, INACTIVE);
-        Block block = blockWith(typedTx(type));
+        Block block = blockWith(signedTransaction(type));
 
         // Act
         boolean isValid = rule.isValid(block);
@@ -92,7 +86,7 @@ class BlockTxsTypeActivationRuleTest {
     void isValid_type4TxBeforeRskip545_shouldReject() {
         // Arrange
         BlockTxsTypeActivationRule rule = ruleWithActivations(ACTIVE, INACTIVE, ACTIVE);
-        Block block = blockWith(typedTx(TransactionType.TYPE_4));
+        Block block = blockWith(signedTransaction(TransactionType.TYPE_4));
 
         // Act
         boolean isValid = rule.isValid(block);
@@ -106,7 +100,7 @@ class BlockTxsTypeActivationRuleTest {
     void isValid_type1Or2TxBeforeRskip545_shouldAccept(TransactionType type) {
         // Arrange
         BlockTxsTypeActivationRule rule = ruleWithActivations(ACTIVE, INACTIVE, ACTIVE);
-        Block block = blockWith(typedTx(type));
+        Block block = blockWith(signedTransaction(type));
 
         // Act
         boolean isValid = rule.isValid(block);
@@ -120,7 +114,7 @@ class BlockTxsTypeActivationRuleTest {
     void isValid_typedTxAtActivation_shouldAccept(TransactionType type) {
         // Arrange
         BlockTxsTypeActivationRule rule = ruleWithActivations(ACTIVE, ACTIVE, ACTIVE);
-        Block block = blockWith(typedTx(type));
+        Block block = blockWith(signedTransaction(type));
 
         // Act
         boolean isValid = rule.isValid(block);
@@ -133,7 +127,7 @@ class BlockTxsTypeActivationRuleTest {
     void isValid_legacyTxBeforeActivation_shouldAccept() {
         // Arrange
         BlockTxsTypeActivationRule rule = ruleWithActivations(INACTIVE, INACTIVE, INACTIVE);
-        Block block = blockWith(legacyTx());
+        Block block = blockWith(signedTransaction(TransactionType.LEGACY));
 
         // Act
         boolean isValid = rule.isValid(block);
@@ -146,7 +140,7 @@ class BlockTxsTypeActivationRuleTest {
     void isValid_typedTxAfterLegacyTxBeforeActivation_shouldReject() {
         // Arrange
         BlockTxsTypeActivationRule rule = ruleWithActivations(INACTIVE, INACTIVE, INACTIVE);
-        Block block = blockWith(legacyTx(), typedTx(TransactionType.TYPE_1));
+        Block block = blockWith(signedTransaction(TransactionType.LEGACY), signedTransaction(TransactionType.TYPE_1));
 
         // Act
         boolean isValid = rule.isValid(block);
@@ -178,22 +172,5 @@ class BlockTxsTypeActivationRuleTest {
 
         assertEquals(BLOCK_HEIGHT, block.getNumber());
         return block;
-    }
-
-    private static Transaction legacyTx() {
-        Transaction tx = Transaction.builder()
-                .chainId(Rskip545TestSupport.REGTEST_CHAIN_ID)
-                .nonce(BigInteger.ZERO)
-                .gasPrice(Coin.valueOf(10))
-                .gasLimit(BigInteger.valueOf(21_000))
-                .receiveAddress(Rskip545TestSupport.DEFAULT_RECEIVER)
-                .value(Coin.ZERO)
-                .build();
-        tx.sign(SENDER_KEY.getPrivKeyBytes());
-        return tx;
-    }
-
-    private static Transaction typedTx(TransactionType type) {
-        return Rskip545TestSupport.signedTypedTransaction(type, SENDER_KEY, AUTHORITY_KEY);
     }
 }

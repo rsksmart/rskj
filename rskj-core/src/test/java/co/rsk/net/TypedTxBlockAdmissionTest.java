@@ -19,7 +19,6 @@ package co.rsk.net;
 
 import co.rsk.blockchain.utils.BlockGenerator;
 import co.rsk.blockchain.utils.BlockMiner;
-import co.rsk.core.Coin;
 import co.rsk.net.messages.BlockMessage;
 import co.rsk.net.messages.MessageVisitor;
 import co.rsk.net.sync.SnapProcessor;
@@ -28,10 +27,8 @@ import co.rsk.scoring.EventType;
 import co.rsk.scoring.PeerScoringManager;
 import org.ethereum.config.blockchain.upgrades.ActivationConfig;
 import org.ethereum.core.Block;
-import org.ethereum.core.Rskip545TestSupport;
 import org.ethereum.core.Transaction;
 import org.ethereum.core.transaction.TransactionType;
-import org.ethereum.crypto.ECKey;
 import org.ethereum.net.server.ChannelManager;
 import org.ethereum.util.RskTestContext;
 import org.junit.jupiter.api.AfterEach;
@@ -40,11 +37,11 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
-import java.math.BigInteger;
 import java.net.InetAddress;
 import java.nio.file.Path;
 import java.util.List;
 
+import static org.ethereum.core.Rskip545TestSupport.signedTransaction;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -68,9 +65,6 @@ class TypedTxBlockAdmissionTest {
     private static final long ACTIVE = BLOCK_HEIGHT;
     private static final long INACTIVE = BLOCK_HEIGHT + 1;
 
-    private static final ECKey SENDER_KEY = ECKey.fromPrivate(BigInteger.valueOf(1_000_001L));
-    private static final ECKey AUTHORITY_KEY = ECKey.fromPrivate(BigInteger.valueOf(1_000_002L));
-
     @TempDir
     Path tempDir;
 
@@ -92,7 +86,7 @@ class TypedTxBlockAdmissionTest {
     void apply_typedTxBlockBeforeActivation_shouldPunishSenderAndNotRelay(TransactionType type) {
         // Arrange
         startNodeWithTypedTxsActivatingAt(INACTIVE);
-        Block block = minedChildOfGenesisWith(typedTx(type));
+        Block block = minedChildOfGenesisWith(signedTransaction(type));
         MessageVisitor visitor = messageVisitorForPeer();
 
         // Act
@@ -110,7 +104,7 @@ class TypedTxBlockAdmissionTest {
     void apply_typedTxBlockAtActivation_shouldCreditSenderAndRelay(TransactionType type) {
         // Arrange
         startNodeWithTypedTxsActivatingAt(ACTIVE);
-        Block block = minedChildOfGenesisWith(typedTx(type));
+        Block block = minedChildOfGenesisWith(signedTransaction(type));
         MessageVisitor visitor = messageVisitorForPeer();
 
         // Act
@@ -127,7 +121,7 @@ class TypedTxBlockAdmissionTest {
     void apply_legacyTxBlockBeforeActivation_shouldCreditSenderAndRelay() {
         // Arrange
         startNodeWithTypedTxsActivatingAt(INACTIVE);
-        Block block = minedChildOfGenesisWith(legacyTx());
+        Block block = minedChildOfGenesisWith(signedTransaction(TransactionType.LEGACY));
         MessageVisitor visitor = messageVisitorForPeer();
 
         // Act
@@ -145,7 +139,7 @@ class TypedTxBlockAdmissionTest {
     void blockValidationRule_typedTxBlockBeforeActivation_shouldReject(TransactionType type) {
         // Arrange
         startNodeWithTypedTxsActivatingAt(INACTIVE);
-        Block block = minedChildOfGenesisWith(typedTx(type));
+        Block block = minedChildOfGenesisWith(signedTransaction(type));
 
         // Act
         boolean isValid = context.getBlockValidationRule().isValid(block);
@@ -159,7 +153,7 @@ class TypedTxBlockAdmissionTest {
     void blockValidationRule_typedTxBlockAtActivation_shouldAccept(TransactionType type) {
         // Arrange
         startNodeWithTypedTxsActivatingAt(ACTIVE);
-        Block block = minedChildOfGenesisWith(typedTx(type));
+        Block block = minedChildOfGenesisWith(signedTransaction(type));
 
         // Act
         boolean isValid = context.getBlockValidationRule().isValid(block);
@@ -172,7 +166,7 @@ class TypedTxBlockAdmissionTest {
     void blockValidationRule_legacyTxBlockBeforeActivation_shouldAccept() {
         // Arrange
         startNodeWithTypedTxsActivatingAt(INACTIVE);
-        Block block = minedChildOfGenesisWith(legacyTx());
+        Block block = minedChildOfGenesisWith(signedTransaction(TransactionType.LEGACY));
 
         // Act
         boolean isValid = context.getBlockValidationRule().isValid(block);
@@ -224,22 +218,5 @@ class TypedTxBlockAdmissionTest {
 
     private Block receivedFromTheWire(Block block) {
         return context.getBlockFactory().decodeBlock(block.getEncoded());
-    }
-
-    private static Transaction legacyTx() {
-        Transaction tx = Transaction.builder()
-                .chainId(Rskip545TestSupport.REGTEST_CHAIN_ID)
-                .nonce(BigInteger.ZERO)
-                .gasPrice(Coin.valueOf(10))
-                .gasLimit(BigInteger.valueOf(21_000))
-                .receiveAddress(Rskip545TestSupport.DEFAULT_RECEIVER)
-                .value(Coin.ZERO)
-                .build();
-        tx.sign(SENDER_KEY.getPrivKeyBytes());
-        return tx;
-    }
-
-    private static Transaction typedTx(TransactionType type) {
-        return Rskip545TestSupport.signedTypedTransaction(type, SENDER_KEY, AUTHORITY_KEY);
     }
 }
