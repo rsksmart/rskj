@@ -202,8 +202,8 @@ jobs:
       - name: Checkout Mining Integration Tests Repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 #v7.0.1
         with:
-          repository: fmacleal/mining-integration-tests
-          ref: fmacleal/node-libcurl-5
+          repository: rsksmart/mining-integration-tests
+          ref: ${{ secrets.MINING_INTEGRATION_TESTS_REF }}
           token: ${{ secrets.GITHUB_TOKEN }}
           path: mining-integration-tests
 
