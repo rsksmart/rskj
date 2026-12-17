@@ -30,7 +30,7 @@ Run these commands in the terminal:
 ```shell
 git clone --recursive https://github.com/rsksmart/rskj.git
 cd rskj
-git checkout tags/LOVELL-7.0.0 -b LOVELL-7.0.0
+git checkout tags/CARDAMOM-10.0.0 -b CARDAMOM-10.0.0
 ```
 
 *Note:* It is better to download the code into a short path.
