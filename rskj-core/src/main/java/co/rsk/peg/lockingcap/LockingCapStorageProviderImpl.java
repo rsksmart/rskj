@@ -45,10 +45,26 @@ public class LockingCapStorageProviderImpl implements LockingCapStorageProvider 
             return;
         }
 
-        Coin currentLockingCap = getLockingCap(activations).orElse(null);
+        if (lockingCap == null) {
+            // Nothing read the locking cap and nothing set it during this
+            // transaction, so there is nothing to save.
+            //
+            // The previous code called getLockingCap() here, which falls
+            // through to initializeLockingCap() and reads the cell from the
+            // repository whenever the field is uncached -- then wrote the
+            // identical value straight back. Every Bridge transaction after
+            // RSKIP134 therefore paid for a full trie descent to the cap cell
+            // and a redundant write, including transactions that have nothing
+            // to do with the cap, such as updateCollections().
+            //
+            // Every other storage provider on this bridge already guards its
+            // save the same way; see FeePerKbStorageProviderImpl.saveFeePerKb.
+            return;
+        }
+
         bridgeStorageAccessor.saveToRepository(
             LOCKING_CAP.getKey(),
-            currentLockingCap,
+            lockingCap,
             BridgeSerializationUtils::serializeCoin
         );
     }
