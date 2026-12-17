@@ -85,6 +85,12 @@ public final class Rskip545TestSupport {
         return ByteUtil.merge(new byte[]{0x60, len, 0x60, 0x0c, 0x60, 0x00, 0x39, 0x60, len, 0x60, 0x00, (byte) 0xf3}, runtime);
     }
 
+    /** Deploys the slot-0 incrementer and delegates the account to it, as a set-code transaction would. */
+    public static void delegateToSlot0Incrementer(Repository repository, RskAddress account) {
+        saveContract(repository, SLOT_0_INCREMENTER, SLOT_0_INCREMENTING_CODE);
+        saveDelegation(repository, account, INDICATOR_TO_SLOT_0_INCREMENTER);
+    }
+
     /** Slot 0 of the account, zero when it was never written. */
     public static DataWord storageSlot0(AccountInformationProvider repository, RskAddress account) {
         DataWord value = repository.getStorageValue(account, DataWord.ZERO);

@@ -38,6 +38,7 @@ import co.rsk.bitcoinj.wallet.Wallet;
 import co.rsk.blockchain.utils.BlockGenerator;
 import co.rsk.core.BlockDifficulty;
 import co.rsk.core.RskAddress;
+import co.rsk.core.bc.transactionexecutor.DelegatedEoaTestSupport;
 import co.rsk.crypto.Keccak256;
 import co.rsk.peg.bitcoin.BitcoinTestUtils;
 import co.rsk.peg.bitcoin.MerkleBranch;
@@ -78,6 +79,7 @@ import org.ethereum.TestUtils;
 import org.ethereum.config.Constants;
 import org.ethereum.config.blockchain.upgrades.ActivationConfig;
 import org.ethereum.config.blockchain.upgrades.ActivationConfigsForTest;
+import org.ethereum.config.blockchain.upgrades.ConsensusRule;
 import org.ethereum.core.*;
 import org.ethereum.crypto.ECKey;
 import org.ethereum.crypto.HashUtil;
@@ -1726,6 +1728,97 @@ public class BridgeSupportIT {
         UTXO changeUtxo = retiringFederationUtxos.get(0);
         assertThat(changeUtxo.getValue(), is(changeValue));
         assertThat(changeUtxo.getScript().getToAddress(params), is(retiringFederationAddress));
+    }
+
+    /**
+     * RSKIP-545: a peg-in to a delegated account adds to its balance without running the delegated
+     * code. The account is delegated to a contract whose code adds 1 to storage slot 0. A call to the
+     * account runs that code once before the peg-in, so slot 0 must still be 1 after it.
+     */
+    @Test
+    void registerBtcTransaction_peginToADelegatedAccount_raisesItsBalanceWithoutRunningTheDelegatedCode() throws Exception {
+        activations = ACTIVATIONS_ALL;
+        assertTrue(activations.isActive(ConsensusRule.RSKIP545));
+
+        List<BtcECKey> federationKeys = Arrays.asList(
+            BtcECKey.fromPrivate(Hex.decode("fa01")),
+            BtcECKey.fromPrivate(Hex.decode("fa02"))
+        );
+        federationKeys.sort(BtcECKey.PUBKEY_COMPARATOR);
+        FederationArgs federationArgs = new FederationArgs(
+            FederationTestUtils.getFederationMembersWithBtcKeys(federationKeys),
+            Instant.ofEpochMilli(1000L),
+            0L,
+            btcParams
+        );
+        Federation federation = FederationFactory.buildStandardMultiSigFederation(federationArgs);
+
+        BtcECKey srcKey = new BtcECKey();
+        RskAddress delegatedAccount = new RskAddress(org.ethereum.crypto.ECKey.fromPrivate(srcKey.getPrivKey()).getAddress());
+
+        Repository repository = createRepository();
+        repository.addBalance(PrecompiledContracts.BRIDGE_ADDR, LIMIT_MONETARY_BASE);
+        Rskip545TestSupport.delegateToSlot0Incrementer(repository, delegatedAccount);
+        DelegatedEoaTestSupport.callFromNewSender(repository, delegatedAccount);
+        assertEquals(DataWord.ONE, Rskip545TestSupport.storageSlot0(repository, delegatedAccount),
+            "the call to the account ran the delegated code once");
+        Block executionBlock = Mockito.mock(Block.class);
+        Mockito.when(executionBlock.getNumber()).thenReturn(10L);
+
+        Repository track = repository.startTracking();
+
+        BtcTransaction pegin = new BtcTransaction(btcParams);
+        pegin.addOutput(Coin.COIN.multiply(5), federation.getAddress());
+        pegin.addInput(BitcoinTestUtils.createHash(1), 0, ScriptBuilder.createInputScript(null, srcKey));
+
+        BtcBlockStoreWithCache btcBlockStore = mock(BtcBlockStoreWithCache.class);
+        FederationStorageProvider federationStorageProvider = createFederationStorageProvider(track);
+        federationStorageProvider.setNewFederation(federation);
+        FederationSupport federationSupport = federationSupportBuilder
+            .withFederationConstants(federationConstants)
+            .withFederationStorageProvider(federationStorageProvider)
+            .withRskExecutionBlock(executionBlock)
+            .build();
+        BridgeStorageProvider provider = new BridgeStorageProvider(
+            track,
+            bridgeRegTestConstants.getBtcParams(),
+            activationsBeforeForks
+        );
+        LockWhitelist whitelist = whitelistStorageProvider.getLockWhitelist(activations, btcParams);
+        Address srcBtcAddress = srcKey.toAddress(btcParams);
+        whitelist.put(srcBtcAddress, new OneOffWhiteListEntry(srcBtcAddress, Coin.COIN.multiply(5)));
+
+        BtcBlockStoreWithCache.Factory mockFactory = mock(BtcBlockStoreWithCache.Factory.class);
+        when(mockFactory.newInstance(track, bridgeRegTestConstants, provider, activations)).thenReturn(btcBlockStore);
+        bridgeSupport = bridgeSupportBuilder
+            .withBridgeConstants(bridgeRegTestConstants)
+            .withProvider(provider)
+            .withBtcLockSenderProvider(new BtcLockSenderProvider())
+            .withRepository(track)
+            .withBtcBlockStoreFactory(mockFactory)
+            .withExecutionBlock(executionBlock)
+            .withActivations(activations)
+            .withFederationSupport(federationSupport)
+            .withWhitelistSupport(whitelistSupport)
+            .build();
+
+        PartialMerkleTree pmt = new PartialMerkleTree(btcParams, new byte[]{0x3f}, Collections.singletonList(pegin.getHash()), 1);
+        Sha256Hash merkleRoot = pmt.getTxnHashAndMerkleRoot(new ArrayList<>());
+        co.rsk.bitcoinj.core.BtcBlock registerHeader = new co.rsk.bitcoinj.core.BtcBlock(
+            btcParams, 1, BitcoinTestUtils.createHash(1), merkleRoot, 1, 1, 1, new ArrayList<>());
+        int height = 30;
+        mockChainOfStoredBlocks(btcBlockStore, registerHeader, 35, height);
+
+        bridgeSupport.registerBtcTransaction(mock(Transaction.class), pegin.bitcoinSerialize(), height, pmt.bitcoinSerialize());
+        bridgeSupport.save();
+        track.commit();
+
+        assertEquals(co.rsk.core.Coin.fromBitcoin(Coin.COIN.multiply(5)), repository.getBalance(delegatedAccount),
+            "the peg-in raised the balance");
+        assertArrayEquals(Rskip545TestSupport.INDICATOR_TO_SLOT_0_INCREMENTER, repository.getCode(delegatedAccount),
+            "the account is still delegated");
+        assertEquals(DataWord.ONE, Rskip545TestSupport.storageSlot0(repository, delegatedAccount),
+            "the peg-in did not run the delegated code");
     }
 
     @Test
