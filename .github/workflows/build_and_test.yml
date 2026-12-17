@@ -207,6 +207,13 @@ jobs:
           token: ${{ secrets.GITHUB_TOKEN }}
           path: mining-integration-tests
 
+      # node-libcurl builds from source when its prebuilt binary download fails.
+      # The source build needs curl-config, which the runner image does not ship.
+      - name: Install libcurl development headers
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libcurl4-openssl-dev
+
       - name: Install Mining Integration Tests dependencies
         working-directory: mining-integration-tests
         run: |
