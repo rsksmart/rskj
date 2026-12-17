@@ -172,6 +172,10 @@ jobs:
   mining-tests:
     needs: build
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node: ['12.x', '26.x']
     services:
       bitcoind1:
         image: ghcr.io/rsksmart/rskj/mit_bitcoind1:latest
@@ -194,15 +198,15 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 #v7.1.0
         with:
-          node-version: '26.x'
+          node-version: ${{ matrix.node }}
       - name: Check Node.js version
         run: node --version
 
       - name: Checkout Mining Integration Tests Repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 #v7.0.1
         with:
-          repository: rsksmart/mining-integration-tests
-          ref: ${{ secrets.MINING_INTEGRATION_TESTS_REF }}
+          repository: fmacleal/mining-integration-tests
+          ref: fmacleal/replace-node-libcurl-with-net
           token: ${{ secrets.GITHUB_TOKEN }}
           path: mining-integration-tests
 
