@@ -21,6 +21,7 @@ import co.rsk.core.Coin;
 import co.rsk.core.RskAddress;
 import co.rsk.db.RepositorySnapshot;
 import co.rsk.test.World;
+import co.rsk.test.builders.AccountBuilder;
 import org.ethereum.config.Constants;
 import org.ethereum.core.transaction.SetCodeAuthorization;
 import org.ethereum.core.transaction.TransactionType;
@@ -197,6 +198,27 @@ public final class Rskip545TestSupport {
                     .build();
             default -> throw new IllegalArgumentException("Not a typed transaction: " + type);
         };
+    }
+
+    /**
+     * Builds a legacy, Type 1, 2 or 4 transaction to {@link #DEFAULT_RECEIVER} with the shared test
+     * {@link co.rsk.test.builders.TransactionBuilder}, signed by a fixed sender account. A Type 4 transaction
+     * carries one authorization to {@link #DEFAULT_DELEGATE}, signed by a fixed authority account. The same type
+     * gives the same transaction on every run.
+     */
+    public static Transaction signedTransaction(TransactionType type) {
+        co.rsk.test.builders.TransactionBuilder builder = new co.rsk.test.builders.TransactionBuilder()
+                .sender(new AccountBuilder().name("sender").build())
+                .receiverAddress(DEFAULT_RECEIVER.getBytes())
+                .gasPrice(BigInteger.TEN);
+        if (type != TransactionType.LEGACY) {
+            builder.transactionType(type.getByteCode());
+        }
+        if (type == TransactionType.TYPE_4) {
+            builder.authorization(new AccountBuilder().name("authority").build(), DEFAULT_DELEGATE, BigInteger.ZERO,
+                    REGTEST_CHAIN_ID);
+        }
+        return builder.build();
     }
 
     public static CallArguments defaultType4CallArguments(byte[] data) {
