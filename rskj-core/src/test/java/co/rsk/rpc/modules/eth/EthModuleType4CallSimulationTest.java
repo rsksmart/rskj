@@ -354,6 +354,45 @@ class EthModuleType4CallSimulationTest {
                         + ") to be added; baseline=" + baseline + " withAuthorization=" + withAuthorization);
     }
 
+
+    @Test
+    void estimateGas_destinationIsDelegated_includesTheResolution() {
+        RskAddress codelessDelegate = new RskAddress("0x1234567890123456789012345678901234567890");
+
+        SetCodeAuthorization auth = Rskip545TestSupport.createSignedAuthorization(
+                authorityA.getEcKey(), codelessDelegate, BigInteger.ZERO, CHAIN_ID);
+
+        Transaction delegating = Transaction.builder()
+                .type(TransactionType.TYPE_4)
+                .chainId(CHAIN_ID)
+                .nonce(BigInteger.ZERO)
+                .gasLimit(BigInteger.valueOf(200_000))
+                .maxPriorityFeePerGas(co.rsk.core.Coin.valueOf(1_000_000_000L))
+                .maxFeePerGas(co.rsk.core.Coin.valueOf(2_000_000_000L))
+                .receiveAddress(plainEoaWithNoCode.getAddress())
+                .value(co.rsk.core.Coin.ZERO)
+                .authorizationList(List.of(auth))
+                .build();
+        delegating.sign(plainEoaWithNoCode.getEcKey().getPrivKeyBytes());
+
+        Block block = mine(world.getBlockChain().getBestBlock(), List.of(delegating));
+        RepositorySnapshot after = world.getRepositoryLocator().snapshotAt(block.getHeader());
+        assertTrue(after.isActiveDelegatedEOA(authorityA.getAddress()),
+                "fixture must model an estimate whose destination is resolved through a delegation");
+
+        long toPlain = estimateTransfer(authorityB.getAddress());
+        long toDelegated = estimateTransfer(authorityA.getAddress());
+
+        assertEquals(GasCost.DELEGATION_RESOLUTION_COST, toDelegated - toPlain,
+                "eth_estimateGas must cover the resolution the broadcast will be charged; toPlain="
+                        + toPlain + " toDelegated=" + toDelegated);
+    }
+
+    private long estimateTransfer(RskAddress to) {
+        CallArgumentsParam params = callArgumentsParam(plainEoaWithNoCode.getAddress(), to, new byte[0], null, null);
+        return HexUtils.jsonHexToLong(ethGas.estimateGas(params, new BlockIdentifierParam("latest")));
+    }
+
     @Test
     void estimateGas_type4WithAccessList_addsAccessListIntrinsicGas() {
         SetCodeAuthorization auth = Rskip545TestSupport.createSignedAuthorization(authorityA.getEcKey(), const42, BigInteger.ZERO, CHAIN_ID);

@@ -108,6 +108,7 @@ public class GasCost {
     public static final long MAX_GAS = Long.MAX_VALUE;
     public static final long PER_EMPTY_ACCOUNT_COST = 25000L;
     public static final long PER_AUTH_BASE_COST = 15500L;
+    public static final long DELEGATION_RESOLUTION_COST = 700;
 
     /**
      * An exception which is thrown be methods in GasCost when

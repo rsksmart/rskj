@@ -90,11 +90,13 @@ transaction_build txTransitionType4
     authorization acc1 0000000000000000000000000000000000000003 3
     build
 
+# acc1 is delegated by txTransitionType4 above, so reaching it now costs
+# the intrinsic 21000 plus DELEGATION_RESOLUTION_COST (RSKIP-545)
 transaction_build txTransitionLegacy
     sender acc2
     receiver acc1
     value 100
-    gas 21000
+    gas 21700
     build
 
 block_build b05

@@ -30,6 +30,8 @@ import com.typesafe.config.ConfigValueFactory;
 import org.ethereum.config.Constants;
 import org.ethereum.config.blockchain.upgrades.ConsensusRule;
 import org.ethereum.core.transaction.TransactionType;
+import org.ethereum.util.ByteUtil;
+import org.ethereum.vm.GasCost;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
@@ -152,6 +154,12 @@ class Rskip545HardforkTest {
     void transitionBlock_legacyReceipt_hasNoTypedPrefix() {
         byte[] encoded = world.getTransactionReceiptByName("txTransitionLegacy").getEncoded();
         assertTrue((encoded[0] & 0xFF) >= 0xc0);
+    }
+
+    @Test
+    void transitionBlock_legacyToDelegatedAccount_paysTheResolution() {
+        assertEquals(GasCost.TRANSACTION + GasCost.DELEGATION_RESOLUTION_COST,
+                ByteUtil.byteArrayToLong(world.getTransactionReceiptByName("txTransitionLegacy").getGasUsed()), "acc1 is delegated earlier in this block, so reaching it costs the resolution");
     }
 
     @Test
