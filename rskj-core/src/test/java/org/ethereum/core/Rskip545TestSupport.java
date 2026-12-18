@@ -19,8 +19,10 @@ package org.ethereum.core;
 
 import co.rsk.core.Coin;
 import co.rsk.core.RskAddress;
+import co.rsk.core.bc.AccountInformationProvider;
 import co.rsk.db.RepositorySnapshot;
 import co.rsk.test.World;
+import org.bouncycastle.util.encoders.Hex;
 import org.ethereum.config.Constants;
 import org.ethereum.core.transaction.SetCodeAuthorization;
 import org.ethereum.core.transaction.TransactionType;
@@ -33,6 +35,7 @@ import org.ethereum.rpc.CallArguments;
 import org.ethereum.util.ByteUtil;
 import org.ethereum.util.RLP;
 import org.ethereum.util.RLPList;
+import org.ethereum.vm.DataWord;
 
 import java.math.BigInteger;
 import java.util.List;
@@ -51,6 +54,21 @@ public final class Rskip545TestSupport {
     public static final byte[] EMPTY_AUTH_LIST = RLP.encodeList();
     public static final RskAddress DEFAULT_DELEGATE =
             new RskAddress("0x0000000000000000000000000000000000000003");
+    /** The delegate address of the RSKIP-545 test cases, and its delegation indicator. */
+    public static final RskAddress SPEC_DELEGATE =
+            new RskAddress("0x1234567890123456789012345678901234567890");
+    public static final byte[] INDICATOR_TO_SPEC_DELEGATE =
+            Hex.decode("ef01001234567890123456789012345678901234567890");
+
+    /**
+     * A delegate for the protocol-credit tests. Each run of its code adds 1 to storage slot 0 of the
+     * account it runs as, so slot 0 counts the runs. The incrementer is deployed at the spec's
+     * delegate address.
+     */
+    public static final RskAddress SLOT_0_INCREMENTER = SPEC_DELEGATE;
+    /** PUSH1 1 PUSH1 0 SLOAD ADD PUSH1 0 SSTORE STOP. */
+    public static final byte[] SLOT_0_INCREMENTING_CODE = Hex.decode("60016000540160005500");
+    public static final byte[] INDICATOR_TO_SLOT_0_INCREMENTER = INDICATOR_TO_SPEC_DELEGATE;
 
     private Rskip545TestSupport() {
     }
@@ -65,6 +83,18 @@ public final class Rskip545TestSupport {
         }
         byte len = (byte) runtime.length;
         return ByteUtil.merge(new byte[]{0x60, len, 0x60, 0x0c, 0x60, 0x00, 0x39, 0x60, len, 0x60, 0x00, (byte) 0xf3}, runtime);
+    }
+
+    /** Deploys the slot-0 incrementer and delegates the account to it, as a set-code transaction would. */
+    public static void delegateToSlot0Incrementer(Repository repository, RskAddress account) {
+        saveContract(repository, SLOT_0_INCREMENTER, SLOT_0_INCREMENTING_CODE);
+        saveDelegation(repository, account, INDICATOR_TO_SLOT_0_INCREMENTER);
+    }
+
+    /** Slot 0 of the account, zero when it was never written. */
+    public static DataWord storageSlot0(AccountInformationProvider repository, RskAddress account) {
+        DataWord value = repository.getStorageValue(account, DataWord.ZERO);
+        return value == null ? DataWord.ZERO : value;
     }
 
     public static RepositorySnapshot snapshotAtBest(World world) {
@@ -312,6 +342,25 @@ public final class Rskip545TestSupport {
                 RLP.encodeElement(null)
         };
         return Transaction.fromRaw(buildRawType4Bytes(fields));
+    }
+
+    /**
+     * Replaces any existing account with one holding empty storage and the given code, so its
+     * balance and nonce become zero.
+     */
+    public static void saveContract(Repository repository, RskAddress account, byte[] code) {
+        repository.createAccount(account);
+        repository.initializeStorage(account);
+        repository.saveCode(account, code);
+    }
+
+    /**
+     * Writes a delegation directly into state, as a set-code transaction would have. Like
+     * {@link #saveContract}, it replaces any existing account, so its balance and nonce become zero.
+     */
+    public static void saveDelegation(Repository repository, RskAddress authority, byte[] indicator) {
+        saveContract(repository, authority, indicator);
+        repository.setDelegationAuthority(authority);
     }
 
     private static byte[] reencodeAuthTupleField(org.ethereum.util.RLPElement element, int fieldIndex) {

@@ -20,6 +20,7 @@ package co.rsk.core.bc.transactionexecutor;
 import co.rsk.blockchain.utils.BlockGenerator;
 import co.rsk.config.TestSystemProperties;
 import co.rsk.core.Coin;
+import co.rsk.core.RskAddress;
 import co.rsk.core.TransactionExecutorFactory;
 import co.rsk.peg.BridgeSupportFactory;
 import co.rsk.peg.RepositoryBtcBlockStoreWithCache;
@@ -41,11 +42,12 @@ import org.ethereum.vm.program.invoke.ProgramInvokeFactoryImpl;
 import java.math.BigInteger;
 import java.util.Collections;
 
+import static co.rsk.core.bc.BlockExecutorTest.createAccount;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-final class DelegatedEoaTestSupport {
+public final class DelegatedEoaTestSupport {
 
     static final long GAS_LIMIT = 2_000_000;
 
@@ -96,12 +98,27 @@ final class DelegatedEoaTestSupport {
         return executor;
     }
 
+    /**
+     * Sends a plain call to {@code receiver}, with RSKIP-545 active, from a new sender funded in
+     * {@code repository}, and leaves the outcome in {@code repository}. The call is valid even when
+     * what it runs fails, so the caller checks what the run left behind.
+     */
+    public static void callFromNewSender(Repository repository, RskAddress receiver) {
+        TestSystemProperties config = rskip545Active();
+        Account sender = createAccount("delegatedEoaCallSender", repository, Coin.valueOf(GAS_LIMIT));
+        execute(config, repository, legacyCall(config, sender, receiver, Coin.ZERO));
+    }
+
     static Transaction legacyCall(TestSystemProperties config, Account sender, Account receiver, Coin value) {
+        return legacyCall(config, sender, receiver.getAddress(), value);
+    }
+
+    private static Transaction legacyCall(TestSystemProperties config, Account sender, RskAddress receiver, Coin value) {
         Transaction tx = Transaction.builder()
                 .nonce(BigInteger.ZERO)
                 .gasPrice(BigInteger.ONE)
                 .gasLimit(BigInteger.valueOf(GAS_LIMIT))
-                .receiveAddress(receiver.getAddress())
+                .receiveAddress(receiver)
                 .chainId(config.getNetworkConstants().getChainId())
                 .value(value)
                 .build();
@@ -110,13 +127,18 @@ final class DelegatedEoaTestSupport {
     }
 
     private static Block createBlock(TestSystemProperties config, Repository track, Transaction tx) {
+        return createBlock(config, track, tx, null);
+    }
+
+    /** Block 1 on top of a genesis whose state is the track's, holding only {@code tx}. */
+    static Block createBlock(TestSystemProperties config, Repository track, Transaction tx, BigInteger minimumGasPrice) {
         BlockGenerator blockGenerator = new BlockGenerator(Constants.regtest(), config.getActivationConfig());
         Block genesis = blockGenerator.getGenesisBlock();
         genesis.setStateRoot(track.getRoot());
-        return blockGenerator.createChildBlock(genesis, Collections.singletonList(tx), Collections.emptyList(), 1, null);
+        return blockGenerator.createChildBlock(genesis, Collections.singletonList(tx), Collections.emptyList(), 1, minimumGasPrice);
     }
 
-    private static TransactionExecutorFactory executorFactory(TestSystemProperties config) {
+    static TransactionExecutorFactory executorFactory(TestSystemProperties config) {
         BlockTxSignatureCache signatureCache = new BlockTxSignatureCache(new ReceivedTxSignatureCache());
         var btcBlockStoreFactory = new RepositoryBtcBlockStoreWithCache.Factory(config.getNetworkConstants().getBridgeConstants().getBtcParams());
         var bridgeSupportFactory = new BridgeSupportFactory(btcBlockStoreFactory, config.getNetworkConstants().getBridgeConstants(), config.getActivationConfig(), signatureCache);
