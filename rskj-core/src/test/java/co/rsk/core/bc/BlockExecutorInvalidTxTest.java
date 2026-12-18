@@ -218,7 +218,6 @@ class BlockExecutorInvalidTxTest {
     private Transaction mockTransaction(String name) {
         Transaction tx = mock(Transaction.class, name);
         lenient().when(tx.getHash()).thenReturn(new co.rsk.crypto.Keccak256(org.ethereum.TestUtils.generateBytes(name, 32)));
-        lenient().when(tx.isRemascTransaction(anyInt(), anyInt())).thenReturn(false);
         lenient().when(tx.getGasLimit()).thenReturn(BigInteger.valueOf(21000).toByteArray());
         return tx;
     }

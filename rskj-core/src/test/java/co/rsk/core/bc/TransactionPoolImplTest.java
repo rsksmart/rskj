@@ -20,7 +20,6 @@ package co.rsk.core.bc;
 
 import co.rsk.blockchain.utils.BlockGenerator;
 import co.rsk.config.RskSystemProperties;
-import org.ethereum.config.Constants;
 import co.rsk.core.Coin;
 import co.rsk.core.genesis.TestGenesisLoader;
 import co.rsk.db.RepositoryLocator;
@@ -28,7 +27,16 @@ import co.rsk.net.handler.quota.TxQuotaChecker;
 import co.rsk.remasc.RemascTransaction;
 import co.rsk.test.builders.BlockBuilder;
 import org.ethereum.TestUtils;
-import org.ethereum.core.*;
+import org.ethereum.config.Constants;
+import org.ethereum.core.Account;
+import org.ethereum.core.Block;
+import org.ethereum.core.Blockchain;
+import org.ethereum.core.DelegationCodeResolver;
+import org.ethereum.core.ReceivedTxSignatureCache;
+import org.ethereum.core.Repository;
+import org.ethereum.core.Transaction;
+import org.ethereum.core.TransactionPoolAddResult;
+import org.ethereum.core.TransactionTypePrefix;
 import org.ethereum.core.genesis.GenesisLoader;
 import org.ethereum.listener.GasPriceTracker;
 import org.ethereum.util.RskTestContext;
@@ -46,9 +54,22 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 
-import static org.ethereum.util.TransactionFactoryHelper.*;
+import static org.ethereum.util.TransactionFactoryHelper.createAccount;
+import static org.ethereum.util.TransactionFactoryHelper.createSampleTransaction;
+import static org.ethereum.util.TransactionFactoryHelper.createSampleTransactionWithData;
+import static org.ethereum.util.TransactionFactoryHelper.createSampleTransactionWithGasPrice;
+import static org.ethereum.util.TransactionFactoryHelper.withZeroNonceSpelledAsZeroByte;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.*;
+import static org.mockito.Mockito.clearInvocations;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.eq;
+import static org.mockito.Mockito.isNull;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 /**
  * Created by ajlopez on 08/08/2016.
@@ -661,6 +682,54 @@ class TransactionPoolImplTest {
         Assertions.assertFalse(transactionPool.getPendingTransactions().stream().anyMatch(tx -> tx.getHash().equals(tx1.getHash())));
     }
 
+    // Nonce 0 has two RLP spellings, 0x80 and 0x00. A same-nonce replacement in the other spelling
+    // replaces the pending transaction, so the balance check must count only the replacement.
+    @Test
+    void zeroByteNonceReplacementOfCanonicalZeroNonce_isAccepted() {
+        createTestAccounts(2, costOfOneTransferAtGasPrice(2));
+        Transaction pending = createZeroNonceTransfer(1);
+        Transaction replacement = Transaction.fromRaw(withZeroNonceSpelledAsZeroByte(createZeroNonceTransfer(2).getEncoded()));
+
+        assertReplacesPendingTransaction(pending, replacement);
+    }
+
+    @Test
+    void canonicalZeroNonceReplacementOfZeroByteNonce_isAccepted() {
+        createTestAccounts(2, costOfOneTransferAtGasPrice(2));
+        Transaction pending = Transaction.fromRaw(withZeroNonceSpelledAsZeroByte(createZeroNonceTransfer(1).getEncoded()));
+        Transaction replacement = createZeroNonceTransfer(2);
+
+        assertReplacesPendingTransaction(pending, replacement);
+    }
+
+    @Test
+    void typedReplacementOfZeroByteNonce_isAccepted() {
+        createTestAccounts(2, costOfOneTransferAtGasPrice(2));
+        Transaction pending = Transaction.fromRaw(withZeroNonceSpelledAsZeroByte(createZeroNonceTransfer(1).getEncoded()));
+        Transaction replacement = new co.rsk.test.builders.TransactionBuilder()
+                .sender(createAccount(1))
+                .receiver(createAccount(2))
+                .nonce(0)
+                .value(BigInteger.valueOf(ZERO_NONCE_TRANSFER_VALUE))
+                .transactionType((byte) 0x02)
+                .maxFeePerGas(BigInteger.TWO)
+                .maxPriorityFeePerGas(BigInteger.TWO)
+                .build();
+
+        assertReplacesPendingTransaction(pending, replacement);
+    }
+
+    @Test
+    void replacementOfZeroByteNonceFromPublicConstructor_isAccepted() {
+        createTestAccounts(2, costOfOneTransferAtGasPrice(2));
+        Transaction pending = withNonceBytes(createZeroNonceTransfer(1), new byte[]{0x00}, createAccount(1));
+        Transaction replacement = createZeroNonceTransfer(2);
+        Assertions.assertArrayEquals(new byte[]{0x00}, pending.getNonce());
+        Assertions.assertArrayEquals(new byte[0], replacement.getNonce());
+
+        assertReplacesPendingTransaction(pending, replacement);
+    }
+
     @Test
     void checkTxWithHighGasLimitIsRejected() {
         Coin balance = Coin.valueOf(1000000);
@@ -901,6 +970,49 @@ class TransactionPoolImplTest {
         Assertions.assertNotNull(signatureCache.getSender(tx));
     }
 
+    private static final long ZERO_NONCE_TRANSFER_VALUE = 1000;
+    private static final long TRANSFER_GAS_LIMIT = 21000;
+
+    private static Transaction createZeroNonceTransfer(long gasPrice) {
+        return createSampleTransactionWithGasPrice(1, 2, ZERO_NONCE_TRANSFER_VALUE, 0, gasPrice);
+    }
+
+    // enough for one transfer at gasPrice, not for that transfer plus the one it replaces
+    private static Coin costOfOneTransferAtGasPrice(long gasPrice) {
+        return Coin.valueOf(ZERO_NONCE_TRANSFER_VALUE + gasPrice * TRANSFER_GAS_LIMIT);
+    }
+
+    // a signed legacy copy of template whose nonce field holds exactly nonceBytes
+    private static Transaction withNonceBytes(Transaction template, byte[] nonceBytes, Account signer) {
+        Transaction tx = new Transaction(
+                nonceBytes,
+                template.getGasPrice(),
+                template.getGasLimit(),
+                template.getReceiveAddress(),
+                template.getValue(),
+                template.getData(),
+                template.getChainId(),
+                false,
+                TransactionTypePrefix.legacy(),
+                null,
+                null,
+                null,
+                null);
+        tx.sign(signer.getEcKey().getPrivKeyBytes());
+        return tx;
+    }
+
+    private void assertReplacesPendingTransaction(Transaction pending, Transaction replacement) {
+        Assertions.assertTrue(transactionPool.addTransaction(pending).pendingTransactionsWereAdded());
+
+        TransactionPoolAddResult result = transactionPool.addTransaction(replacement);
+
+        Assertions.assertTrue(result.pendingTransactionsWereAdded(), result.getErrorMessage());
+        List<Transaction> pendingTransactions = transactionPool.getPendingTransactions();
+        Assertions.assertEquals(1, pendingTransactions.size());
+        Assertions.assertEquals(replacement.getHash(), pendingTransactions.get(0).getHash());
+    }
+
     private void createTestAccounts(int naccounts, Coin balance) {
         Repository track = repository.startTracking();
 
@@ -1018,25 +1130,6 @@ class TransactionPoolImplTest {
     }
 
     @Test
-    void delegatedAccount_replacementTransactionRejectedWhenAlreadyHasPendingTransaction() {
-        createTestAccounts(2,  Coin.valueOf(1000000));
-        makeAccountDelegated(1,2);
-
-        Transaction tx1 = createSampleTransactionWithGasPrice(1, 2, 1000, 0, 1);
-        Transaction tx2 = createSampleTransactionWithGasPrice(1, 2, 2000, 0, 2);
-
-        Assertions.assertTrue(transactionPool.addTransaction(tx1).transactionsWereAdded());
-
-        TransactionPoolAddResult result = transactionPool.addTransaction(tx2);
-
-        Assertions.assertFalse(result.transactionsWereAdded());
-        Assertions.assertEquals("delegated account already has a transaction in the pool", result.getErrorMessage());
-        Assertions.assertEquals(1, transactionPool.getPendingTransactions().size());
-        Assertions.assertTrue(transactionPool.getPendingTransactions().contains(tx1));
-        Assertions.assertEquals(0, transactionPool.getQueuedTransactions().size());
-    }
-
-    @Test
     void delegatedAccounts_eachAccountCanHaveOneTransaction() {
         createTestAccounts(3, Coin.valueOf(1000000));
 
@@ -1071,6 +1164,200 @@ class TransactionPoolImplTest {
     }
 
     @Test
+    void delegatedAccount_queuedTransactionDroppedOnNewBestBlock() {
+        createTestAccounts(2, Coin.valueOf(1000000));
+        Transaction queued = createSampleTransaction(1, 2, 1000, 1);
+        Assertions.assertTrue(transactionPool.addTransaction(queued).queuedTransactionsWereAdded());
+
+        makeAccountDelegated(1, 2);
+        Block block = new BlockBuilder(null, null, null).parent(blockChain.getBestBlock()).build();
+        transactionPool.processBest(block);
+
+        Assertions.assertTrue(transactionPool.getQueuedTransactions().isEmpty());
+    }
+
+    @Test
+    void emptyPool_newBestBlockDoesNotReadState() {
+        RepositoryLocator repositoryLocator = rskTestContext.getRepositoryLocator();
+        clearInvocations(repositoryLocator);
+
+        Block block = new BlockBuilder(null, null, null).parent(blockChain.getBestBlock()).build();
+        transactionPool.processBest(block);
+
+        verify(repositoryLocator, never()).snapshotAt(any());
+    }
+
+    @Test
+    void delegatedAccount_replacementTransactionWithValidGasBumpAcceptedAndOnlyOneTransactionRemainsInPool() {
+        createTestAccounts(2, Coin.valueOf(1000000));
+        makeAccountDelegated(1, 2);
+
+        Transaction tx1 = createSampleTransactionWithGasPrice(1, 2, 1000, 0, 1);
+        Transaction tx2 = createSampleTransactionWithGasPrice(1, 2, 2000, 0, 2);
+
+        TransactionPoolAddResult result1 = transactionPool.addTransaction(tx1);
+        TransactionPoolAddResult result2 = transactionPool.addTransaction(tx2);
+
+        Assertions.assertTrue(result1.transactionsWereAdded());
+        Assertions.assertTrue(result2.transactionsWereAdded());
+
+        Assertions.assertEquals(1, transactionPool.getPendingTransactions().size());
+        Assertions.assertTrue(transactionPool.getPendingTransactions().contains(tx2));
+        Assertions.assertFalse(transactionPool.getPendingTransactions().contains(tx1));
+        Assertions.assertTrue(transactionPool.getQueuedTransactions().isEmpty());
+    }
+
+    @Test
+    void delegatedAccount_replacementTransactionWithInsufficientGasBumpRejected() {
+        createTestAccounts(2, Coin.valueOf(1000000));
+        makeAccountDelegated(1, 2);
+
+        Transaction tx1 = createSampleTransactionWithGasPrice(1, 2, 1000, 0, 10);
+        Transaction tx2 = createSampleTransactionWithGasPrice(1, 2, 2000, 0, 10);
+
+        Assertions.assertTrue(transactionPool.addTransaction(tx1).transactionsWereAdded());
+
+        TransactionPoolAddResult result = transactionPool.addTransaction(tx2);
+
+        Assertions.assertFalse(result.transactionsWereAdded());
+        Assertions.assertEquals("gas price not enough to bump transaction", result.getErrorMessage());
+        Assertions.assertEquals(1, transactionPool.getPendingTransactions().size());
+        Assertions.assertTrue(transactionPool.getPendingTransactions().contains(tx1));
+        Assertions.assertFalse(transactionPool.getPendingTransactions().contains(tx2));
+        Assertions.assertTrue(transactionPool.getQueuedTransactions().isEmpty());
+    }
+
+    @Test
+    void delegatedAccount_replacementAcceptedButDifferentNonceStillRejected() {
+        createTestAccounts(2, Coin.valueOf(1000000));
+        makeAccountDelegated(1, 2);
+
+        Transaction tx1 = createSampleTransactionWithGasPrice(1, 2, 1000, 0, 1);
+        Transaction tx1Replacement = createSampleTransactionWithGasPrice(1, 2, 2000, 0, 2);
+        Transaction tx2 = createSampleTransactionWithGasPrice(1, 2, 3000, 1, 3);
+
+        Assertions.assertTrue(transactionPool.addTransaction(tx1).transactionsWereAdded());
+        Assertions.assertTrue(transactionPool.addTransaction(tx1Replacement).transactionsWereAdded());
+
+        TransactionPoolAddResult result = transactionPool.addTransaction(tx2);
+
+        Assertions.assertFalse(result.transactionsWereAdded());
+        Assertions.assertEquals("delegated account already has a transaction in the pool", result.getErrorMessage());
+
+        Assertions.assertEquals(1, transactionPool.getPendingTransactions().size());
+        Assertions.assertTrue(transactionPool.getPendingTransactions().contains(tx1Replacement));
+        Assertions.assertFalse(transactionPool.getPendingTransactions().contains(tx1));
+        Assertions.assertFalse(transactionPool.getPendingTransactions().contains(tx2));
+        Assertions.assertTrue(transactionPool.getQueuedTransactions().isEmpty());
+    }
+
+    @Test
+    void delegatedAccount_replacementTransactionChecksQuotaAsReplacement() {
+        createTestAccounts(2, Coin.valueOf(1000000));
+        makeAccountDelegated(1, 2);
+
+        Transaction tx1 = createSampleTransactionWithGasPrice(1, 2, 1000, 0, 1);
+        Transaction tx2 = createSampleTransactionWithGasPrice(1, 2, 2000, 0, 2);
+
+        Assertions.assertTrue(transactionPool.addTransaction(tx1).transactionsWereAdded());
+        Assertions.assertTrue(transactionPool.addTransaction(tx2).transactionsWereAdded());
+
+        verify(quotaChecker).acceptTx(eq(tx1), isNull(), any());
+        verify(quotaChecker).acceptTx(eq(tx2), eq(tx1), any());
+
+        Assertions.assertEquals(1, transactionPool.getPendingTransactions().size());
+        Assertions.assertTrue(transactionPool.getPendingTransactions().contains(tx2));
+        Assertions.assertFalse(transactionPool.getPendingTransactions().contains(tx1));
+        Assertions.assertTrue(transactionPool.getQueuedTransactions().isEmpty());
+    }
+
+    @Test
+    void delegatedAccount_staleTransactionWithConsumedNonceDoesNotBlockNextNonce() {
+        createTestAccounts(2, Coin.valueOf(1000000));
+        Account sender = createAccount(1);
+
+        Transaction staleTx = createSampleTransaction(1, 2, 1000, 0);
+        Assertions.assertTrue(transactionPool.addTransaction(staleTx).pendingTransactionsWereAdded());
+
+        // a sponsor's authorization tuple consumes nonce 0 and delegates the account;
+        // the account's own nonce-0 tx is never mined and stays in the pool
+        repository.increaseNonce(sender.getAddress());
+        makeAccountDelegated(1, 2);
+
+        Transaction nextTx = createSampleTransaction(1, 2, 1000, 1);
+        TransactionPoolAddResult result = transactionPool.addTransaction(nextTx);
+
+        Assertions.assertTrue(result.pendingTransactionsWereAdded(), result.getErrorMessage());
+        Assertions.assertTrue(transactionPool.getPendingTransactions().contains(nextTx));
+    }
+
+    @Test
+    void delegatedAccount_staleQueuedTransactionWithConsumedNonceDoesNotBlockNextNonce() {
+        createTestAccounts(2, Coin.valueOf(1000000));
+        Account sender = createAccount(1);
+
+        Transaction staleQueuedTx = createSampleTransaction(1, 2, 1000, 1);
+        Assertions.assertTrue(transactionPool.addTransaction(staleQueuedTx).queuedTransactionsWereAdded());
+
+        repository.increaseNonce(sender.getAddress());
+        repository.increaseNonce(sender.getAddress());
+        makeAccountDelegated(1, 2);
+
+        Transaction nextTx = createSampleTransaction(1, 2, 1000, 2);
+        TransactionPoolAddResult result = transactionPool.addTransaction(nextTx);
+
+        Assertions.assertTrue(result.pendingTransactionsWereAdded(), result.getErrorMessage());
+    }
+
+    @Test
+    void delegatedAccount_liveQueuedTransactionOccupiesSlotUntilNextBestBlock() {
+        createTestAccounts(2, Coin.valueOf(1_000_000));
+        Transaction queued = createSampleTransaction(1, 2, 1000, 2);
+        Assertions.assertTrue(transactionPool.addTransaction(queued).queuedTransactionsWereAdded());
+        // the state changes without a new best block, which a node only sees inside processBest
+        makeAccountDelegated(1, 2);
+
+        Transaction next = createSampleTransaction(1, 2, 1000, 0);
+        TransactionPoolAddResult r = transactionPool.addTransaction(next);
+        Assertions.assertFalse(r.transactionsWereAdded());
+        Assertions.assertEquals("delegated account already has a transaction in the pool", r.getErrorMessage());
+
+        Block block = new BlockBuilder(null, null, null).parent(blockChain.getBestBlock()).build();
+        transactionPool.processBest(block);
+
+        r = transactionPool.addTransaction(next);
+        Assertions.assertTrue(r.pendingTransactionsWereAdded(), r.getErrorMessage());
+        Assertions.assertEquals(List.of(next), transactionPool.getPendingTransactions());
+    }
+
+    @Test
+    void delegatedAccount_staleCostIsNotCountedInBalanceCheck() {
+        createTestAccounts(2, Coin.valueOf(1_000_000));
+        Account sender = createAccount(1);
+        Transaction stale = createSampleTransaction(1, 2, 479_000, 0); // costs 500,000
+        Assertions.assertTrue(transactionPool.addTransaction(stale).pendingTransactionsWereAdded());
+        repository.increaseNonce(sender.getAddress());
+        makeAccountDelegated(1, 2);
+
+        // costs 500,001, which the balance covers on its own
+        TransactionPoolAddResult r = transactionPool.addTransaction(createSampleTransaction(1, 2, 479_001, 1));
+        Assertions.assertTrue(r.pendingTransactionsWereAdded(), r.getErrorMessage());
+    }
+
+    @Test
+    void nonDelegatedAccount_staleCostIsNotCountedInBalanceCheck() {
+        createTestAccounts(2, Coin.valueOf(1_000_000));
+        Account sender = createAccount(1);
+        Transaction stale = createSampleTransaction(1, 2, 479_000, 0); // costs 500,000
+        Assertions.assertTrue(transactionPool.addTransaction(stale).pendingTransactionsWereAdded());
+        repository.increaseNonce(sender.getAddress());
+
+        // costs 500,001, which the balance covers on its own
+        TransactionPoolAddResult r = transactionPool.addTransaction(createSampleTransaction(1, 2, 479_001, 1));
+        Assertions.assertTrue(r.pendingTransactionsWereAdded(), r.getErrorMessage());
+    }
+
+    @Test
     void addTransaction_withNonCanonicalNonce_isRejected() {
         Coin balance = Coin.valueOf(1000000);
         createTestAccounts(2, balance);
@@ -1078,15 +1365,31 @@ class TransactionPoolImplTest {
         Account sender = createAccount(1);
         Account receiver = createAccount(2);
 
-        Transaction tx = Transaction.builder()
-                .nonce(new byte[9])
-                .gasPrice(BigInteger.ONE)
-                .gasLimit(BigInteger.valueOf(21000))
-                .receiveAddress(receiver.getAddress())
-                .value(BigInteger.valueOf(1000))
-                .chainId(Constants.REGTEST_CHAIN_ID)
-                .build();
-        tx.sign(sender.getEcKey().getPrivKeyBytes());
+        // Structured ingress minimises the nonce (TransactionInput.resolveNonceBytes), so the
+        // builder can no longer express a non-canonical one. The validator under test guards raw
+        // ingress, where such a nonce still arrives on the legacy path, so the fixture is signed
+        // with the raw field and then round-tripped through Transaction.fromRaw — the same entry
+        // point eth_sendRawTransaction and the P2P handler use.
+        Transaction signed = new Transaction(
+                new byte[9],
+                Coin.valueOf(1),
+                BigInteger.valueOf(21000).toByteArray(),
+                receiver.getAddress(),
+                Coin.valueOf(1000),
+                null,
+                Constants.REGTEST_CHAIN_ID,
+                false,
+                TransactionTypePrefix.legacy(),
+                null,
+                null,
+                null,
+                null);
+        signed.sign(sender.getEcKey().getPrivKeyBytes());
+
+        Transaction tx = Transaction.fromRaw(signed.getEncoded());
+
+        // Legacy raw ingress accepts the non-minimal nonce; rejecting it is the pool's job.
+        Assertions.assertArrayEquals(new byte[9], tx.getNonce());
 
         TransactionPoolAddResult result = transactionPool.addTransaction(tx);
 
@@ -1104,9 +1407,11 @@ class TransactionPoolImplTest {
         Account sender = createAccount(senderAccountId);
         Account delegate = createAccount(delegateAccountId);
 
+        // a set code authorization writes the delegation code and the delegation authority flag together
         repository.saveCode(
                 sender.getAddress(),
                 DelegationCodeResolver.createDelegatedCode(delegate.getAddress())
         );
+        repository.setDelegationAuthority(sender.getAddress());
     }
 }

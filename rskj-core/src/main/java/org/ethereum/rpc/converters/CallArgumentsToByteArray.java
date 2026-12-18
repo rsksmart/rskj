@@ -21,12 +21,21 @@ package org.ethereum.rpc.converters;
 import co.rsk.core.RskAddress;
 import co.rsk.util.HexUtils;
 import org.bouncycastle.util.BigIntegers;
+import org.ethereum.core.transaction.SetCodeAuthorization;
+import org.ethereum.core.transaction.TransactionType;
+import org.ethereum.core.transaction.parser.TransactionInput;
+import org.ethereum.core.transaction.parser.util.AccessListCodec;
+import org.ethereum.core.transaction.parser.util.AuthorizationListCodec;
+import org.ethereum.core.transaction.parser.util.Rskip546FeeValidation;
 import org.ethereum.rpc.CallArguments;
 import org.ethereum.util.ByteUtil;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.math.BigInteger;
+import java.util.List;
+
+import static org.ethereum.rpc.exception.RskJsonRpcRequestException.invalidParamError;
 
 /**
  * Created by martin.medina on 3/7/17.
@@ -51,24 +60,28 @@ public class CallArgumentsToByteArray {
     }
 
     private BigInteger effectiveGasPrice() {
-        if (!isAbsent(args.getGasPrice())) {
+        boolean hasGasPrice = args.hasGasPrice();
+        boolean hasMaxFee = args.hasMaxFeePerGas();
+        boolean hasMaxPriority = args.hasMaxPriorityFeePerGas();
+
+        Rskip546FeeValidation.rejectGasPriceWithFeeCaps(args);
+        if (hasGasPrice) {
             return HexUtils.strHexOrStrNumberToBigInteger(args.getGasPrice());
         }
-        boolean hasMaxFee = !isAbsent(args.getMaxFeePerGas());
-        boolean hasMaxPriority = !isAbsent(args.getMaxPriorityFeePerGas());
-        if (hasMaxFee && hasMaxPriority) {
+
+        if (hasMaxFee || hasMaxPriority) {
+            if (!hasMaxPriority) {
+                throw invalidParamError(Rskip546FeeValidation.ERR_MAX_FEE_REQUIRES_PRIORITY);
+            }
+            if (!hasMaxFee) {
+                throw invalidParamError(Rskip546FeeValidation.ERR_PRIORITY_REQUIRES_MAX_FEE);
+            }
             BigInteger maxFee = HexUtils.strHexOrStrNumberToBigInteger(args.getMaxFeePerGas());
             BigInteger maxPriority = HexUtils.strHexOrStrNumberToBigInteger(args.getMaxPriorityFeePerGas());
+            Rskip546FeeValidation.requireFeeCapRelationshipInvalidParam(maxPriority, maxFee);
             return maxPriority.min(maxFee);
         }
-        if (hasMaxFee) {
-            return HexUtils.strHexOrStrNumberToBigInteger(args.getMaxFeePerGas());
-        }
         return null;
-    }
-
-    private static boolean isAbsent(String value) {
-        return value == null || value.isEmpty();
     }
 
     public byte[] getGasLimit() {
@@ -119,15 +132,56 @@ public class CallArgumentsToByteArray {
         return new RskAddress(HexUtils.strHexOrStrNumberToByteArray(args.getFrom()));
     }
 
+    public List<SetCodeAuthorization> getAuthorizationList() {
+        List<CallArguments.AuthorizationListEntry> entries = args.getAuthorizationList();
+        return entries == null ? List.of() : AuthorizationListCodec.parseFromCallArguments(entries);
+    }
+
+    public TransactionType resolveType() {
+        return TransactionInput.typeImpliedBy(args);
+    }
+
+    public byte[] getAccessListBytes() {
+        return AccessListCodec.encodeAccessList(args.getAccessList());
+    }
+
+
+    public byte[] getMaxPriorityFeePerGasBytes() {
+        return args.hasMaxPriorityFeePerGas() ? HexUtils.strHexOrStrNumberToByteArray(args.getMaxPriorityFeePerGas()) : null;
+    }
+
+
+    public byte[] getMaxFeePerGasBytes() {
+        return args.hasMaxFeePerGas() ? HexUtils.strHexOrStrNumberToByteArray(args.getMaxFeePerGas()) : null;
+    }
+
+
+    public byte getChainId(TransactionType type, byte nodeChainId) {
+        String hex = args.getChainId();
+        if (hex == null || hex.isEmpty()) {
+            return nodeChainId;
+        }
+        byte chainId = TransactionInput.parseExplicitChainId(hex, type.isTyped());
+        boolean unprotectedLegacy = type.isLegacy() && chainId == 0;
+        if (chainId != nodeChainId && !unprotectedLegacy) {
+            throw invalidParamError("Invalid chainId: " + hex + ", the node's chain id is " + Byte.toUnsignedInt(nodeChainId));
+        }
+        return chainId;
+    }
+
+    /**
+     * Returns the call's gas limit, capped at {@code gasCap} when the cap is positive. The gas is read as
+     * an unsigned number of any width, so a value that does not fit in a signed long is still capped.
+     */
     public byte[] gasLimitForCall(long gasCap) {
         byte[] gasLimitBytes = this.getGasLimit();
-        long gasLimit = ByteUtil.byteArrayToLong(gasLimitBytes);
 
         if (gasCap <= 0) {
             return gasLimitBytes;
         }
 
-        if(gasLimit > gasCap) {
+        BigInteger gasLimit = new BigInteger(1, gasLimitBytes);
+        if (gasLimit.compareTo(BigInteger.valueOf(gasCap)) > 0) {
             LOGGER.warn("provided gasLimit ({}) exceeds the gas cap," +
                     " using the gas cap ({})", gasLimit, gasCap);
             return ByteUtil.longToBytes(gasCap);

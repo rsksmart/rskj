@@ -26,6 +26,7 @@ import java.util.Map;
  */
 public class Contract {
     private String code;
+    private String codeHash;
     private Map<String, String> data;
 
     public String getCode() {
@@ -34,6 +35,14 @@ public class Contract {
 
     public void setCode(String code) {
         this.code = code;
+    }
+
+    public String getCodeHash() {
+        return codeHash;
+    }
+
+    public void setCodeHash(String codeHash) {
+        this.codeHash = codeHash;
     }
 
     public Map<String, String> getData() {

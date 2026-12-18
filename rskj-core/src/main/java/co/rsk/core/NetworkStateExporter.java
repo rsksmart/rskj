@@ -122,7 +122,7 @@ public class NetworkStateExporter {
         return contractNode;
     }
 
-    private ObjectNode createAccountNode(ObjectNode mainNode, RskAddress addr, AccountInformationProvider accountInformation,
+    private ObjectNode createAccountNode(ObjectNode mainNode, RskAddress addr, RepositorySnapshot accountInformation,
                                          boolean exportStorageKeys,
                                          boolean exportCode) {
         ObjectNode accountNode = mainNode.objectNode();
@@ -131,14 +131,13 @@ public class NetworkStateExporter {
         BigInteger nonce = accountInformation.getNonce(addr);
         accountNode.put("nonce", nonce.toString());
 
-        if (accountInformation.isContract(addr)) {
-            Iterator<DataWord> contractKeys = null;
-            if (exportStorageKeys) {
-                contractKeys = accountInformation.getStorageKeys(addr);
-            }
-            if (((contractKeys == null) || contractKeys.hasNext()) && !PrecompiledContracts.REMASC_ADDR.equals(addr)) {
-                accountNode.set("contract", createContractNode(accountNode, accountInformation, addr, contractKeys,exportCode));
-            }
+        if (accountInformation.hasDelegationAuthority(addr)) {
+            accountNode.put("delegatedAuthority", true);
+        }
+
+        if (accountInformation.hasInitializedStorage(addr) && !PrecompiledContracts.REMASC_ADDR.equals(addr)) {
+            Iterator<DataWord> contractKeys = exportStorageKeys ? accountInformation.getStorageKeys(addr) : null;
+            accountNode.set("contract", createContractNode(accountNode, accountInformation, addr, contractKeys, exportCode));
         }
 
         return accountNode;

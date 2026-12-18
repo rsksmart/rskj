@@ -36,13 +36,19 @@ import org.ethereum.core.BlockTxSignatureCache;
 import org.ethereum.core.DelegationCodeResolver;
 import org.ethereum.core.ReceivedTxSignatureCache;
 import org.ethereum.core.Repository;
+import org.ethereum.core.Rskip545TestSupport;
 import org.ethereum.core.SignatureCache;
 import org.ethereum.core.Transaction;
 import org.ethereum.core.TransactionExecutor;
+import org.bouncycastle.util.BigIntegers;
 import org.ethereum.core.transaction.SetCodeAuthorization;
 import org.ethereum.crypto.HashUtil;
+import org.ethereum.crypto.ECKey;
+import org.ethereum.crypto.signature.Secp256k1;
+import org.ethereum.crypto.signature.Secp256k1Service;
 import org.ethereum.crypto.signature.ECDSASignature;
 import org.ethereum.datasource.HashMapDB;
+import org.mockito.MockedStatic;
 import org.ethereum.db.MutableRepository;
 import org.ethereum.vm.DataWord;
 import org.ethereum.vm.GasCost;
@@ -53,6 +59,7 @@ import org.ethereum.vm.program.invoke.ProgramInvokeFactoryImpl;
 import org.junit.jupiter.api.Test;
 
 import java.math.BigInteger;
+import java.security.SignatureException;
 import java.util.List;
 
 import static org.ethereum.util.ByteUtil.EMPTY_BYTE_ARRAY;
@@ -62,10 +69,14 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.AdditionalAnswers.delegatesTo;
+import static org.mockito.AdditionalMatchers.aryEq;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -78,6 +89,8 @@ import static org.mockito.Mockito.when;
 class Type4TransactionExecutorWithRealRepositoryTests extends Type4TransactionExecutorHelperTest {
 
     private static final byte[] ARBITRARY_CONTRACT_CODE = Hex.decode("60006000f3");
+    /** Maps onto compressed-key header 31, which recovers successfully to the wrong authority. */
+    private static final int COMPRESSED_KEY_Y_PARITY = 4;
     private static final byte[] DELEGATED_PREFIX_ONLY = new byte[] {(byte) 0xef, 0x01, 0x00};
     private static final byte[] DELEGATED_WRONG_LENGTH = new byte[] {(byte) 0xef, 0x01, 0x00, 0x01};
     /** Stores 0x42 at slot 0, then stores ADDRESS at slot 1. */
@@ -88,6 +101,127 @@ class Type4TransactionExecutorWithRealRepositoryTests extends Type4TransactionEx
     // -------------------------------------------------------------------------
     // Invalid authorization handling
     // -------------------------------------------------------------------------
+
+    @Test
+    void tupleWithNonceAtMaxUint64MinusOne_isSkippedWhileSiblingTupleApplies() {
+        BigInteger maxUint64MinusOne = BigInteger.ONE.shiftLeft(64).subtract(BigInteger.ONE);
+
+        assertOnlyOffendingTupleIsSkipped(
+                createValidAuthorizationTuple(
+                        delegatedAddress, maxUint64MinusOne, constants.getChainId(), authorityKey));
+    }
+
+    @Test
+    void tupleWithOutOfRangeYParity_isSkippedWhileSiblingTupleApplies() {
+        SetCodeAuthorization signed = createValidAuthorizationTuple(
+                delegatedAddress, ZERO_NONCE, constants.getChainId(), authorityKey);
+
+        assertOnlyOffendingTupleIsSkipped(withSignature(signed, ECDSASignature.fromComponents(
+                BigIntegers.asUnsignedByteArray(signed.getSignature().getR()),
+                BigIntegers.asUnsignedByteArray(signed.getSignature().getS()),
+                (byte) (Transaction.LOWER_REAL_V + COMPRESSED_KEY_Y_PARITY))));
+    }
+
+    @Test
+    void tupleWithZeroSignatureR_isSkippedWhileSiblingTupleApplies() {
+        SetCodeAuthorization signed = createValidAuthorizationTuple(
+                delegatedAddress, ZERO_NONCE, constants.getChainId(), authorityKey);
+
+        assertOnlyOffendingTupleIsSkipped(withSignature(signed, ECDSASignature.fromComponents(
+                BigIntegers.asUnsignedByteArray(BigInteger.ZERO),
+                BigIntegers.asUnsignedByteArray(signed.getSignature().getS()),
+                signed.getSignature().getV())));
+    }
+
+    @Test
+    void tupleRecoveringZeroAuthority_isSkippedWhileSiblingTupleApplies() throws SignatureException {
+        SetCodeAuthorization offendingTuple = createValidAuthorizationTuple(
+                createRandomAddress(), ZERO_NONCE, constants.getChainId(), authorityKey);
+        SkippedTupleScenario scenario = prepareSkippedTupleScenario(offendingTuple);
+
+        ECKey zeroAddressKey = mock(ECKey.class);
+        when(zeroAddressKey.getAddress()).thenReturn(new byte[RskAddress.LENGTH_IN_BYTES]);
+
+        Secp256k1Service realService = Secp256k1.getInstance();
+        Secp256k1Service stubbedService = mock(Secp256k1Service.class, delegatesTo(realService));
+        doReturn(zeroAddressKey).when(stubbedService)
+                .signatureToKey(aryEq(offendingTuple.getSigningHash()), any());
+
+        try (MockedStatic<Secp256k1> secp256k1 = mockStatic(Secp256k1.class)) {
+            secp256k1.when(Secp256k1::getInstance).thenReturn(stubbedService);
+
+            assertTrue(newExecutorWithRealSignatureCache(scenario.tx(), scenario.repository())
+                    .executeTransaction());
+        }
+
+        assertSiblingTupleApplied(scenario);
+        assertAuthorityStateUnchanged(
+                scenario.repository(), RskAddress.ZERO_ADDRESS, EMPTY_CODE, ZERO_NONCE);
+    }
+
+    private void assertOnlyOffendingTupleIsSkipped(SetCodeAuthorization offendingTuple) {
+        SkippedTupleScenario scenario = prepareSkippedTupleScenario(offendingTuple);
+
+        assertTrue(newExecutorWithRealSignatureCache(scenario.tx(), scenario.repository())
+                .executeTransaction());
+
+        assertSiblingTupleApplied(scenario);
+    }
+
+    private SkippedTupleScenario prepareSkippedTupleScenario(SetCodeAuthorization offendingTuple) {
+        MutableRepository repository = createRepository();
+        ECKey siblingAuthorityKey = new ECKey();
+        RskAddress siblingAuthority = new RskAddress(siblingAuthorityKey.getAddress());
+
+        prepareAuthority(repository, authorityAddress, ZERO_NONCE, EMPTY_CODE);
+        prepareAuthority(repository, siblingAuthority, ZERO_NONCE, EMPTY_CODE);
+        fundSender(repository, ZERO_NONCE, 1_000_000);
+        prepareReceiver(repository);
+
+        SetCodeAuthorization siblingTuple = createValidAuthorizationTuple(
+                delegatedAddress, ZERO_NONCE, constants.getChainId(), siblingAuthorityKey);
+
+        Transaction built = createSignedType4Transaction(
+                senderKey,
+                constants.getChainId(),
+                ZERO_NONCE,
+                600_000,
+                1,
+                1,
+                receiver,
+                2,
+                EMPTY_DATA,
+                offendingTuple,
+                siblingTuple
+        );
+        Transaction tx = Transaction.fromRaw(built.getEncoded());
+        assertArrayEquals(built.getEncoded(), tx.getEncoded(),
+                "Offending tuple must survive a raw encoding round trip unchanged");
+        assertEquals(built.getHash(), tx.getHash());
+        mockSuccessfulProgramInvokeForAnyRepository(tx);
+
+        return new SkippedTupleScenario(repository, tx, siblingAuthority);
+    }
+
+    private void assertSiblingTupleApplied(SkippedTupleScenario scenario) {
+        MutableRepository repository = scenario.repository();
+
+        assertAuthorityStateUnchanged(repository, authorityAddress, EMPTY_CODE, ZERO_NONCE);
+        assertAuthorityDelegatedTo(repository, scenario.siblingAuthority(), delegatedAddress);
+        assertEquals(ONE_NONCE, repository.getNonce(scenario.siblingAuthority()));
+        assertValueTransferredToReceiver(repository, receiver, 2);
+    }
+
+    private record SkippedTupleScenario(
+            MutableRepository repository,
+            Transaction tx,
+            RskAddress siblingAuthority
+    ) {}
+
+    private SetCodeAuthorization withSignature(SetCodeAuthorization base, ECDSASignature signature) {
+        return new SetCodeAuthorization(
+                base.getChainId(), base.getAddress(), base.getNonceBytes(), signature);
+    }
 
     @Test
     void wrongSignature_doesNotMutateAuthorityCodeOrNonce() {
@@ -196,6 +330,199 @@ class Type4TransactionExecutorWithRealRepositoryTests extends Type4TransactionEx
         assertEquals(ONE_NONCE, repository.getNonce(sender));
     }
 
+    @Test
+    void authorityWithIndicatorCodeButNoDelegationAuthority_tupleIsSkipped() {
+        MutableRepository repository = createRepository();
+
+        byte[] lookalikeCode = DelegationCodeResolver.createDelegatedCode(createRandomAddress());
+        repository.createAccount(authorityAddress);
+        repository.setNonce(authorityAddress, ZERO_NONCE);
+        repository.saveCode(authorityAddress, lookalikeCode);
+
+        fundSender(repository, ZERO_NONCE, 1_000_000);
+        prepareReceiver(repository);
+
+        assertTrue(DelegationCodeResolver.isDelegatedCode(repository.getCode(authorityAddress)), "the authority code must be a well-formed indicator, so only the missing flag can skip the tuple");
+        assertFalse(repository.hasDelegationAuthority(authorityAddress), "no authorization was ever signed for this authority");
+        assertFalse(repository.isActiveDelegatedEOA(authorityAddress), "an indicator without the flag is not a delegated account");
+
+        SetCodeAuthorization authorization = createValidAuthorizationTuple(
+                delegatedAddress,
+                ZERO_NONCE,
+                constants.getChainId(),
+                authorityKey
+        );
+
+        Transaction tx = createSignedType4Transaction(
+                senderKey,
+                constants.getChainId(),
+                ZERO_NONCE,
+                600_000,
+                1,
+                1,
+                receiver,
+                2,
+                EMPTY_DATA,
+                authorization
+        );
+        mockSuccessfulProgramInvokeForAnyRepository(tx);
+
+        assertTrue(newExecutorWithRealSignatureCache(tx, repository).executeTransaction(), "a skipped tuple must not fail the outer transaction");
+
+        assertAuthorityStateUnchanged(repository, authorityAddress, lookalikeCode, ZERO_NONCE);
+        assertFalse(repository.hasDelegationAuthority(authorityAddress), "a skipped tuple must not mark the authority as delegated");
+        assertEquals(ONE_NONCE, repository.getNonce(sender));
+    }
+
+    @Test
+    void secondTupleOfTheSameAuthority_isAcceptedOnTheDelegationWrittenByTheFirst() {
+        MutableRepository repository = createRepository();
+        prepareAuthority(repository, authorityAddress, ZERO_NONCE, EMPTY_CODE);
+        fundSender(repository, ZERO_NONCE, 1_000_000);
+        prepareReceiver(repository);
+
+        RskAddress secondDelegate = createRandomAddress();
+
+        SetCodeAuthorization firstTuple = createValidAuthorizationTuple(delegatedAddress, ZERO_NONCE, constants.getChainId(), authorityKey);
+        SetCodeAuthorization secondTuple = createValidAuthorizationTuple(secondDelegate, ONE_NONCE, constants.getChainId(), authorityKey);
+
+        Transaction tx = createSignedType4Transaction(
+                senderKey,
+                constants.getChainId(),
+                ZERO_NONCE,
+                600_000,
+                1,
+                1,
+                receiver,
+                2,
+                EMPTY_DATA,
+                firstTuple,
+                secondTuple
+        );
+        mockSuccessfulProgramInvokeForAnyRepository(tx);
+
+        assertTrue(newExecutorWithRealSignatureCache(tx, repository).executeTransaction());
+
+        assertAuthorityDelegatedTo(repository, authorityAddress, secondDelegate);
+        assertEquals(BigInteger.valueOf(2), repository.getNonce(authorityAddress), "both tuples must have applied");
+        assertTrue(repository.isActiveDelegatedEOA(authorityAddress));
+    }
+
+
+    @Test
+    void authorityWhoseDelegationWasCleared_isAcceptedAndDelegatesAgain() {
+        MutableRepository repository = createRepository();
+        prepareAuthority(repository, authorityAddress, ONE_NONCE, EMPTY_CODE);
+        fundSender(repository, ZERO_NONCE, 1_000_000);
+        prepareReceiver(repository);
+
+        repository.saveCode(authorityAddress, DelegationCodeResolver.createDelegatedCode(createRandomAddress()));
+        repository.initializeStorage(authorityAddress);
+        repository.setDelegationAuthority(authorityAddress);
+        repository.saveCode(authorityAddress, EMPTY_CODE);
+
+        assertTrue(repository.isClearedDelegatedEOA(authorityAddress), "the authority must start as a cleared delegation");
+        assertFalse(repository.isActiveDelegatedEOA(authorityAddress), "only the empty-code branch may accept it");
+
+        SetCodeAuthorization authorization = createValidAuthorizationTuple(
+                delegatedAddress,
+                ONE_NONCE,
+                constants.getChainId(),
+                authorityKey
+        );
+
+        Transaction tx = createSignedType4Transaction(
+                senderKey,
+                constants.getChainId(),
+                ZERO_NONCE,
+                600_000,
+                1,
+                1,
+                receiver,
+                0,
+                EMPTY_DATA,
+                authorization
+        );
+        mockSuccessfulProgramInvokeForAnyRepository(tx);
+
+        assertTrue(newExecutorWithRealSignatureCache(tx, repository).executeTransaction());
+
+        assertAuthorityDelegatedTo(repository, authorityAddress, delegatedAddress);
+        assertEquals(BigInteger.TWO, repository.getNonce(authorityAddress));
+        assertTrue(repository.isActiveDelegatedEOA(authorityAddress), "the authority must be delegated again");
+    }
+
+
+    @Test
+    void firstTupleClearsAndSecondTupleDelegatesTheSameAuthority() {
+        MutableRepository repository = createRepository();
+        byte[] initialDelegation = DelegationCodeResolver.createDelegatedCode(createRandomAddress());
+        prepareAuthority(repository, authorityAddress, ZERO_NONCE, initialDelegation);
+        fundSender(repository, ZERO_NONCE, 1_000_000);
+        prepareReceiver(repository);
+
+        assertTrue(repository.isActiveDelegatedEOA(authorityAddress), "the authority must start delegated");
+
+        SetCodeAuthorization clearingTuple = createValidAuthorizationTuple(RskAddress.ZERO_ADDRESS, ZERO_NONCE, constants.getChainId(), authorityKey);
+        SetCodeAuthorization redelegatingTuple = createValidAuthorizationTuple(delegatedAddress, ONE_NONCE, constants.getChainId(), authorityKey);
+
+        Transaction tx = createSignedType4Transaction(
+                senderKey,
+                constants.getChainId(),
+                ZERO_NONCE,
+                600_000,
+                1,
+                1,
+                receiver,
+                0,
+                EMPTY_DATA,
+                clearingTuple,
+                redelegatingTuple
+        );
+        mockSuccessfulProgramInvokeForAnyRepository(tx);
+
+        assertTrue(newExecutorWithRealSignatureCache(tx, repository).executeTransaction());
+
+        assertAuthorityDelegatedTo(repository, authorityAddress, delegatedAddress);
+        assertEquals(BigInteger.TWO, repository.getNonce(authorityAddress), "both tuples must have applied");
+        assertTrue(repository.isActiveDelegatedEOA(authorityAddress));
+    }
+
+
+    @Test
+    void firstTupleDelegatesAndSecondTupleClearsTheSameAuthority() {
+        MutableRepository repository = createRepository();
+        prepareAuthority(repository, authorityAddress, ZERO_NONCE, EMPTY_CODE);
+        fundSender(repository, ZERO_NONCE, 1_000_000);
+        prepareReceiver(repository);
+
+        SetCodeAuthorization delegatingTuple = createValidAuthorizationTuple(delegatedAddress, ZERO_NONCE, constants.getChainId(), authorityKey);
+        SetCodeAuthorization clearingTuple = createValidAuthorizationTuple(RskAddress.ZERO_ADDRESS, ONE_NONCE, constants.getChainId(), authorityKey);
+
+        Transaction tx = createSignedType4Transaction(
+                senderKey,
+                constants.getChainId(),
+                ZERO_NONCE,
+                600_000,
+                1,
+                1,
+                receiver,
+                0,
+                EMPTY_DATA,
+                delegatingTuple,
+                clearingTuple
+        );
+        mockSuccessfulProgramInvokeForAnyRepository(tx);
+
+        assertTrue(newExecutorWithRealSignatureCache(tx, repository).executeTransaction());
+
+        assertEquals(BigInteger.TWO, repository.getNonce(authorityAddress), "both tuples must have applied");
+        assertEquals(0, repository.getCodeLength(authorityAddress), "the clearing tuple must have emptied the code");
+        assertTrue(repository.isClearedDelegatedEOA(authorityAddress), "the flag must outlive the delegation it was written with");
+        assertFalse(repository.isActiveDelegatedEOA(authorityAddress));
+        assertTrue(repository.hasInitializedStorage(authorityAddress), "clearing must not remove the storage node");
+    }
+
     // -------------------------------------------------------------------------
     // Sender code validation
     // -------------------------------------------------------------------------
@@ -264,9 +591,61 @@ class Type4TransactionExecutorWithRealRepositoryTests extends Type4TransactionEx
         mockSuccessfulProgramInvokeForAnyRepository(tx);
 
         TransactionExecutor executor = newExecutorWithRealSignatureCache(tx, repository);
-        assertTrue(executor.executeTransaction(), () -> "Type 4 tx with delegated sender must execute");
+        assertTrue(executor.executeTransaction(), "Type 4 tx with delegated sender must execute");
         assertEquals(ONE_NONCE, repository.getNonce(sender));
         assertArrayEquals(senderDelegation, normalizeCode(repository.getCode(sender)));
+        assertAuthorityDelegatedTo(repository, authorityAddress, delegatedAddress);
+    }
+
+    /**
+     * The delegation authority flag is never cleared, so an account that delegated and then cleared its
+     * delegation keeps the flag with empty code. It is an ordinary EOA again and must still be able to send
+     * type 4 transactions: a sender check based on isPlainEOA would lock it out permanently.
+     */
+    @Test
+    void acceptsSenderWhoseDelegationWasCleared() {
+        MutableRepository repository = createRepository();
+        prepareAuthority(repository, authorityAddress, ZERO_NONCE, EMPTY_CODE);
+        fundSender(repository, ZERO_NONCE, 1_000_000);
+
+        // delegate, then clear: writeDelegation writes indicator plus flag, and clearing only resets the code
+        repository.saveCode(sender, DelegationCodeResolver.createDelegatedCode(delegatedAddress));
+        repository.initializeStorage(sender);
+        repository.setDelegationAuthority(sender);
+        repository.saveCode(sender, EMPTY_CODE);
+
+        saveCode(repository, delegatedAddress, new byte[] {0x00});
+        prepareReceiver(repository);
+        mockAddressAsNotAPrecompiled(delegatedAddress);
+
+        assertTrue(repository.hasDelegationAuthority(sender), "clearing must leave the flag behind");
+        assertFalse(repository.isPlainEOA(sender), "the cleared sender is not a plain EOA for the taxonomy");
+
+        SetCodeAuthorization authorization = createValidAuthorizationTuple(
+                delegatedAddress,
+                ZERO_NONCE,
+                constants.getChainId(),
+                authorityKey
+        );
+
+        Transaction tx = createSignedType4Transaction(
+                senderKey,
+                constants.getChainId(),
+                ZERO_NONCE,
+                600_000,
+                1,
+                1,
+                receiver,
+                2,
+                EMPTY_DATA,
+                authorization
+        );
+        mockSuccessfulProgramInvokeForAnyRepository(tx);
+
+        TransactionExecutor executor = newExecutorWithRealSignatureCache(tx, repository);
+        assertTrue(executor.executeTransaction(), "a sender whose delegation was cleared must still execute");
+        assertEquals(ONE_NONCE, repository.getNonce(sender));
+        assertArrayEquals(EMPTY_CODE, normalizeCode(repository.getCode(sender)));
         assertAuthorityDelegatedTo(repository, authorityAddress, delegatedAddress);
     }
 
@@ -300,6 +679,86 @@ class Type4TransactionExecutorWithRealRepositoryTests extends Type4TransactionEx
         assertFalse(newExecutorWithRealSignatureCache(tx, repository).executeTransaction());
         assertEquals(ZERO_NONCE, repository.getNonce(sender));
         assertArrayEquals(DELEGATED_PREFIX_ONLY, normalizeCode(repository.getCode(sender)));
+    }
+
+    @Test
+    void rejectsSenderWithIndicatorCodeButNoDelegationAuthority() {
+        MutableRepository repository = createRepository();
+        prepareAuthority(repository, authorityAddress, ZERO_NONCE, EMPTY_CODE);
+        fundSender(repository, ZERO_NONCE, 1_000_000);
+
+        // planted directly instead of through fundSenderWithCode, which sets the flag for indicator code
+        byte[] indicatorCode = DelegationCodeResolver.createDelegatedCode(delegatedAddress);
+        repository.saveCode(sender, indicatorCode);
+        prepareReceiver(repository);
+
+        assertTrue(DelegationCodeResolver.isDelegatedCode(repository.getCode(sender)), "the sender code must be a well-formed indicator, so only the flag can reject it");
+        assertFalse(repository.hasDelegationAuthority(sender), "no authorization was ever signed for this sender");
+
+        SetCodeAuthorization authorization = createValidAuthorizationTuple(
+                delegatedAddress,
+                ZERO_NONCE,
+                constants.getChainId(),
+                authorityKey
+        );
+
+        Transaction tx = createSignedType4Transaction(
+                senderKey,
+                constants.getChainId(),
+                ZERO_NONCE,
+                600_000,
+                1,
+                1,
+                receiver,
+                0,
+                EMPTY_DATA,
+                authorization
+        );
+
+        assertFalse(newExecutorWithRealSignatureCache(tx, repository).executeTransaction());
+        assertEquals(ZERO_NONCE, repository.getNonce(sender));
+        assertArrayEquals(indicatorCode, normalizeCode(repository.getCode(sender)));
+        assertAuthorityStateUnchanged(repository, authorityAddress, EMPTY_CODE, ZERO_NONCE);
+    }
+
+    @Test
+    void rejectsSenderWithDelegationAuthorityButNonIndicatorCode() {
+        MutableRepository repository = createRepository();
+        prepareAuthority(repository, authorityAddress, ZERO_NONCE, EMPTY_CODE);
+        fundSender(repository, ZERO_NONCE, 1_000_000);
+
+        repository.saveCode(sender, DELEGATED_PREFIX_ONLY);
+        repository.initializeStorage(sender);
+        repository.setDelegationAuthority(sender);
+        prepareReceiver(repository);
+
+        assertTrue(repository.hasDelegationAuthority(sender), "the sender must carry the flag, so only its code can reject it");
+        assertFalse(repository.isActiveDelegatedEOA(sender), "the flag over non-indicator code is not an active delegation");
+
+        SetCodeAuthorization authorization = createValidAuthorizationTuple(
+                delegatedAddress,
+                ZERO_NONCE,
+                constants.getChainId(),
+                authorityKey
+        );
+
+        Transaction tx = createSignedType4Transaction(
+                senderKey,
+                constants.getChainId(),
+                ZERO_NONCE,
+                600_000,
+                1,
+                1,
+                receiver,
+                0,
+                EMPTY_DATA,
+                authorization
+        );
+
+        assertFalse(newExecutorWithRealSignatureCache(tx, repository).executeTransaction());
+        assertEquals(ZERO_NONCE, repository.getNonce(sender));
+        assertArrayEquals(DELEGATED_PREFIX_ONLY, normalizeCode(repository.getCode(sender)));
+        assertAuthorityStateUnchanged(repository, authorityAddress, EMPTY_CODE, ZERO_NONCE);
     }
 
     @Test
@@ -403,6 +862,225 @@ class Type4TransactionExecutorWithRealRepositoryTests extends Type4TransactionEx
     }
 
     @Test
+    void sameEmptyAuthorityTwiceInOneList_onlySecondTupleIsRefunded() {
+        MutableRepository repository = createRepository();
+
+        // EIP-161 empty authority: nonce 0, balance 0, no code.
+        prepareAuthority(repository, authorityAddress, ZERO_NONCE, EMPTY_CODE);
+        fundSender(repository, ZERO_NONCE, 1_000_000);
+        prepareReceiver(repository);
+        mockExecutionBlockForRealVm();
+
+        // First tuple clears the code (delegate to 0x0), so after it the authority still has
+        // no code and no balance; only its bumped nonce makes it non-empty for the second tuple.
+        SetCodeAuthorization clearingTuple = createValidAuthorizationTuple(
+                RskAddress.ZERO_ADDRESS,
+                ZERO_NONCE,
+                constants.getChainId(),
+                authorityKey
+        );
+        SetCodeAuthorization secondTuple = createValidAuthorizationTuple(
+                RskAddress.ZERO_ADDRESS,
+                ONE_NONCE,
+                constants.getChainId(),
+                authorityKey
+        );
+
+        Transaction tx = createSignedType4Transaction(
+                senderKey,
+                constants.getChainId(),
+                ZERO_NONCE,
+                600_000,
+                1,
+                1,
+                receiver,
+                0,
+                EMPTY_BYTE_ARRAY,
+                clearingTuple,
+                secondTuple
+        );
+
+        TransactionExecutor executor = newRealVmExecutor(tx, repository);
+
+        assertTrue(executor.executeTransaction());
+        assertEquals(DELEGATION_REPLACEMENT_REFUND, executor.getResult().getDeductedRefund(),
+                "First tuple sees an empty authority (no refund); second sees nonce 1 (refund)");
+        assertEquals(GasCost.TRANSACTION + 2 * GasCost.PER_EMPTY_ACCOUNT_COST - DELEGATION_REPLACEMENT_REFUND,
+                new BigInteger(1, executor.getReceipt().getGasUsed()).longValueExact());
+        assertArrayEquals(EMPTY_CODE, normalizeCode(repository.getCode(authorityAddress)), "Both tuples cleared the code");
+        assertEquals(Coin.ZERO, repository.getBalance(authorityAddress));
+        assertEquals(BigInteger.TWO, repository.getNonce(authorityAddress), "Both tuples applied");
+    }
+
+    @Test
+    void exceptionalHalt_firstDelegationOfFundedEoa_refundSurvivesHalt() {
+        MutableRepository repository = createRepository();
+
+        // Funded EOA, no code, nonce 0: not EIP-161 empty, so its first delegation is refunded.
+        repository.addBalance(authorityAddress, Coin.valueOf(1_000_000));
+        fundSender(repository, ZERO_NONCE, 1_000_000);
+        saveCode(repository, receiver, new byte[]{(byte) 0xfe}); // INVALID -> exceptional halt
+        mockExecutionBlockForRealVm();
+
+        SetCodeAuthorization authorization = createValidAuthorizationTuple(
+                delegatedAddress, ZERO_NONCE, constants.getChainId(), authorityKey);
+
+        long gasLimit = 600_000L;
+        Transaction tx = createSignedType4Transaction(
+                senderKey, constants.getChainId(), ZERO_NONCE, gasLimit, 1, 1,
+                receiver, 0, EMPTY_BYTE_ARRAY, authorization);
+
+        TransactionExecutor executor = newRealVmExecutor(tx, repository);
+
+        assertTrue(executor.executeTransaction());
+        assertNotNull(executor.getResult().getException(), "INVALID must produce an exceptional halt");
+        assertEquals(DELEGATION_REPLACEMENT_REFUND, executor.getResult().getDeductedRefund(), "The authorization refund must survive the halt");
+        assertEquals(gasLimit - DELEGATION_REPLACEMENT_REFUND, new BigInteger(1, executor.getReceipt().getGasUsed()).longValueExact(), "A halt consumes the gas limit; only the authorization refund is given back");
+        assertEquals(Coin.valueOf(gasLimit - DELEGATION_REPLACEMENT_REFUND), executor.getPaidFees());
+        assertAuthorityDelegatedTo(repository, authorityAddress, delegatedAddress);
+    }
+
+    @Test
+    void invalidTupleNonce_onFundedAuthority_isNotRefunded() {
+        assertInvalidTupleOnFundedAuthorityIsNotRefunded(createValidAuthorizationTuple(
+                delegatedAddress, ONE_NONCE, constants.getChainId(), authorityKey));
+    }
+
+    @Test
+    void invalidTupleChainId_onFundedAuthority_isNotRefunded() {
+        byte wrongChainId = (byte) (constants.getChainId() + 1);
+        assertInvalidTupleOnFundedAuthorityIsNotRefunded(createValidAuthorizationTuple(
+                delegatedAddress, ZERO_NONCE, wrongChainId, authorityKey));
+    }
+
+    private void assertInvalidTupleOnFundedAuthorityIsNotRefunded(SetCodeAuthorization invalidTuple) {
+        MutableRepository repository = createRepository();
+
+        repository.addBalance(authorityAddress, Coin.valueOf(1_000_000));
+        fundSender(repository, ZERO_NONCE, 1_000_000);
+        prepareReceiver(repository);
+        mockExecutionBlockForRealVm();
+
+        Transaction tx = createSignedType4Transaction(
+                senderKey, constants.getChainId(), ZERO_NONCE, 600_000, 1, 1,
+                receiver, 0, EMPTY_BYTE_ARRAY, invalidTuple);
+
+        TransactionExecutor executor = newRealVmExecutor(tx, repository);
+
+        assertTrue(executor.executeTransaction());
+        assertEquals(0L, executor.getResult().getDeductedRefund(), "A skipped tuple must not be refunded, even when its authority is funded");
+        assertEquals(GasCost.TRANSACTION + GasCost.PER_EMPTY_ACCOUNT_COST, new BigInteger(1, executor.getReceipt().getGasUsed()).longValueExact());
+        assertArrayEquals(EMPTY_CODE, normalizeCode(repository.getCode(authorityAddress)));
+        assertEquals(ZERO_NONCE, repository.getNonce(authorityAddress));
+    }
+
+    @Test
+    void selfAuthorization_senderDrainedToZeroBalanceByGasPurchase_isRefunded() {
+        MutableRepository repository = createRepository();
+
+        long gasLimit = 100_000L;
+        // Exactly gasLimit * gasPrice: buying the gas leaves the sender with balance 0 and no code,
+        // so only its bumped nonce keeps it from being EIP-161 empty when the tuple runs.
+        fundSender(repository, ZERO_NONCE, gasLimit);
+        prepareReceiver(repository);
+        mockExecutionBlockForRealVm();
+
+        SetCodeAuthorization selfAuthorization = createValidAuthorizationTuple(
+                delegatedAddress, ONE_NONCE, constants.getChainId(), senderKey);
+
+        Transaction tx = createSignedType4Transaction(
+                senderKey, constants.getChainId(), ZERO_NONCE, gasLimit, 1, 1,
+                receiver, 0, EMPTY_BYTE_ARRAY, selfAuthorization);
+
+        TransactionExecutor executor = newRealVmExecutor(tx, repository);
+
+        assertTrue(executor.executeTransaction());
+        long expectedGasUsed = GasCost.TRANSACTION + GasCost.PER_EMPTY_ACCOUNT_COST - DELEGATION_REPLACEMENT_REFUND;
+        assertEquals(DELEGATION_REPLACEMENT_REFUND, executor.getResult().getDeductedRefund());
+        assertEquals(expectedGasUsed, new BigInteger(1, executor.getReceipt().getGasUsed()).longValueExact());
+        assertEquals(Coin.valueOf(gasLimit - expectedGasUsed), repository.getBalance(sender), "Unused and refunded gas is returned to the sender");
+        assertAuthorityDelegatedTo(repository, sender, delegatedAddress);
+        assertEquals(BigInteger.TWO, repository.getNonce(sender));
+    }
+
+    @Test
+    void mixedAuthorities_onlyNonEmptyOnesAreRefunded() {
+        MutableRepository repository = createRepository();
+
+        ECKey fundedKey = new ECKey();
+        RskAddress funded = new RskAddress(fundedKey.getAddress());
+        ECKey delegatedKey = new ECKey();
+        RskAddress alreadyDelegated = new RskAddress(delegatedKey.getAddress());
+
+        // authorityAddress is absent (empty); funded has balance only; alreadyDelegated has code.
+        repository.addBalance(funded, Coin.valueOf(1_000_000));
+        prepareAuthority(repository, alreadyDelegated, ONE_NONCE, DelegationCodeResolver.createDelegatedCode(createRandomAddress()));
+        fundSender(repository, ZERO_NONCE, 1_000_000);
+        prepareReceiver(repository);
+        mockExecutionBlockForRealVm();
+
+        Transaction tx = createSignedType4Transaction(
+                senderKey, constants.getChainId(), ZERO_NONCE, 600_000, 1, 1,
+                receiver, 0, EMPTY_BYTE_ARRAY,
+                createValidAuthorizationTuple(delegatedAddress, ZERO_NONCE, constants.getChainId(), authorityKey),
+                createValidAuthorizationTuple(delegatedAddress, ZERO_NONCE, constants.getChainId(), fundedKey),
+                createValidAuthorizationTuple(delegatedAddress, ONE_NONCE, constants.getChainId(), delegatedKey));
+
+        TransactionExecutor executor = newRealVmExecutor(tx, repository);
+
+        assertTrue(executor.executeTransaction());
+        assertEquals(2 * DELEGATION_REPLACEMENT_REFUND, executor.getResult().getDeductedRefund(), "Only the funded and the already delegated authorities are refunded");
+        assertEquals(GasCost.TRANSACTION + 3 * GasCost.PER_EMPTY_ACCOUNT_COST - 2 * DELEGATION_REPLACEMENT_REFUND, new BigInteger(1, executor.getReceipt().getGasUsed()).longValueExact());
+        assertAuthorityDelegatedTo(repository, authorityAddress, delegatedAddress);
+        assertAuthorityDelegatedTo(repository, funded, delegatedAddress);
+        assertAuthorityDelegatedTo(repository, alreadyDelegated, delegatedAddress);
+    }
+
+    /**
+     * a 0-value transfer to a new address leaves an account with nonce 0, balance 0 and no code in the trie. Such an authority
+     * exists but is EIP-161 empty, and RSKIP-545 defines "not empty" by EIP-161, not by existence, so its delegation is charged the full PER_EMPTY_ACCOUNT_COST.
+     */
+    @Test
+    void authorityCreatedByZeroValueTransfer_existsButIsEip161Empty_isNotRefunded() {
+        MutableRepository repository = createRepository();
+        fundSender(repository, ZERO_NONCE, 1_000_000);
+        prepareReceiver(repository);
+        mockExecutionBlockForRealVm();
+
+        Transaction zeroValueTransfer = Transaction.builder()
+                .nonce(ZERO_NONCE)
+                .gasLimit(BigInteger.valueOf(100_000))
+                .gasPrice(Coin.valueOf(1))
+                .receiveAddress(authorityAddress)
+                .value(Coin.ZERO)
+                .data(EMPTY_DATA)
+                .build();
+        zeroValueTransfer.sign(senderKey.getPrivKeyBytes());
+
+        assertFalse(repository.isExist(authorityAddress));
+        assertTrue(newRealVmExecutor(zeroValueTransfer, repository).executeTransaction());
+
+        assertTrue(repository.isExist(authorityAddress), "The 0-value transfer must leave the account in the trie");
+        assertEquals(ZERO_NONCE, repository.getNonce(authorityAddress));
+        assertEquals(Coin.ZERO, repository.getBalance(authorityAddress));
+        assertArrayEquals(EMPTY_CODE, normalizeCode(repository.getCode(authorityAddress)));
+
+        Transaction type4 = createSignedType4Transaction(
+                senderKey, constants.getChainId(), ONE_NONCE, 600_000, 1, 1,
+                receiver, 0, EMPTY_BYTE_ARRAY,
+                createValidAuthorizationTuple(delegatedAddress, ZERO_NONCE, constants.getChainId(), authorityKey));
+
+        TransactionExecutor executor = newRealVmExecutor(type4, repository);
+
+        assertTrue(executor.executeTransaction());
+        assertEquals(0L, executor.getResult().getDeductedRefund(),
+                "An existing but EIP-161 empty authority is charged as a new account");
+        assertEquals(GasCost.TRANSACTION + GasCost.PER_EMPTY_ACCOUNT_COST,
+                new BigInteger(1, executor.getReceipt().getGasUsed()).longValueExact());
+        assertAuthorityDelegatedTo(repository, authorityAddress, delegatedAddress);
+    }
+
+    @Test
     void duplicateAuthorizationTuple_chargesUpfrontCostOnRealRepository() {
         MutableRepository repository = createRepository();
 
@@ -485,6 +1163,60 @@ class Type4TransactionExecutorWithRealRepositoryTests extends Type4TransactionEx
                 "Outer transaction must still execute despite invalid authorization");
     }
 
+    /**
+     * High-{@code s} must be skipped per tuple without sinking the transaction, so a following
+     * valid authorization still applies. Pins that low-{@code s} is enforced at execution, not
+     * decode time — otherwise this payload could not be constructed as a type-4 transaction.
+     */
+    @Test
+    void highSAuthorizationIsSkippedAndFollowingValidAuthorizationIsApplied() {
+        MutableRepository repository = createRepository();
+
+        prepareAuthority(repository, authorityAddress, ZERO_NONCE, EMPTY_CODE);
+        fundSender(repository, ZERO_NONCE, 1_000_000);
+        prepareReceiver(repository);
+        mockExecutionBlockForRealVm();
+
+        RskAddress highSDelegate = createRandomAddress();
+        SetCodeAuthorization highSAuthorization = Rskip545TestSupport.createHighSAuthorization(
+                authorityKey,
+                highSDelegate,
+                ZERO_NONCE,
+                constants.getChainId()
+        );
+        SetCodeAuthorization validAuthorization = createValidAuthorizationTuple(
+                delegatedAddress,
+                ZERO_NONCE,
+                constants.getChainId(),
+                authorityKey
+        );
+
+        Transaction tx = createSignedType4Transaction(
+                senderKey,
+                constants.getChainId(),
+                ZERO_NONCE,
+                600_000,
+                1,
+                1,
+                receiver,
+                0,
+                EMPTY_BYTE_ARRAY,
+                highSAuthorization,
+                validAuthorization
+        );
+
+        assertEquals(GasCost.TRANSACTION + 2 * GasCost.PER_EMPTY_ACCOUNT_COST, intrinsicGasCost(tx));
+
+        TransactionExecutor executor = newRealVmExecutor(tx, repository);
+
+        assertTrue(executor.executeTransaction(),
+                "Outer transaction must still execute when a high-s authorization is skipped");
+        assertAuthorityDelegatedTo(repository, authorityAddress, delegatedAddress);
+        assertEquals(ONE_NONCE, repository.getNonce(authorityAddress),
+                "Only the valid second tuple may bump the authority nonce");
+        assertEquals(ONE_NONCE, repository.getNonce(sender));
+    }
+
     // -------------------------------------------------------------------------
     // Delegated execution context (full VM)
     // -------------------------------------------------------------------------
@@ -532,6 +1264,93 @@ class Type4TransactionExecutorWithRealRepositoryTests extends Type4TransactionEx
                 repository.getStorageValue(delegatedReceiver, DataWord.valueOf(1)),
                 "ADDRESS opcode must resolve to the delegating receiver, not the delegate contract");
         assertAuthorityDelegatedTo(repository, authorityAddress, authorization.getAddress());
+    }
+
+
+    @Test
+    void senderDelegatingToItselfInTheSameTransaction_runsTheDelegateCode() {
+        MutableRepository repository = createRepository();
+        fundSender(repository, ZERO_NONCE, 1_000_000);
+        saveCode(repository, delegatedAddress, DELEGATION_CONTEXT_PROBE);
+        mockExecutionBlockForRealVm();
+
+        assertTrue(repository.isPlainEOA(sender), "the sender check must see a plain EOA, before any tuple applies");
+
+        // self sponsored: execute() bumps the sender nonce before the tuples, so the tuple signs for nonce + 1
+        SetCodeAuthorization selfAuthorization = createValidAuthorizationTuple(
+                delegatedAddress,
+                ONE_NONCE,
+                constants.getChainId(),
+                senderKey
+        );
+
+        Transaction tx = createSignedType4Transaction(
+                senderKey,
+                constants.getChainId(),
+                ZERO_NONCE,
+                600_000,
+                1,
+                1,
+                sender,
+                0,
+                EMPTY_BYTE_ARRAY,
+                selfAuthorization
+        );
+
+        TransactionExecutor executor = newRealVmExecutor(tx, repository);
+
+        assertTrue(executor.executeTransaction(), "a plain EOA must be able to sponsor its own delegation");
+        assertNull(executor.getResult().getException(), "the delegate probe must execute without VM error");
+
+        assertTrue(repository.isActiveDelegatedEOA(sender), "the tuple must have installed the delegation");
+        assertEquals(DataWord.valueOf(0x42), repository.getStorageValue(sender, DataWord.ZERO), "the delegate code must run in the same transaction that installed the delegation");
+        assertEquals(DataWord.valueOf(sender.getBytes()), repository.getStorageValue(sender, DataWord.valueOf(1)), "ADDRESS must resolve to the sender, not to the delegate contract");
+        assertEquals(BigInteger.TWO, repository.getNonce(sender), "one bump for the transaction, one for its own tuple");
+    }
+
+
+    @Test
+    void senderClearingItsOwnDelegationInTheSameTransaction_runsNoCode() {
+        MutableRepository repository = createRepository();
+        fundSender(repository, ZERO_NONCE, 1_000_000);
+        saveCode(repository, delegatedAddress, DELEGATION_CONTEXT_PROBE);
+
+        repository.saveCode(sender, DelegationCodeResolver.createDelegatedCode(delegatedAddress));
+        repository.initializeStorage(sender);
+        repository.setDelegationAuthority(sender);
+        mockExecutionBlockForRealVm();
+
+        assertTrue(repository.isActiveDelegatedEOA(sender), "the sender check must see an active delegation");
+
+        SetCodeAuthorization clearingTuple = createValidAuthorizationTuple(
+                RskAddress.ZERO_ADDRESS,
+                ONE_NONCE,
+                constants.getChainId(),
+                senderKey
+        );
+
+        Transaction tx = createSignedType4Transaction(
+                senderKey,
+                constants.getChainId(),
+                ZERO_NONCE,
+                600_000,
+                1,
+                1,
+                sender,
+                0,
+                EMPTY_BYTE_ARRAY,
+                clearingTuple
+        );
+
+        TransactionExecutor executor = newRealVmExecutor(tx, repository);
+
+        assertTrue(executor.executeTransaction());
+        assertNull(executor.getResult().getException());
+
+        assertTrue(repository.isClearedDelegatedEOA(sender), "the sender must end the transaction cleared");
+        assertEquals(0, repository.getCodeLength(sender));
+        assertNull(repository.getStorageValue(sender, DataWord.ZERO), "the delegate probe must not run: the tuple emptied the code before call()");
+        assertEquals(BigInteger.TWO, repository.getNonce(sender), "one bump for the transaction, one for its own tuple");
     }
 
     @Test
@@ -1031,11 +1850,20 @@ class Type4TransactionExecutorWithRealRepositoryTests extends Type4TransactionEx
     private void fundSenderWithCode(MutableRepository repository, BigInteger nonce, long balance, byte[] code) {
         fundSender(repository, nonce, balance);
         repository.saveCode(sender, code);
+        markDelegationAuthorityIfDelegated(repository, sender, code);
     }
 
     private void saveCode(MutableRepository repository, RskAddress address, byte[] code) {
         repository.createAccount(address);
         repository.saveCode(address, code);
+        markDelegationAuthorityIfDelegated(repository, address, code);
+    }
+
+    private void markDelegationAuthorityIfDelegated(MutableRepository repository, RskAddress address, byte[] code) {
+        if (DelegationCodeResolver.isDelegatedCode(code)) {
+            repository.initializeStorage(address);
+            repository.setDelegationAuthority(address);
+        }
     }
 
     private void prepareReceiver(MutableRepository repository) {
@@ -1046,6 +1874,7 @@ class Type4TransactionExecutorWithRealRepositoryTests extends Type4TransactionEx
         repository.createAccount(authority);
         repository.setNonce(authority, nonce);
         repository.saveCode(authority, code);
+        markDelegationAuthorityIfDelegated(repository, authority, code);
     }
 
     private void assertAuthorityStateUnchanged(

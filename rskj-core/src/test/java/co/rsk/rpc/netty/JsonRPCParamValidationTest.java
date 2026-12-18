@@ -17,15 +17,23 @@
  */
 package co.rsk.rpc.netty;
 
+import co.rsk.core.RskAddress;
+import co.rsk.core.Wallet;
+import co.rsk.net.TransactionGateway;
 import co.rsk.rpc.Web3EthModule;
+import co.rsk.rpc.modules.eth.EthModuleTransactionBase;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.googlecode.jsonrpc4j.AnnotationsErrorResolver;
 import com.googlecode.jsonrpc4j.DefaultErrorResolver;
 import com.googlecode.jsonrpc4j.JsonResponse;
 import com.googlecode.jsonrpc4j.MultipleErrorResolver;
+import org.ethereum.config.Constants;
+import org.ethereum.core.TransactionPool;
+import org.ethereum.datasource.HashMapDB;
 import org.ethereum.rpc.dto.BlockResultDTO;
 import org.ethereum.rpc.dto.TransactionResultDTO;
+import org.ethereum.rpc.Web3;
 import org.ethereum.rpc.exception.RskErrorResolver;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -36,6 +44,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class JsonRPCParamValidationTest {
@@ -48,6 +58,166 @@ class JsonRPCParamValidationTest {
         handler = mock(Web3EthModule.class);
         this.jsonRpcServer = new JsonRpcCustomServer(handler, handler.getClass(), Collections.emptyList(), objectMapper);
         jsonRpcServer.setErrorResolver(new MultipleErrorResolver(new RskErrorResolver(), AnnotationsErrorResolver.INSTANCE, DefaultErrorResolver.INSTANCE));
+    }
+
+    @Test
+    void eth_sendTransaction_accessListAddressNotHex_returnsInvalidParams() throws Exception {
+        JsonResponse response = sendTransaction("""
+                "type": "0x1",
+                "gasPrice": "0x9184e72a000",
+                "accessList": [{"address": "0xzz%s", "storageKeys": []}]
+                """.formatted("00".repeat(19)));
+
+        assertEquals(-32602, response.getCode());
+        assertEquals("Access list entry address must be a 20-byte hex value at index 0",
+                response.getResponse().get("error").get("message").asText());
+    }
+
+    @Test
+    void eth_sendTransaction_authorizationListRNotHex_returnsInvalidParams() throws Exception {
+        JsonResponse response = sendTransaction("""
+                "type": "0x4",
+                "authorizationList": [{
+                    "chainId": "0x21",
+                    "address": "0x%s",
+                    "nonce": "0x0",
+                    "yParity": "0x0",
+                    "r": "0xzz",
+                    "s": "0x1"
+                }]
+                """.formatted("11".repeat(20)));
+
+        assertEquals(-32602, response.getCode());
+        assertEquals("Authorization list entry r must be hex at index 0",
+                response.getResponse().get("error").get("message").asText());
+    }
+
+    @Test
+    void eth_sendTransaction_accessListNotArray_returnsInvalidParams() throws Exception {
+        JsonResponse response = sendTransaction("""
+                "type": "0x1",
+                "accessList": "0x00"
+                """);
+
+        assertEquals(-32602, response.getCode());
+        assertEquals("accessList must be an array",
+                response.getResponse().get("error").get("message").asText());
+        verify(handler, never()).eth_sendTransaction(any());
+    }
+
+    @Test
+    void eth_sendTransaction_storageKeysNotArray_returnsInvalidParams() throws Exception {
+        JsonResponse response = sendTransaction("""
+                "type": "0x1",
+                "accessList": [{"address": "0x%s", "storageKeys": "0x%s"}]
+                """.formatted("11".repeat(20), "00".repeat(31) + "07"));
+
+        assertEquals(-32602, response.getCode());
+        assertEquals("Access list entry storageKeys must be an array at index 0",
+                response.getResponse().get("error").get("message").asText());
+        verify(handler, never()).eth_sendTransaction(any());
+    }
+
+    @Test
+    void eth_sendTransaction_accessListEntryNotObject_returnsInvalidParams() throws Exception {
+        JsonResponse response = sendTransaction("""
+                "type": "0x1",
+                "accessList": [["0x%s", ["0x%s"]]]
+                """.formatted("11".repeat(20), "00".repeat(31) + "07"));
+
+        assertEquals(-32602, response.getCode());
+        assertEquals("Access list entry must be an object at index 0",
+                response.getResponse().get("error").get("message").asText());
+        verify(handler, never()).eth_sendTransaction(any());
+    }
+
+    @Test
+    void eth_call_authorizationListEntryNotObject_returnsInvalidParams() throws Exception {
+        JsonResponse response = jsonRpcServer.handleJsonNodeRequest(objectMapper.readTree("""
+                {"jsonrpc": "2.0", "method": "eth_call", "id": 1,
+                 "params": [{"to": "0x%s", "authorizationList": ["0x00"]}, "latest"]}
+                """.formatted("11".repeat(20))));
+
+        assertEquals(-32602, response.getCode());
+        assertEquals("Authorization list entry must be an object at index 0",
+                response.getResponse().get("error").get("message").asText());
+        verify(handler, never()).eth_call(any(), any());
+    }
+
+    @Test
+    void eth_call_authorizationListNotArray_returnsInvalidParams() throws Exception {
+        JsonResponse response = jsonRpcServer.handleJsonNodeRequest(objectMapper.readTree("""
+                {"jsonrpc": "2.0", "method": "eth_call", "id": 1,
+                 "params": [{"to": "0x%s", "authorizationList": {}}, "latest"]}
+                """.formatted("11".repeat(20))));
+
+        assertEquals(-32602, response.getCode());
+        assertEquals("authorizationList must be an array",
+                response.getResponse().get("error").get("message").asText());
+        verify(handler, never()).eth_call(any(), any());
+    }
+
+    @Test
+    void eth_estimateGas_accessListNotArray_returnsInvalidParams() throws Exception {
+        JsonResponse response = jsonRpcServer.handleJsonNodeRequest(objectMapper.readTree("""
+                {"jsonrpc": "2.0", "method": "eth_estimateGas", "id": 1,
+                 "params": [{"to": "0x%s", "accessList": "0x00"}]}
+                """.formatted("11".repeat(20))));
+
+        assertEquals(-32602, response.getCode());
+        assertEquals("accessList must be an array",
+                response.getResponse().get("error").get("message").asText());
+        verify(handler, never()).eth_estimateGas(any());
+    }
+
+    @Test
+    void personal_sendTransaction_accessListNotArray_returnsInvalidParams() throws Exception {
+        Web3 web3 = mock(Web3.class);
+        JsonRpcCustomServer server = new JsonRpcCustomServer(web3, Web3.class, Collections.emptyList(), objectMapper);
+        server.setErrorResolver(new MultipleErrorResolver(new RskErrorResolver(), AnnotationsErrorResolver.INSTANCE, DefaultErrorResolver.INSTANCE));
+
+        JsonResponse response = server.handleJsonNodeRequest(objectMapper.readTree("""
+                {"jsonrpc": "2.0", "method": "personal_sendTransaction", "id": 1,
+                 "params": [{"from": "0x%s", "accessList": "0x00"}, "passphrase"]}
+                """.formatted("11".repeat(20))));
+
+        assertEquals(-32602, response.getCode());
+        assertEquals("accessList must be an array",
+                response.getResponse().get("error").get("message").asText());
+        verify(web3, never()).personal_sendTransaction(any(), any());
+    }
+
+    /** Sends a raw eth_sendTransaction request from a wallet account, with {@code typedFields} added to its arguments. */
+    private JsonResponse sendTransaction(String typedFields) throws Exception {
+        Wallet wallet = new Wallet(new HashMapDB());
+        RskAddress sender = wallet.addAccount();
+        RskAddress receiver = wallet.addAccount();
+        TransactionGateway transactionGateway = mock(TransactionGateway.class);
+        EthModuleTransactionBase ethModuleTransaction = new EthModuleTransactionBase(
+                Constants.regtest(), wallet, mock(TransactionPool.class), transactionGateway);
+        when(handler.eth_sendTransaction(any())).thenAnswer(
+                invocation -> ethModuleTransaction.sendTransaction(invocation.getArgument(0)));
+
+        String requestBody = """
+                {
+                    "jsonrpc": "2.0",
+                    "method": "eth_sendTransaction",
+                    "params": [{
+                        "from": "%s",
+                        "to": "%s",
+                        "gas": "0x76c0",
+                        "value": "0x186a0",
+                        "nonce": "0x1",
+                        "chainId": "0x21",
+                        %s
+                    }],
+                    "id": 1
+                }
+                """.formatted(sender.toJsonString(), receiver.toJsonString(), typedFields);
+
+        JsonResponse response = jsonRpcServer.handleJsonNodeRequest(objectMapper.readTree(requestBody));
+        verify(transactionGateway, never()).receiveTransaction(any());
+        return response;
     }
 
     @Test

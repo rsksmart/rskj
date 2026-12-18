@@ -21,10 +21,11 @@ import co.rsk.core.Coin;
 import co.rsk.core.RskAddress;
 import co.rsk.core.Wallet;
 import org.ethereum.config.Constants;
-import org.ethereum.config.blockchain.upgrades.ActivationConfigsForTest;
 import org.ethereum.core.Rskip545TestSupport;
 import org.ethereum.core.Rskip546TestSupport;
 import org.ethereum.core.Transaction;
+import org.ethereum.core.TransactionBuilder;
+import org.ethereum.core.TransactionTypePrefix;
 import org.ethereum.core.transaction.TransactionType;
 import org.ethereum.core.transaction.encoder.Type4TransactionEncoder;
 import org.ethereum.datasource.HashMapDB;
@@ -38,7 +39,9 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.math.BigInteger;
+import java.util.Arrays;
 import java.util.List;
+import java.util.Objects;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.ethereum.core.Rskip545TestSupport.DEFAULT_MAX_FEE;
@@ -54,7 +57,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /**
  * Unit tests for {@link RawTransactionEnvelopeParser}.
  * Covers parsing of {@link CallArguments} into typed {@link ParsedRawTransaction} objects,
- * including legacy, Type 1, Type 2 (EIP-1559 and RSK-namespace), and Type 4 (EIP-7702) transactions.
+ * including legacy, Type 1, Type 2 (RSKIP-546 / EIP-1559), and Type 4 (RSKIP-545 / EIP-7702) transactions.
  */
 class RawTransactionEnvelopeParserTest {
 
@@ -121,6 +124,7 @@ class RawTransactionEnvelopeParserTest {
         CallArguments args = legacyArgs();
         args.setType("0x1");
         args.setChainId("0x21");
+        args.setAccessList(List.of());
 
         Transaction tx = Transaction.fromCallArguments(args, null, REGTEST_CHAIN_ID);
 
@@ -129,34 +133,45 @@ class RawTransactionEnvelopeParserTest {
     }
 
     // -------------------------------------------------------------------------
-    // Type 2 — RSK namespace (0x02 || subtype || legacy body)
+    // Type 2 — reserved RSK namespace
     // -------------------------------------------------------------------------
 
     @Test
-    void parse_type2WithRskSubtype_buildsRskNamespaceType2() {
+    void parse_type2WithRskSubtype_rejectsInvalidParams() {
         CallArguments args = legacyArgs();
         args.setType("0x2");
         args.setRskSubtype("0x3");
         args.setNonce("0x1");
 
-        Transaction tx = Transaction.fromCallArguments(args, null, REGTEST_CHAIN_ID);
-
-        assertEquals(TransactionType.TYPE_2, tx.getTypePrefix().type());
-        assertTrue(tx.getTypePrefix().isRskNamespace(),
-                "Type 2 with an RSK subtype must be parsed as the RSK-namespace variant");
-        assertEquals((byte) 0x03, tx.getTypePrefix().subtype());
+        RskJsonRpcRequestException ex = assertThrows(
+                RskJsonRpcRequestException.class,
+                () -> Transaction.fromCallArguments(args, null, REGTEST_CHAIN_ID));
+        assertEquals(TransactionTypePrefix.RSK_NAMESPACE_UNSUPPORTED_MESSAGE, ex.getMessage());
     }
 
     @Test
-    void parse_type2RskNamespace_acceptsAbsentMaxFees() {
+    void parse_type2RskNamespace_rejectsEvenWithoutMaxFees() {
         CallArguments args = baseType2Args();
         args.setGasPrice("0x1");
         args.setRskSubtype("0x3");
 
-        Transaction tx = Transaction.fromCallArguments(args, null, REGTEST_CHAIN_ID);
+        assertThrows(
+                RskJsonRpcRequestException.class,
+                () -> Transaction.fromCallArguments(args, null, REGTEST_CHAIN_ID));
+    }
 
-        assertEquals(TransactionType.TYPE_2, tx.getTypePrefix().type());
-        assertTrue(tx.getTypePrefix().isRskNamespace());
+    @Test
+    void builder_rskNamespaceType2_isRejected() {
+        TransactionBuilder builder = Transaction.builder()
+                .nonce(new byte[]{0x01})
+                .gasPrice(Coin.valueOf(1000))
+                .gasLimit(BigInteger.valueOf(21000))
+                .receiveAddress(new RskAddress("0x0000000000000000000000000000000000000002").getBytes())
+                .value(BigInteger.ZERO)
+                .chainId(REGTEST_CHAIN_ID)
+                .typePrefix(TransactionTypePrefix.rskNamespace((byte) 0x03));
+
+        assertThrows(IllegalArgumentException.class, builder::build);
     }
 
     // -------------------------------------------------------------------------
@@ -185,8 +200,7 @@ class RawTransactionEnvelopeParserTest {
 
         RskJsonRpcRequestException ex = assertThrows(RskJsonRpcRequestException.class,
                 () -> RawTransactionEnvelopeParser.parse(args, null, REGTEST_CHAIN_ID));
-        assertTrue(ex.getMessage().contains("Type 2"),
-                "Error must mention Type 2 context, got: " + ex.getMessage());
+        assertEquals("Transaction type 0x2 does not match the fields given, which imply legacy (omit type)", ex.getMessage());
     }
 
     @Test
@@ -205,6 +219,104 @@ class RawTransactionEnvelopeParserTest {
 
         assertThrows(RskJsonRpcRequestException.class,
                 () -> RawTransactionEnvelopeParser.parse(args, null, REGTEST_CHAIN_ID));
+    }
+
+    // -------------------------------------------------------------------------
+    // parse(CallArguments) — typed field bounds on the structured path
+    // -------------------------------------------------------------------------
+
+    /** 2^256: one more than the largest value a 32-byte field can hold. */
+    private static final String OVER_DATA_WORD = "0x1" + "0".repeat(64);
+
+    @Test
+    void parse_type1_valueWiderThanDataWord_throws() {
+        CallArguments args = typedArgs("0x1");
+        args.setValue(OVER_DATA_WORD);
+
+        assertRpcRejects(args, IllegalArgumentException.class, "Value is not valid");
+    }
+
+    @Test
+    void parse_type1_gasPriceWiderThanDataWord_throws() {
+        CallArguments args = typedArgs("0x1");
+        args.setGasPrice(OVER_DATA_WORD);
+
+        assertRpcRejects(args, IllegalArgumentException.class, "Gas Price is not valid");
+    }
+
+    @Test
+    void parse_type2_valueWiderThanDataWord_throws() {
+        CallArguments args = typedArgs("0x2");
+        args.setValue(OVER_DATA_WORD);
+
+        assertRpcRejects(args, IllegalArgumentException.class, "Value is not valid");
+    }
+
+    @Test
+    void parse_type2_maxFeeWiderThanDataWord_throws() {
+        CallArguments args = typedArgs("0x2");
+        args.setMaxFeePerGas(OVER_DATA_WORD);
+
+        assertRpcRejects(args, IllegalArgumentException.class, "Gas Price is not valid");
+    }
+
+    @Test
+    void parse_type2_maxPriorityFeeAboveMaxFee_throws() {
+        CallArguments args = typedArgs("0x2");
+        args.setMaxPriorityFeePerGas("0x3");
+        args.setMaxFeePerGas("0x2");
+
+        assertRpcRejects(args, IllegalArgumentException.class, "must not exceed maxFeePerGas");
+    }
+
+    @Test
+    void parse_type4_valueWiderThanDataWord_throws() {
+        CallArguments args = Rskip545TestSupport.defaultType4CallArguments(null);
+        args.setValue(OVER_DATA_WORD);
+
+        assertRpcRejects(args, IllegalArgumentException.class, "Value is not valid");
+    }
+
+    @Test
+    void parse_type4_missingMaxFee_throws() {
+        CallArguments args = Rskip545TestSupport.defaultType4CallArguments(null);
+        args.setMaxFeePerGas(null);
+
+        assertRpcRejects(args, RskJsonRpcRequestException.class, "Type 4 transaction requires maxFeePerGas");
+    }
+
+    @Test
+    void parse_typedWithoutChainId_throws() {
+        CallArguments args = typedArgs("0x2");
+        args.setChainId(null);
+
+        assertRpcRejects(args, RskJsonRpcRequestException.class, "Typed transaction requires chainId");
+    }
+
+    private static CallArguments typedArgs(String type) {
+        CallArguments args = new CallArguments();
+        args.setType(type);
+        args.setTo(Rskip545TestSupport.DEFAULT_RECEIVER.toHexString());
+        args.setGas("0x5208");
+        args.setValue("0x0");
+        args.setNonce("0x1");
+        args.setChainId("0x21");
+        if ("0x1".equals(type)) {
+            args.setGasPrice("0x1");
+            args.setAccessList(List.of());
+        } else {
+            args.setMaxPriorityFeePerGas("0x1");
+            args.setMaxFeePerGas("0x2");
+        }
+        return args;
+    }
+
+    private static void assertRpcRejects(CallArguments args, Class<? extends RuntimeException> expected,
+                                         String expectedMessageFragment) {
+        RuntimeException ex = assertThrows(expected,
+                () -> Transaction.fromCallArguments(args, () -> "0x1", REGTEST_CHAIN_ID));
+        assertTrue(ex.getMessage().contains(expectedMessageFragment),
+                "Expected message containing '" + expectedMessageFragment + "', got: " + ex.getMessage());
     }
 
     // -------------------------------------------------------------------------
@@ -238,6 +350,42 @@ class RawTransactionEnvelopeParserTest {
         assertEquals(original.getValue(), rebuilt.getValue());
     }
 
+    // -------------------------------------------------------------------------
+    // parseLegacy(byte[]) — legacy framing
+    // -------------------------------------------------------------------------
+
+    @Test
+    void parseLegacy_legacyEncoded_parses() {
+        byte[] encoded = buildSignedLegacyTx().getEncoded();
+
+        assertDoesNotThrow(() -> RawTransactionEnvelopeParser.parseLegacy(encoded));
+    }
+
+    @Test
+    void parseLegacy_typedEnvelope_isRefused() {
+        byte[] typedEnvelope = Rskip546TestSupport.unsignedRemascShapedType1Bytes();
+
+        assertThrows(IllegalArgumentException.class, () -> RawTransactionEnvelopeParser.parseLegacy(typedEnvelope), "A typed envelope must never be read as a legacy one");
+    }
+
+    @Test
+    void parseLegacy_framedWithTheReservedByte_isRefused() {
+        byte[] fields = rlpListPayload(buildSignedLegacyTx().getEncoded());
+
+        // 0xff is 0xf7 + 8: a list header with an eight-byte length, so the frame is valid RLP and
+        // only the reserved-byte rule keeps it from framing a legacy envelope.
+        byte[] reservedFrame = new byte[9 + fields.length];
+        reservedFrame[0] = TransactionType.RESERVED_BYTE;
+        reservedFrame[7] = (byte) (fields.length >> 8);
+        reservedFrame[8] = (byte) fields.length;
+        System.arraycopy(fields, 0, reservedFrame, 9, fields.length);
+
+        assertDoesNotThrow(() -> RLP.decodeList(reservedFrame), "the frame itself must be valid RLP");
+
+        IllegalArgumentException thrown = assertThrows(IllegalArgumentException.class, () -> RawTransactionEnvelopeParser.parseLegacy(reservedFrame));
+        assertTrue(thrown.getMessage().contains("0xff is reserved"));
+    }
+
     @Test
     void parse_signedType1Encoded_buildsType1Transaction() {
         Transaction original = buildSignedType1Tx();
@@ -262,27 +410,6 @@ class RawTransactionEnvelopeParserTest {
         assertFalse(rebuilt.getTypePrefix().isRskNamespace());
         assertEquals(original.getMaxFeePerGas(), rebuilt.getMaxFeePerGas());
         assertEquals(original.getMaxPriorityFeePerGas(), rebuilt.getMaxPriorityFeePerGas());
-    }
-
-    @Test
-    void parse_signedRskNamespaceType2Encoded_buildsRskNamespaceTransaction() {
-        Transaction original = Transaction.builder()
-                .nonce(new byte[]{0x01})
-                .gasPrice(Coin.valueOf(1000))
-                .gasLimit(BigInteger.valueOf(21000))
-                .receiveAddress(new RskAddress("0x0000000000000000000000000000000000000002").getBytes())
-                .value(BigInteger.ZERO)
-                .chainId(REGTEST_CHAIN_ID)
-                .type(TransactionType.TYPE_2, (byte) 0x03)
-                .build();
-        original.sign(PRIVATE_KEY);
-        byte[] encoded = original.getEncoded();
-
-        Transaction rebuilt = Transaction.fromRaw(encoded);
-
-        assertEquals(TransactionType.TYPE_2, rebuilt.getType());
-        assertTrue(rebuilt.getTypePrefix().isRskNamespace());
-        assertEquals((byte) 0x03, rebuilt.getTypePrefix().subtype());
     }
 
     // -------------------------------------------------------------------------
@@ -336,7 +463,7 @@ class RawTransactionEnvelopeParserTest {
         Transaction tx = Transaction.fromCallArguments(args, null, REGTEST_CHAIN_ID);
 
         assertEquals(TransactionType.TYPE_4, tx.getTypePrefix().type());
-        assertEquals(1, tx.getAuthorizationList().size());
+        assertEquals(1, Objects.requireNonNull(tx.getAuthorizationList()).size());
         assertEquals(Coin.valueOf(10), tx.getMaxPriorityFeePerGas());
         assertEquals(Coin.valueOf(100), tx.getMaxFeePerGas());
     }
@@ -350,7 +477,7 @@ class RawTransactionEnvelopeParserTest {
 
         assertEquals(TransactionType.TYPE_4, rebuilt.getType());
         assertEquals(original.getMaxFeePerGas(), rebuilt.getMaxFeePerGas());
-        assertEquals(1, rebuilt.getAuthorizationList().size());
+        assertEquals(1, Objects.requireNonNull(rebuilt.getAuthorizationList()).size());
     }
 
     @Test
@@ -378,44 +505,41 @@ class RawTransactionEnvelopeParserTest {
     }
 
     @Test
+    void fromRaw_type4WithOverlongTuplePrefix_throws() {
+        byte[] authList = Rskip545TestSupport.authListWithModifiedTupleField(
+                0, new byte[]{(byte) 0x81, 0x21});
+        byte[] raw = signedType4RawWithAuthList(authList);
+
+        IllegalArgumentException ex = assertThrows(IllegalArgumentException.class,
+                () -> Transaction.fromRaw(raw));
+
+        assertTrue(ex.getMessage().contains("canonically encoded"), ex.getMessage());
+    }
+
+    @Test
+    void fromRaw_type4WithCanonicalTuple_parses() {
+        byte[] raw = signedType4RawWithAuthList(Rskip545TestSupport.defaultAuthListBytes());
+
+        Transaction tx = Transaction.fromRaw(raw);
+
+        assertEquals(1, tx.getAuthorizationList().size());
+    }
+
+    private static byte[] signedType4RawWithAuthList(byte[] authListBytes) {
+        byte[][] fields = Rskip545TestSupport.defaultSignedType4Fields(
+                Rskip545TestSupport.DEFAULT_RECEIVER, authListBytes);
+        fields[11] = RLP.encodeElement(new byte[]{0x01});
+        fields[12] = RLP.encodeElement(new byte[]{0x01});
+        return Rskip545TestSupport.buildRawType4Bytes(fields);
+    }
+
+    @Test
     void parse_type4PlaceholderSignatureFields_parses() {
         Transaction tx = buildSignedType4Tx();
         byte[] raw = new Type4TransactionEncoder().encodeSigned(tx);
 
         assertDoesNotThrow(() -> RawTransactionEnvelopeParser.parse(raw));
         assertEquals(13, RLP.decodeList(java.util.Arrays.copyOfRange(raw, 1, raw.length)).size());
-    }
-
-    @Test
-    void parseRawWithActivation_validType4_doesNotThrow() {
-        Transaction tx = buildSignedType4Tx();
-        byte[] raw = tx.getEncoded();
-
-        assertDoesNotThrow(() -> RawTransactionEnvelopeParser.parse(
-                raw, 1L, ActivationConfigsForTest.all(), Constants.regtest()));
-    }
-
-    @Test
-    void parseCallArgumentsWithActivation_validType1_doesNotThrow() {
-        CallArguments args = legacyArgs();
-        args.setType("0x1");
-        args.setChainId("0x21");
-
-        assertDoesNotThrow(() -> RawTransactionEnvelopeParser.parse(
-                args, () -> "0x1", REGTEST_CHAIN_ID, 1L, ActivationConfigsForTest.all(), Constants.regtest()));
-    }
-
-    @Test
-    void parseInputWithActivation_validType2_doesNotThrow() {
-        CallArguments args = legacyArgs();
-        args.setType("0x2");
-        args.setChainId("0x21");
-        args.setMaxPriorityFeePerGas("0xa");
-        args.setMaxFeePerGas("0x64");
-        TransactionInput input = TransactionInput.fromCallArguments(args, () -> "0x1");
-
-        assertDoesNotThrow(() -> RawTransactionEnvelopeParser.parse(
-                input, REGTEST_CHAIN_ID, 1L, ActivationConfigsForTest.all(), Constants.regtest()));
     }
 
     // -------------------------------------------------------------------------
@@ -425,6 +549,12 @@ class RawTransactionEnvelopeParserTest {
     private static final byte[] PRIVATE_KEY = new byte[32];
     static {
         for (int i = 0; i < 32; i++) PRIVATE_KEY[i] = (byte) (i + 1);
+    }
+
+    private static byte[] rlpListPayload(byte[] rlpList) {
+        int firstByte = rlpList[0] & 0xFF;
+        int headerLength = firstByte <= 0xF7 ? 1 : 1 + (firstByte - 0xF7);
+        return Arrays.copyOfRange(rlpList, headerLength, rlpList.length);
     }
 
     private static Transaction buildSignedLegacyTx() {

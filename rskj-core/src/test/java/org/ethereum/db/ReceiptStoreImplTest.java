@@ -21,14 +21,19 @@ package org.ethereum.db;
 
 import co.rsk.core.Coin;
 import co.rsk.crypto.Keccak256;
+import org.bouncycastle.util.Arrays;
 import org.bouncycastle.util.encoders.Hex;
 import org.ethereum.TestUtils;
 import org.ethereum.core.Block;
 import org.ethereum.core.Bloom;
+import org.ethereum.core.Rskip545TestSupport;
 import org.ethereum.core.Transaction;
 import org.ethereum.core.TransactionReceipt;
+import org.ethereum.core.transaction.TransactionType;
 import org.ethereum.datasource.HashMapDB;
 import org.ethereum.datasource.KeyValueDataSource;
+import org.ethereum.util.RLP;
+import org.ethereum.util.RLPList;
 import org.ethereum.vm.LogInfo;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.extension.ExtensionContext;
@@ -293,6 +298,58 @@ class ReceiptStoreImplTest {
             Assertions.assertEquals(i, result.getIndex());
             Assertions.assertArrayEquals(receipt.getEncoded(), result.getReceipt().getEncoded());
         }
+    }
+
+    @ParameterizedTest
+    @ArgumentsSource(ReceiptStoreArgumentsProvider.class)
+    void addAndGetTypedTransactions(String version, KeyValueDataSource baseDataSource, ReceiptStore store) {
+        for (TransactionType type : List.of(TransactionType.TYPE_1, TransactionType.TYPE_2, TransactionType.TYPE_4)) {
+            TransactionReceipt receipt = createReceipt();
+            receipt.setTransaction(Rskip545TestSupport.typedTransaction(type));
+            byte[] txHash = receipt.getTransaction().getHash().getBytes();
+            Keccak256 blockHash = TestUtils.generateHash("typed" + type);
+
+            store.add(blockHash.getBytes(), 1, receipt);
+
+            TransactionInfo result = store.get(txHash, blockHash.getBytes()).orElse(null);
+            Assertions.assertNotNull(result);
+            Assertions.assertEquals(type.getByteCode(), result.getReceipt().getEncoded()[0]);
+            Assertions.assertArrayEquals(receipt.getEncoded(), result.getReceipt().getEncoded());
+            Assertions.assertArrayEquals(blockHash.getBytes(), result.getBlockHash());
+            Assertions.assertEquals(1, result.getIndex());
+        }
+    }
+
+    @ParameterizedTest(name = "{index}: {0}")
+    @ArgumentsSource(ReceiptStoreArgumentsProvider.class)
+    void legacyReceiptIsReadableByBuildsWithoutTypedTransactions(String version, KeyValueDataSource baseDataSource, ReceiptStore store) {
+        TransactionReceipt receipt = createReceipt();
+        byte[] txHash = receipt.getTransaction().getHash().getBytes();
+        byte[] blockHash = Hex.decode("0102030405060708");
+
+        store.add(blockHash, 3, receipt);
+
+        byte[] stored = storedTransactionInfo(version, baseDataSource, txHash, blockHash);
+        // Builds without typed transactions write [receipt, blockHash, index] with the receipt's RLP list inline
+        byte[] preTypedLayout = RLP.encodeList(receipt.getEncoded(), RLP.encodeElement(blockHash), RLP.encodeInt(3));
+        Assertions.assertArrayEquals(preTypedLayout, stored);
+
+        // Those builds read element 0 as a list, so a node rolled back to one of them can still read this entry
+        RLPList txInfo = (RLPList) RLP.decode2(stored).get(0);
+        Assertions.assertInstanceOf(RLPList.class, txInfo.get(0));
+        TransactionReceipt decoded = new TransactionReceipt(txInfo.get(0).getRLPData());
+        Assertions.assertArrayEquals(receipt.getEncoded(), decoded.getEncoded());
+    }
+
+    private static byte[] storedTransactionInfo(String version, KeyValueDataSource dataSource, byte[] txHash, byte[] blockHash) {
+        if ("V1".equals(version)) {
+            // V1 keeps a list of entries under the transaction hash
+            RLPList entries = (RLPList) RLP.decode2(dataSource.get(txHash)).get(0);
+            return entries.get(0).getRLPData();
+        }
+
+        // V2 keeps one entry under the transaction hash followed by the block hash
+        return dataSource.get(Arrays.concatenate(txHash, blockHash));
     }
 
     private static TransactionReceipt createReceipt() {

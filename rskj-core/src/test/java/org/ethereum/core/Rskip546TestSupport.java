@@ -22,6 +22,7 @@ import co.rsk.core.RskAddress;
 import org.ethereum.core.transaction.TransactionType;
 import org.ethereum.util.ByteUtil;
 import org.ethereum.util.RLP;
+import org.ethereum.vm.PrecompiledContracts;
 
 import java.math.BigInteger;
 
@@ -129,12 +130,63 @@ public final class Rskip546TestSupport {
         return Transaction.fromRaw(buildRawType2Bytes(fields));
     }
 
+    public static byte[] unsignedRemascShapedType1Bytes() {
+        byte[] empty = RLP.encodeElement(null);
+        return buildRawType1Bytes(
+                RLP.encodeByte(REGTEST_CHAIN_ID),
+                empty,
+                empty,
+                empty,
+                RLP.encodeRskAddress(PrecompiledContracts.REMASC_ADDR),
+                empty,
+                empty,
+                EMPTY_ACCESS_LIST,
+                empty,
+                empty,
+                empty);
+    }
+
+    public static byte[] unsignedRemascShapedType2Bytes() {
+        byte[] empty = RLP.encodeElement(null);
+        return buildRawType2Bytes(
+                RLP.encodeByte(REGTEST_CHAIN_ID),
+                empty,
+                empty,
+                empty,
+                empty,
+                RLP.encodeRskAddress(PrecompiledContracts.REMASC_ADDR),
+                empty,
+                empty,
+                EMPTY_ACCESS_LIST,
+                empty,
+                empty,
+                empty);
+    }
+
     public static byte[] buildRawType1Bytes(byte[]... encodedFields) {
         return ByteUtil.merge(new byte[]{TransactionType.TYPE_1.getByteCode()}, RLP.encodeList(encodedFields));
     }
 
     public static byte[] buildRawType2Bytes(byte[]... encodedFields) {
         return ByteUtil.merge(new byte[]{TransactionType.TYPE_2.getByteCode()}, RLP.encodeList(encodedFields));
+    }
+
+    /**
+     * A canonical 32-byte signature component for fixtures. r and s are scalars, so an all-zero
+     * placeholder is a non-canonical encoding that the typed parser rejects.
+     */
+    public static byte[] signatureWord() {
+        byte[] word = new byte[32];
+        word[0] = 0x11;
+        return word;
+    }
+
+    /**
+     * Typed envelopes carry scalars minimally encoded, with zero as the empty string, so fixtures
+     * built here look like real wire data: the raw parsers reject a non-canonical scalar.
+     */
+    private static byte[] encodeScalar(byte[] value) {
+        return RLP.encodeElement(ByteUtil.stripLeadingZeroes(value, ByteUtil.EMPTY_BYTE_ARRAY));
     }
 
     private static byte[][] type1Fields(
@@ -149,9 +201,9 @@ public final class Rskip546TestSupport {
     ) {
         return new byte[][]{
                 RLP.encodeByte(chainId),
-                RLP.encodeElement(nonce == null ? new byte[]{0x01} : nonce),
+                encodeScalar(nonce == null ? new byte[]{0x01} : nonce),
                 RLP.encodeCoinNonNullZero(gasPrice),
-                RLP.encodeElement(gasLimit.toByteArray()),
+                encodeScalar(gasLimit.toByteArray()),
                 RLP.encodeRskAddress(to),
                 RLP.encodeBigInteger(value.asBigInteger()),
                 RLP.encodeElement(data == null ? new byte[0] : data),
@@ -175,10 +227,10 @@ public final class Rskip546TestSupport {
     ) {
         return new byte[][]{
                 RLP.encodeByte(chainId),
-                RLP.encodeElement(nonce == null ? new byte[]{0x01} : nonce),
+                encodeScalar(nonce == null ? new byte[]{0x01} : nonce),
                 RLP.encodeCoinNonNullZero(maxPriorityFeePerGas),
                 RLP.encodeCoinNonNullZero(maxFeePerGas),
-                RLP.encodeElement(gasLimit.toByteArray()),
+                encodeScalar(gasLimit.toByteArray()),
                 RLP.encodeRskAddress(to),
                 RLP.encodeBigInteger(value.asBigInteger()),
                 RLP.encodeElement(data == null ? new byte[0] : data),
