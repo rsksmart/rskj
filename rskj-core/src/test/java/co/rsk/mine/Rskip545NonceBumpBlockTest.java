@@ -301,6 +301,80 @@ class Rskip545NonceBumpBlockTest {
     }
 
     /**
+     * Same as above, with both txs sent to the real pool: tx 2 is at the nonce the sponsor's tuple makes next, so the
+     * pool keeps it pending and the miner includes both in one block.
+     */
+    @ParameterizedTest(name = "rskip144 = {0}")
+    @ValueSource(ints = {0, -1})
+    void mineBlockFromRealPool_sponsorTupleAndAuthorityTxAtNPlusOne_includesBothAndBlockIsAccepted(int rskip144) {
+        Network network = new Network(rskip144);
+        TransactionPool realPool = network.minerPool();
+        long n = network.nonceOf(network.authority);
+        Transaction sponsorTx = type4(network.sponsor, network.nonceOf(network.sponsor), RECEIVER, tuple(network.authority, network.noop, n));
+        Transaction authorityTx = transfer(network.authority, n + 1);
+
+        assertTrue(realPool.addTransaction(sponsorTx).pendingTransactionsWereAdded());
+        assertTrue(realPool.addTransaction(authorityTx).pendingTransactionsWereAdded(), "the tx at the tuple's next nonce is pending");
+
+        Block block = network.mineFromNodePool();
+
+        assertEquals(Arrays.asList(sponsorTx, authorityTx), userTxs(block));
+        network.importIntoBothNodes(block);
+        network.assertNonce(network.authority, n + 2);
+    }
+
+    /**
+     * Two sponsors' txs in the real pool carry the authority's tuples at n and n+1; the one with the tuple at n+1 pays
+     * the higher fee. The pending nonce counts both tuples. The miner orders by fee, so the block applies only the
+     * tuple at n.
+     */
+    @ParameterizedTest(name = "rskip144 = {0}")
+    @ValueSource(ints = {0, -1})
+    void mineBlockFromRealPool_tuplesInTwoTxsWithTheHigherNonceOrderedFirst_pendingNonceCountsBothAndBlockAppliesOne(int rskip144) {
+        Network network = new Network(rskip144);
+        TransactionPool realPool = network.minerPool();
+        long n = network.nonceOf(network.authority);
+        Transaction lowerFeeTx = type4WithFee(network.sponsor, network.nonceOf(network.sponsor), 5, RECEIVER, tuple(network.authority, network.noop, n));
+        Transaction higherFeeTx = type4WithFee(network.sponsor2, network.nonceOf(network.sponsor2), 10, RECEIVER, tuple(network.authority, network.noop, n + 1));
+
+        assertTrue(realPool.addTransaction(lowerFeeTx).pendingTransactionsWereAdded());
+        assertTrue(realPool.addTransaction(higherFeeTx).pendingTransactionsWereAdded());
+        assertEquals(BigInteger.valueOf(n + 2), realPool.getPendingState().getNonce(network.authority.getAddress()));
+
+        Block block = network.mineFromNodePool();
+
+        assertEquals(Arrays.asList(higherFeeTx, lowerFeeTx), userTxs(block));
+        network.importIntoBothNodes(block);
+        network.assertNonce(network.authority, n + 1);
+    }
+
+    /**
+     * A sponsor's tx in the real pool carries the authority's tuple at n+1 and pays a higher fee than the authority's
+     * own tx at n. The pending nonce counts the tuple after the own tx. The miner orders by fee, so the block skips
+     * the tuple.
+     */
+    @ParameterizedTest(name = "rskip144 = {0}")
+    @ValueSource(ints = {0, -1})
+    void mineBlockFromRealPool_tupleAboveTheAuthorityTxOrderedFirst_pendingNonceCountsItAndBlockSkipsIt(int rskip144) {
+        Network network = new Network(rskip144);
+        TransactionPool realPool = network.minerPool();
+        long n = network.nonceOf(network.authority);
+        Transaction sponsorTx = type4(network.sponsor, network.nonceOf(network.sponsor), RECEIVER, tuple(network.authority, network.noop, n + 1));
+        Transaction authorityTx = transfer(network.authority, n);
+
+        assertTrue(realPool.addTransaction(sponsorTx).pendingTransactionsWereAdded());
+        assertEquals(BigInteger.valueOf(n), realPool.getPendingState().getNonce(network.authority.getAddress()));
+        assertTrue(realPool.addTransaction(authorityTx).pendingTransactionsWereAdded());
+        assertEquals(BigInteger.valueOf(n + 2), realPool.getPendingState().getNonce(network.authority.getAddress()));
+
+        Block block = network.mineFromNodePool();
+
+        assertEquals(Arrays.asList(sponsorTx, authorityTx), userTxs(block));
+        network.importIntoBothNodes(block);
+        network.assertNonce(network.authority, n + 1);
+    }
+
+    /**
      * Setup: Authority with nonce 0.
      * Pending txs:
      *   1. Type4 from Authority (nonce 0) to RECEIVER with Tuple (Authority, nonce 1, delegate noop)
@@ -915,11 +989,15 @@ class Rskip545NonceBumpBlockTest {
     }
 
     private static Transaction type4(Account sender, long nonce, RskAddress to, SetCodeAuthorization... tuples) {
+        return type4WithFee(sender, nonce, 10, to, tuples);
+    }
+
+    private static Transaction type4WithFee(Account sender, long nonce, long fee, RskAddress to, SetCodeAuthorization... tuples) {
         Transaction tx = Transaction.builder()
                 .type(TransactionType.TYPE_4)
                 .nonce(BigInteger.valueOf(nonce))
-                .maxPriorityFeePerGas(Coin.valueOf(10))
-                .maxFeePerGas(Coin.valueOf(10))
+                .maxPriorityFeePerGas(Coin.valueOf(fee))
+                .maxFeePerGas(Coin.valueOf(fee))
                 .gasLimit(BigInteger.valueOf(500_000))
                 .receiveAddress(to)
                 .value(Coin.ZERO)
