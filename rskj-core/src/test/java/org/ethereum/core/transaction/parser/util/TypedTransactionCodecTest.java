@@ -51,7 +51,7 @@ class TypedTransactionCodecTest {
         );
         RLPList list = (RLPList) RLP.decode2(encoded).get(0);
 
-        SignatureState state = TypedTransactionCodec.parseTypedSignatureState(list, 0, 1, 2, 3);
+        SignatureState state = TypedTransactionCodec.parseTypedSignatureState(list, (byte) 33, 1, 2, 3);
 
         assertInstanceOf(UnsignedSignature.class, state);
         assertEquals(33, ((UnsignedSignature) state).chainId() & 0xFF);
@@ -69,7 +69,7 @@ class TypedTransactionCodecTest {
         RLPList list = (RLPList) RLP.decode2(encoded).get(0);
 
         assertThrows(IllegalArgumentException.class,
-                () -> TypedTransactionCodec.parseTypedSignatureState(list, 0, 1, 2, 3));
+                () -> TypedTransactionCodec.parseTypedSignatureState(list, (byte) 33, 1, 2, 3));
     }
 
     @Test
@@ -83,7 +83,7 @@ class TypedTransactionCodecTest {
         RLPList list = (RLPList) RLP.decode2(encoded).get(0);
 
         assertThrows(IllegalArgumentException.class,
-                () -> TypedTransactionCodec.parseTypedSignatureState(list, 0, 1, 2, 3));
+                () -> TypedTransactionCodec.parseTypedSignatureState(list, (byte) 33, 1, 2, 3));
     }
 
     @Test
@@ -97,7 +97,7 @@ class TypedTransactionCodecTest {
         RLPList list = (RLPList) RLP.decode2(encoded).get(0);
 
         assertThrows(IllegalArgumentException.class,
-                () -> TypedTransactionCodec.parseTypedSignatureState(list, 0, 1, 2, 3));
+                () -> TypedTransactionCodec.parseTypedSignatureState(list, (byte) 33, 1, 2, 3));
     }
 
     @Test
@@ -111,7 +111,7 @@ class TypedTransactionCodecTest {
         RLPList list = (RLPList) RLP.decode2(encoded).get(0);
 
         assertThrows(IllegalArgumentException.class,
-                () -> TypedTransactionCodec.parseTypedSignatureState(list, 0, 1, 2, 3));
+                () -> TypedTransactionCodec.parseTypedSignatureState(list, (byte) 33, 1, 2, 3));
     }
 
     @ParameterizedTest
@@ -126,7 +126,7 @@ class TypedTransactionCodecTest {
         );
         RLPList list = (RLPList) RLP.decode2(encoded).get(0);
 
-        SignatureState state = TypedTransactionCodec.parseTypedSignatureState(list, 0, 1, 2, 3);
+        SignatureState state = TypedTransactionCodec.parseTypedSignatureState(list, (byte) 33, 1, 2, 3);
 
         assertInstanceOf(SignedSignature.class, state);
         assertEquals(33, ((SignedSignature) state).chainId() & 0xFF);
@@ -148,7 +148,7 @@ class TypedTransactionCodecTest {
         RLPList list = (RLPList) RLP.decode2(encoded).get(0);
         assertNull(list.get(1).getRLPData(), "yParity 0 must be encoded as an empty RLP item");
 
-        SignatureState state = TypedTransactionCodec.parseTypedSignatureState(list, 0, 1, 2, 3);
+        SignatureState state = TypedTransactionCodec.parseTypedSignatureState(list, (byte) 33, 1, 2, 3);
 
         assertInstanceOf(SignedSignature.class, state);
         assertEquals((byte) 27, ((SignedSignature) state).signature().getV());
@@ -166,7 +166,7 @@ class TypedTransactionCodecTest {
         RLPList list = (RLPList) RLP.decode2(encoded).get(0);
 
         assertThrows(IllegalArgumentException.class,
-                () -> TypedTransactionCodec.parseTypedSignatureState(list, 0, 1, 2, 3));
+                () -> TypedTransactionCodec.parseTypedSignatureState(list, (byte) 33, 1, 2, 3));
     }
 
     /** The shared parse rejects 0x00 on the envelope, as it already did on the authorization tuple. */
@@ -182,7 +182,7 @@ class TypedTransactionCodecTest {
         RLPList list = (RLPList) RLP.decode2(encoded).get(0);
 
         IllegalArgumentException ex = assertThrows(IllegalArgumentException.class,
-                () -> TypedTransactionCodec.parseTypedSignatureState(list, 0, 1, 2, 3));
+                () -> TypedTransactionCodec.parseTypedSignatureState(list, (byte) 33, 1, 2, 3));
         assertTrue(ex.getMessage().contains("must not have leading zero bytes"), ex.getMessage());
     }
 
@@ -197,7 +197,7 @@ class TypedTransactionCodecTest {
         RLPList list = (RLPList) RLP.decode2(encoded).get(0);
 
         assertThrows(IllegalArgumentException.class,
-                () -> TypedTransactionCodec.parseTypedSignatureState(list, 0, 1, 2, 3));
+                () -> TypedTransactionCodec.parseTypedSignatureState(list, (byte) 33, 1, 2, 3));
     }
 
     @Test
@@ -212,6 +212,6 @@ class TypedTransactionCodecTest {
         RLPList list = (RLPList) RLP.decode2(encoded).get(0);
 
         assertThrows(IllegalArgumentException.class,
-                () -> TypedTransactionCodec.parseTypedSignatureState(list, 0, 1, 2, 3));
+                () -> TypedTransactionCodec.parseTypedSignatureState(list, (byte) 33, 1, 2, 3));
     }
 }

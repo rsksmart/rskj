@@ -32,8 +32,12 @@ public final class TypedTransactionCodec {
     private TypedTransactionCodec() {
     }
 
+    /**
+     * Checks yParity, r and s together and builds the signature state. {@code chainId} was parsed
+     * earlier with {@link #parseTypedTxChainId}, at its own envelope position.
+     */
     public static SignatureState parseTypedSignatureState(RLPList txFields,
-                                                      int chainIdIndex,
+                                                      byte chainId,
                                                       int yParityIndex,
                                                       int rIndex,
                                                       int sIndex) {
@@ -51,7 +55,6 @@ public final class TypedTransactionCodec {
                 throw new IllegalArgumentException(
                         "Typed transaction yParity must be 0 when the signature is absent");
             }
-            byte chainId = parseTypedTxChainId(txFields.get(chainIdIndex).getRLPData());
             return new UnsignedSignature(chainId);
         }
 
@@ -63,7 +66,6 @@ public final class TypedTransactionCodec {
         CommonParsingUtils.requireCanonicalSignatureComponent(r, "Signature R");
         CommonParsingUtils.requireCanonicalSignatureComponent(s, "Signature S");
         byte v = (byte) (LOWER_REAL_V + yParity);
-        byte chainId = parseTypedTxChainId(txFields.get(chainIdIndex).getRLPData());
         return new SignedSignature(chainId, ECDSASignature.fromComponents(r, s, v));
     }
 
@@ -73,7 +75,7 @@ public final class TypedTransactionCodec {
      * (values 1–255). A zero chain ID is rejected: typed transactions require a chain ID.
      * Values larger than 255 are rejected to prevent cross-chain replay via silent truncation.
      */
-    private static byte parseTypedTxChainId(byte[] chainIdData) {
+    static byte parseTypedTxChainId(byte[] chainIdData) {
         if (chainIdData == null || chainIdData.length == 0) {
             throw new IllegalArgumentException("Typed transaction chainId must not be zero or absent");
         }

@@ -55,11 +55,11 @@ public class Type1RawTransactionParser implements RawTransactionTypeParser<Parse
     private static final TypedEnvelopeSchema SCHEMA = TypedEnvelopeSchema.of(
             TransactionType.TYPE_1.getTypeName(),
             chainId(),
-            scalar(0, "Nonce is not valid", "Nonce"),
-            coinScalar(1, "Gas Price is not valid", "Gas Price"),
-            scalar(2, "Gas Limit is not valid", "Gas Limit"),
+            scalar("Nonce is not valid", "Nonce"),
+            coinScalar("Gas Price is not valid", "Gas Price"),
+            scalar("Gas Limit is not valid", "Gas Limit"),
             address(),
-            coinScalar(3, "Value is not valid", "Value"),
+            coinScalar("Value is not valid", "Value"),
             bytes(), // data
             ACCESS_LIST,
             yParity(),

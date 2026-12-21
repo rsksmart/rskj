@@ -44,27 +44,32 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
  * Regression oracle for the raw typed-envelope parsers (Type-1, Type-2, Type-4), seen only through
  * {@link RawTransactionEnvelopeParser#parse(byte[])}.
  *
- * <p>It pins today's outcome, exception type and exact message, for every violation the parsers can
- * report and for every pair of violations whose winner depends on the check order. Expected values
- * are hand-written literals, never computed by production code, so the suite can prove that a later
- * rewrite of the parsers keeps behaviour.
+ * <p>It pins the outcome, exception type and exact message, for every violation the parsers can
+ * report and for every pair of violations whose winner depends on the check order. Expected messages
+ * are hand-written literals, never computed by production code, and the winner of a pair comes from
+ * the position each violation is given below, never from the parsers.
  *
- * <p>The contract it pins, first throwing step wins:
+ * <p>The contract it pins, first throwing check wins:
  * <ol start="0">
  *   <li>RLP shape of the payload (outside the type parsers)</li>
  *   <li>field count</li>
- *   <li>{@code to} address length, then the Type-4 non-null destination</li>
- *   <li>byte-string framing of every non-list field, in index order</li>
- *   <li>access list codec, then (Type-4) the authorization list codec</li>
+ *   <li>every field in envelope order, all of one field's checks before the next field's:
+ *     <ul>
+ *       <li>{@code chainId} (index 0): byte-string framing, non-empty, canonical, at most 255</li>
+ *       <li>a scalar: framing, data-word size, canonical encoding</li>
+ *       <li>{@code to}: framing, 20-byte address, then the Type-4 non-null destination</li>
+ *       <li>{@code data}: framing</li>
+ *       <li>access list, then (Type-4) authorization list: the list codec, which checks its own framing</li>
+ *       <li>{@code yParity}, {@code r}, {@code s}: framing</li>
+ *     </ul>
+ *   </li>
+ *   <li>signature fields together: yParity, the unsigned rule, incomplete pair, r, s</li>
  *   <li>fee cap relationship (Type-2, Type-4)</li>
- *   <li>data-word size of the scalars, in the scalar check order</li>
- *   <li>canonical encoding of the same scalars, in the same order</li>
- *   <li>signature state: yParity, incomplete pair, r, s, chainId</li>
  *   <li>Type-4 outer signature format</li>
  *   <li>canonical re-encoding of the whole envelope</li>
  * </ol>
- * A pair case combines one representative violation of two different steps and expects the message
- * of the earlier step, which is the contract above. Pairs inside one step pin the order within it.
+ * A pair case combines one representative violation from each of two positions and expects the
+ * message of the earlier position. Pairs inside one field or one step pin the order within it.
  */
 class TypedEnvelopeOutcomeOracleTest {
 
@@ -97,12 +102,27 @@ class TypedEnvelopeOutcomeOracleTest {
 
     private static final String LEADING_ZERO_SUFFIX = " must not have leading zero bytes; zero is encoded as the empty string";
 
+    private static final String THIRTY_THREE_BYTES = "01" + "00".repeat(32);
+
+    private static final String ADDRESS_LENGTH_MESSAGE = "An RSK address must be 20 bytes long";
+    private static final String FEE_CAP_MESSAGE = "maxPriorityFeePerGas (2000000000) must not exceed maxFeePerGas (1000000000)";
+
+    /**
+     * Positions of the checks outside the field loop. The field count runs before every field and the
+     * others run after the last one. A field's own position is its envelope index.
+     */
+    private static final int FIELD_COUNT = -1;
+    private static final int SIGNATURE = 100;
+    private static final int FEE_CAP = 101;
+    private static final int OUTER_SIGNATURE = 102;
+    private static final int REENCODING = 103;
+
     // ---------------------------------------------------------------------------------------------
     // Layouts
     // ---------------------------------------------------------------------------------------------
 
     private static final Layout TYPE_1 = new Layout("type1", TransactionType.TYPE_1.getByteCode(),
-            "RSKIP546 (EIP-2930)", 11, 6, base(
+            "RSKIP546 (EIP-2930)", base(
             "chainId", item(CHAIN_ID_HEX),
             "nonce", item(NONCE_HEX),
             "gasPrice", item(GAS_PRICE_HEX),
@@ -116,7 +136,7 @@ class TypedEnvelopeOutcomeOracleTest {
             "s", item(S_HEX)));
 
     private static final Layout TYPE_2 = new Layout("type2", TransactionType.TYPE_2.getByteCode(),
-            "RSKIP546 (EIP-1559)", 12, 7, base(
+            "RSKIP546 (EIP-1559)", base(
             "chainId", item(CHAIN_ID_HEX),
             "nonce", item(NONCE_HEX),
             "maxPriorityFee", item(MAX_PRIORITY_HEX),
@@ -131,7 +151,7 @@ class TypedEnvelopeOutcomeOracleTest {
             "s", item(S_HEX)));
 
     private static final Layout TYPE_4 = new Layout("type4", TransactionType.TYPE_4.getByteCode(),
-            "RSKIP545 (EIP-7702)", 13, 7, base(
+            "RSKIP545 (EIP-7702)", base(
             "chainId", item(CHAIN_ID_HEX),
             "nonce", item(NONCE_HEX),
             "maxPriorityFee", item(MAX_PRIORITY_HEX),
@@ -166,30 +186,32 @@ class TypedEnvelopeOutcomeOracleTest {
         cases.addAll(payloadShapeCases());
         for (Layout layout : List.of(TYPE_1, TYPE_2, TYPE_4)) {
             cases.addAll(singleViolationCases(layout));
-            cases.addAll(stepPairCases(layout));
+            cases.addAll(positionPairCases(layout));
             cases.addAll(scalarCases(layout));
             cases.addAll(framingOrderCases(layout));
+            cases.addAll(toFieldCases(layout));
             cases.addAll(signatureOrderCases(layout));
         }
+        cases.addAll(feeCapOrderCases());
         cases.addAll(type4ListOrderCases());
         return cases.stream();
     }
 
-    /** Step 0: the payload is not a single RLP list. */
+    /** The payload is not a single RLP list. */
     private static List<Case> payloadShapeCases() {
         List<Case> cases = new ArrayList<>();
-        cases.add(new Case("step0 emptyInput", new byte[0], IllegalArgumentException.class,
+        cases.add(new Case("payload emptyInput", new byte[0], IllegalArgumentException.class,
                 "Transaction raw data cannot be null or empty"));
-        cases.add(new Case("step0 nullInput", null, IllegalArgumentException.class,
+        cases.add(new Case("payload nullInput", null, IllegalArgumentException.class,
                 "Transaction raw data cannot be null or empty"));
-        cases.add(new Case("step0 payloadIsNotAList", Hex.decode("0180"), IllegalArgumentException.class,
+        cases.add(new Case("payload payloadIsNotAList", Hex.decode("0180"), IllegalArgumentException.class,
                 "The decoded element wasn't a list"));
-        cases.add(new Case("step0 payloadHoldsTwoItems", Hex.decode("01c0c0"), IllegalArgumentException.class,
+        cases.add(new Case("payload payloadHoldsTwoItems", Hex.decode("01c0c0"), IllegalArgumentException.class,
                 "Expected one RLP item but got 2"));
         return cases;
     }
 
-    /** Every single violation of every step, one case each. Field names are those of the layout. */
+    /** Every single violation, one case each. Field names are those of the layout. */
     private static List<Case> singleViolationCases(Layout layout) {
         List<Case> cases = new ArrayList<>();
         for (Violation violation : violations(layout)) {
@@ -199,11 +221,11 @@ class TypedEnvelopeOutcomeOracleTest {
     }
 
     /**
-     * One case per pair of representative violations from different steps. Both are built into the
-     * same envelope and the earlier step must win. A pair is skipped when both violations edit the
-     * same field, since they could not coexist.
+     * One case per pair of representative violations at different positions. Both are built into the
+     * same envelope and the one at the earlier position must win. Representatives never edit the
+     * same field, so every pair can coexist.
      */
-    private static List<Case> stepPairCases(Layout layout) {
+    private static List<Case> positionPairCases(Layout layout) {
         List<Violation> representatives = new ArrayList<>();
         for (Violation violation : violations(layout)) {
             if (violation.representative()) {
@@ -213,171 +235,207 @@ class TypedEnvelopeOutcomeOracleTest {
         List<Case> cases = new ArrayList<>();
         for (int i = 0; i < representatives.size(); i++) {
             for (int j = i + 1; j < representatives.size(); j++) {
-                Violation earlier = representatives.get(i);
-                Violation later = representatives.get(j);
-                if (earlier.touchesSameFieldAs(later)) {
-                    throw new IllegalStateException("representatives must be independent: " + earlier.label()
-                            + " / " + later.label());
+                Violation a = representatives.get(i);
+                Violation b = representatives.get(j);
+                if (a.touchesSameFieldAs(b) || a.position() == b.position()) {
+                    throw new IllegalStateException("representatives must be independent: " + a.label()
+                            + " / " + b.label());
                 }
-                List<Edit> edits = new ArrayList<>(earlier.edits());
-                edits.addAll(later.edits());
-                cases.add(new Case(layout.label() + " pair step" + earlier.step() + "+step" + later.step()
-                        + " " + earlier.label() + " + " + later.label(),
+                Violation earlier = a.position() < b.position() ? a : b;
+                List<Edit> edits = new ArrayList<>(a.edits());
+                edits.addAll(b.edits());
+                cases.add(new Case(layout.label() + " pair " + a.label() + " + " + b.label(),
                         layout.envelope(edits), earlier.exceptionType(), earlier.message()));
             }
         }
         return cases;
     }
 
-    /** Violations of steps 1-10, each with its first-error outcome. */
+    /** Violations of every position, each with its first-error outcome when it is the only one. */
     private static List<Violation> violations(Layout layout) {
-        String type = layout.typeName();
-        int dataIndex = layout.dataIndex();
-        String framingMessage = "Transaction field at index " + dataIndex + " must be encoded as an RLP byte string";
         boolean typed2or4 = layout != TYPE_1;
         boolean type4 = layout == TYPE_4;
-
         List<Violation> v = new ArrayList<>();
 
-        // Step 1: field count.
-        String countMessage = type + " transaction must have exactly " + layout.count() + " elements";
-        v.add(new Violation(1, "oneFieldTooMany", true,
+        // Field count.
+        String countMessage = layout.typeName() + " transaction must have exactly " + layout.count() + " elements";
+        v.add(new Violation(FIELD_COUNT, "oneFieldTooMany", true,
                 List.of(Edit.append(raw("80"))), IllegalArgumentException.class, countMessage));
-        v.add(new Violation(1, "oneFieldTooFew", false,
+        v.add(new Violation(FIELD_COUNT, "oneFieldTooFew", false,
                 List.of(Edit.dropLast()), IllegalArgumentException.class, countMessage));
 
-        // Step 2: to address.
-        v.add(new Violation(2, "toNineteenBytes", true,
-                List.of(Edit.set("to", item("12".repeat(19)))),
-                InvalidRskAddressException.class, "An RSK address must be 20 bytes long"));
-        v.add(new Violation(2, "toTwentyOneBytes", false,
-                List.of(Edit.set("to", item("12".repeat(21)))),
-                InvalidRskAddressException.class, "An RSK address must be 20 bytes long"));
-        if (type4) {
-            v.add(new Violation(2, "toEmpty", false,
-                    List.of(Edit.set("to", item(""))),
-                    IllegalArgumentException.class, "Set-code transaction must have a non-null destination"));
-        }
-
-        // Step 3: byte-string framing.
-        v.add(new Violation(3, "dataAsList", true,
-                List.of(Edit.set("data", raw("c0"))), IllegalArgumentException.class, framingMessage));
-        v.add(new Violation(3, "nonceAsList", false,
-                List.of(Edit.set("nonce", raw("c0"))), IllegalArgumentException.class,
-                "Transaction field at index 1 must be encoded as an RLP byte string"));
-        v.add(new Violation(3, "valueAsList", false,
-                List.of(Edit.set("value", raw("c0"))), IllegalArgumentException.class,
-                "Transaction field at index " + layout.valueIndex() + " must be encoded as an RLP byte string"));
-
-        // Step 4: list codecs.
-        v.add(new Violation(4, "accessListEntryWithOneElement", true,
-                List.of(Edit.set("accessList", raw("c2c101"))), IllegalArgumentException.class,
-                "Access list entry at index 0 must have exactly 2 elements"));
-        v.add(new Violation(4, "accessListAsByteString", false,
-                List.of(Edit.set("accessList", raw("80"))), IllegalArgumentException.class,
-                "Access list must be encoded as an RLP list"));
-        v.add(new Violation(4, "accessListAddressNineteenBytes", false,
-                List.of(Edit.set("accessList", raw("d6d593" + "12".repeat(19) + "c0"))),
-                IllegalArgumentException.class,
-                "Access list entry address at index 0 must be exactly 20 bytes"));
-        if (type4) {
-            v.add(new Violation(4, "authListAsByteString", false,
-                    List.of(Edit.set("authList", raw("80"))), IllegalArgumentException.class,
-                    "Authorization list must be encoded as an RLP list"));
-            v.add(new Violation(4, "authListEmpty", false,
-                    List.of(Edit.set("authList", raw("c0"))), IllegalArgumentException.class,
-                    "Set-code transaction authorization_list must not be empty"));
-            v.add(new Violation(4, "authTupleWithOneField", false,
-                    List.of(Edit.set("authList", raw("c2c101"))), IllegalArgumentException.class,
-                    "Authorization list tuple must have 6 fields"));
-        }
-
-        // Step 5: fee cap relationship.
-        if (typed2or4) {
-            v.add(new Violation(5, "priorityFeeAboveMaxFee", true,
-                    List.of(Edit.set("maxPriorityFee", item(MAX_FEE_HEX)), Edit.set("maxFee", item(MAX_PRIORITY_HEX))),
-                    IllegalArgumentException.class,
-                    "maxPriorityFeePerGas (2000000000) must not exceed maxFeePerGas (1000000000)"));
-        }
-
-        // Step 6: data-word size. Representative: nonce, 33 raw bytes.
-        v.add(new Violation(6, "nonce33Bytes", true, dataWordEdits("nonce"),
-                IllegalArgumentException.class, dataWordMessage("nonce")));
-        // Step 7: canonical encoding. Representative: gas limit.
-        v.add(new Violation(7, "gasLimitLeadingZero", true, canonicalEdits("gasLimit"),
-                IllegalArgumentException.class, canonicalMessage("gasLimit")));
-
-        // Step 8: signature state.
-        v.add(new Violation(8, "yParityTwo", true,
-                List.of(Edit.set("yParity", item("02"))), IllegalArgumentException.class,
-                "Typed transaction yParity must be 0 or 1, got: 2"));
-        v.add(new Violation(8, "yParityLeadingZero", false,
-                List.of(Edit.set("yParity", item("0001"))), IllegalArgumentException.class,
-                "Typed transaction yParity" + LEADING_ZERO_SUFFIX));
-        v.add(new Violation(8, "yParityTwoBytes", false,
-                List.of(Edit.set("yParity", item("0100"))), IllegalArgumentException.class,
-                "Typed transaction yParity must fit in a single byte"));
-        v.add(new Violation(8, "yParityOneWithoutSignature", false,
-                List.of(Edit.set("r", item("")), Edit.set("s", item(""))), IllegalArgumentException.class,
-                "Typed transaction yParity must be 0 when the signature is absent"));
-        v.add(new Violation(8, "sMissing", false,
-                List.of(Edit.set("s", item(""))), IllegalArgumentException.class,
-                "Typed transaction signature is incomplete"));
-        v.add(new Violation(8, "rMissing", false,
-                List.of(Edit.set("r", item(""))), IllegalArgumentException.class,
-                "Typed transaction signature is incomplete"));
-        v.add(new Violation(8, "rThirtyThreeBytes", false,
-                List.of(Edit.set("r", item("11".repeat(33)))), IllegalArgumentException.class,
-                "Signature R is not valid"));
-        v.add(new Violation(8, "rLeadingZero", false,
-                List.of(Edit.set("r", item("00" + "11".repeat(31)))), IllegalArgumentException.class,
-                "Signature R" + LEADING_ZERO_SUFFIX));
-        v.add(new Violation(8, "sThirtyThreeBytes", false,
-                List.of(Edit.set("s", item("22".repeat(33)))), IllegalArgumentException.class,
-                "Signature S is not valid"));
-        v.add(new Violation(8, "sLeadingZero", false,
-                List.of(Edit.set("s", item("00" + "22".repeat(31)))), IllegalArgumentException.class,
-                "Signature S" + LEADING_ZERO_SUFFIX));
-        v.add(new Violation(8, "chainIdZero", false,
+        // chainId, index 0.
+        int chainId = layout.at("chainId");
+        v.add(new Violation(chainId, "chainIdZero", true,
                 List.of(Edit.set("chainId", item(""))), IllegalArgumentException.class,
                 "Typed transaction chainId must not be zero or absent"));
-        v.add(new Violation(8, "chainIdLeadingZero", false,
+        v.add(new Violation(chainId, "chainIdAsList", false,
+                List.of(Edit.set("chainId", raw("c0"))), IllegalArgumentException.class,
+                "Transaction field at index 0 must be encoded as an RLP byte string"));
+        // A list whose encoded bytes would themselves fail the chainId checks: framing runs first.
+        v.add(new Violation(chainId, "chainIdAsListOfTwoItems", false,
+                List.of(Edit.set("chainId", raw("c20102"))), IllegalArgumentException.class,
+                "Transaction field at index 0 must be encoded as an RLP byte string"));
+        v.add(new Violation(chainId, "chainIdLeadingZero", false,
                 List.of(Edit.set("chainId", item("0021"))), IllegalArgumentException.class,
                 "Typed transaction chainId" + LEADING_ZERO_SUFFIX));
-        v.add(new Violation(8, "chainIdAboveMax", false,
+        v.add(new Violation(chainId, "chainIdAboveMax", false,
                 List.of(Edit.set("chainId", item("0100"))), IllegalArgumentException.class,
                 "Typed transaction chainId must be between 1 and 255, got: 256"));
-        v.add(new Violation(8, "chainIdZeroWithoutSignature", false,
+        v.add(new Violation(chainId, "chainIdZeroWithoutSignature", false,
                 List.of(Edit.set("chainId", item("")), Edit.set("yParity", item("")),
                         Edit.set("r", item("")), Edit.set("s", item(""))),
                 IllegalArgumentException.class, "Typed transaction chainId must not be zero or absent"));
 
-        // Step 9: Type-4 outer signature format.
+        // Scalars. Representatives: value too wide, gas limit not canonical.
+        v.add(new Violation(layout.at("nonce"), "nonceAsList", false,
+                List.of(Edit.set("nonce", raw("c0"))), IllegalArgumentException.class,
+                "Transaction field at index 1 must be encoded as an RLP byte string"));
+        // Lists of 33 encoded bytes, too wide for a data word: framing runs before the size check.
+        v.add(new Violation(layout.at("nonce"), "nonceAsListOf33EncodedBytes", false,
+                List.of(Edit.set("nonce", raw("e0" + "01".repeat(32)))), IllegalArgumentException.class,
+                "Transaction field at index 1 must be encoded as an RLP byte string"));
+        v.add(new Violation(layout.at("value"), "valueAsListOf33EncodedBytes", false,
+                List.of(Edit.set("value", raw("e0" + "01".repeat(32)))), IllegalArgumentException.class,
+                framingMessage(layout.at("value"))));
+        v.add(new Violation(layout.at("value"), "value33Bytes", true,
+                List.of(Edit.set("value", item(THIRTY_THREE_BYTES))), IllegalArgumentException.class,
+                "Value is not valid"));
+        v.add(new Violation(layout.at("gasLimit"), "gasLimitLeadingZero", true,
+                List.of(Edit.set("gasLimit", item("00" + GAS_LIMIT_HEX))), IllegalArgumentException.class,
+                "Gas Limit" + LEADING_ZERO_SUFFIX));
+
+        // to.
+        int to = layout.at("to");
+        v.add(new Violation(to, "toNineteenBytes", true,
+                List.of(Edit.set("to", item("12".repeat(19)))),
+                InvalidRskAddressException.class, ADDRESS_LENGTH_MESSAGE));
+        v.add(new Violation(to, "toTwentyOneBytes", false,
+                List.of(Edit.set("to", item("12".repeat(21)))),
+                InvalidRskAddressException.class, ADDRESS_LENGTH_MESSAGE));
+        v.add(new Violation(to, "toAsList", false,
+                List.of(Edit.set("to", raw("c0"))), IllegalArgumentException.class, framingMessage(to)));
         if (type4) {
-            v.add(new Violation(9, "sAboveHalfOrder", true,
+            v.add(new Violation(to, "toEmpty", false,
+                    List.of(Edit.set("to", item(""))),
+                    IllegalArgumentException.class, "Set-code transaction must have a non-null destination"));
+        }
+
+        // value and data framing.
+        v.add(new Violation(layout.at("value"), "valueAsList", false,
+                List.of(Edit.set("value", raw("c0"))), IllegalArgumentException.class,
+                framingMessage(layout.at("value"))));
+        v.add(new Violation(layout.at("data"), "dataAsList", true,
+                List.of(Edit.set("data", raw("c0"))), IllegalArgumentException.class,
+                framingMessage(layout.at("data"))));
+
+        // Access list.
+        int accessList = layout.at("accessList");
+        v.add(new Violation(accessList, "accessListEntryWithOneElement", true,
+                List.of(Edit.set("accessList", raw("c2c101"))), IllegalArgumentException.class,
+                "Access list entry at index 0 must have exactly 2 elements"));
+        v.add(new Violation(accessList, "accessListAsByteString", false,
+                List.of(Edit.set("accessList", raw("80"))), IllegalArgumentException.class,
+                "Access list must be encoded as an RLP list"));
+        v.add(new Violation(accessList, "accessListAddressNineteenBytes", false,
+                List.of(Edit.set("accessList", raw("d6d593" + "12".repeat(19) + "c0"))),
+                IllegalArgumentException.class,
+                "Access list entry address at index 0 must be exactly 20 bytes"));
+
+        // Type-4 authorization list.
+        if (type4) {
+            int authList = layout.at("authList");
+            v.add(new Violation(authList, "authListAsByteString", false,
+                    List.of(Edit.set("authList", raw("80"))), IllegalArgumentException.class,
+                    "Authorization list must be encoded as an RLP list"));
+            v.add(new Violation(authList, "authListEmpty", true,
+                    List.of(Edit.set("authList", raw("c0"))), IllegalArgumentException.class,
+                    "Set-code transaction authorization_list must not be empty"));
+            v.add(new Violation(authList, "authTupleWithOneField", false,
+                    List.of(Edit.set("authList", raw("c2c101"))), IllegalArgumentException.class,
+                    "Authorization list tuple must have 6 fields"));
+        }
+
+        // Framing of yParity, r and s, each at its own position.
+        v.add(new Violation(layout.at("yParity"), "yParityAsList", false,
+                List.of(Edit.set("yParity", raw("c0"))), IllegalArgumentException.class,
+                framingMessage(layout.at("yParity"))));
+        v.add(new Violation(layout.at("r"), "rAsList", false,
+                List.of(Edit.set("r", raw("c0"))), IllegalArgumentException.class, framingMessage(layout.at("r"))));
+        v.add(new Violation(layout.at("s"), "sAsList", false,
+                List.of(Edit.set("s", raw("c0"))), IllegalArgumentException.class, framingMessage(layout.at("s"))));
+
+        // Signature fields together.
+        v.add(new Violation(SIGNATURE, "yParityTwo", true,
+                List.of(Edit.set("yParity", item("02"))), IllegalArgumentException.class,
+                "Typed transaction yParity must be 0 or 1, got: 2"));
+        v.add(new Violation(SIGNATURE, "yParityLeadingZero", false,
+                List.of(Edit.set("yParity", item("0001"))), IllegalArgumentException.class,
+                "Typed transaction yParity" + LEADING_ZERO_SUFFIX));
+        v.add(new Violation(SIGNATURE, "yParityTwoBytes", false,
+                List.of(Edit.set("yParity", item("0100"))), IllegalArgumentException.class,
+                "Typed transaction yParity must fit in a single byte"));
+        v.add(new Violation(SIGNATURE, "yParityOneWithoutSignature", false,
+                List.of(Edit.set("r", item("")), Edit.set("s", item(""))), IllegalArgumentException.class,
+                "Typed transaction yParity must be 0 when the signature is absent"));
+        v.add(new Violation(SIGNATURE, "sMissing", false,
+                List.of(Edit.set("s", item(""))), IllegalArgumentException.class,
+                "Typed transaction signature is incomplete"));
+        v.add(new Violation(SIGNATURE, "rMissing", false,
+                List.of(Edit.set("r", item(""))), IllegalArgumentException.class,
+                "Typed transaction signature is incomplete"));
+        v.add(new Violation(SIGNATURE, "rThirtyThreeBytes", false,
+                List.of(Edit.set("r", item("11".repeat(33)))), IllegalArgumentException.class,
+                "Signature R is not valid"));
+        v.add(new Violation(SIGNATURE, "rLeadingZero", false,
+                List.of(Edit.set("r", item("00" + "11".repeat(31)))), IllegalArgumentException.class,
+                "Signature R" + LEADING_ZERO_SUFFIX));
+        v.add(new Violation(SIGNATURE, "sThirtyThreeBytes", false,
+                List.of(Edit.set("s", item("22".repeat(33)))), IllegalArgumentException.class,
+                "Signature S is not valid"));
+        v.add(new Violation(SIGNATURE, "sLeadingZero", false,
+                List.of(Edit.set("s", item("00" + "22".repeat(31)))), IllegalArgumentException.class,
+                "Signature S" + LEADING_ZERO_SUFFIX));
+
+        // Fee cap relationship.
+        if (typed2or4) {
+            v.add(new Violation(FEE_CAP, "priorityFeeAboveMaxFee", true,
+                    List.of(Edit.set("maxPriorityFee", item(MAX_FEE_HEX)), Edit.set("maxFee", item(MAX_PRIORITY_HEX))),
+                    IllegalArgumentException.class, FEE_CAP_MESSAGE));
+        }
+
+        // Type-4 outer signature format.
+        if (type4) {
+            v.add(new Violation(OUTER_SIGNATURE, "sAboveHalfOrder", true,
                     List.of(Edit.set("s", item(ORDER_MINUS_ONE_HEX))), IllegalArgumentException.class,
                     "Type 4 transaction signature s must be less than secp256k1n/2"));
-            v.add(new Violation(9, "rEqualToOrder", false,
+            v.add(new Violation(OUTER_SIGNATURE, "rEqualToOrder", false,
                     List.of(Edit.set("r", item(ORDER_HEX))), IllegalArgumentException.class,
                     "Type 4 transaction signature components are invalid"));
         }
 
-        // Step 10: canonical re-encoding of the whole envelope. chainId 33 spelled with a length prefix.
-        v.add(new Violation(10, "chainIdWithRedundantLengthPrefix", true,
-                List.of(Edit.set("chainId", raw("8121"))), IllegalArgumentException.class,
-                "Typed transaction envelope is not canonically encoded"));
+        // Canonical re-encoding of the whole envelope: a single byte below 0x80 spelled with a length prefix.
+        String reencodingMessage = "Typed transaction envelope is not canonically encoded";
+        v.add(new Violation(REENCODING, "nonceWithRedundantLengthPrefix", true,
+                List.of(Edit.set("nonce", raw("8101"))), IllegalArgumentException.class, reencodingMessage));
+        v.add(new Violation(REENCODING, "chainIdWithRedundantLengthPrefix", false,
+                List.of(Edit.set("chainId", raw("8121"))), IllegalArgumentException.class, reencodingMessage));
         return v;
     }
 
+    private static String framingMessage(int index) {
+        return "Transaction field at index " + index + " must be encoded as an RLP byte string";
+    }
+
     // ---------------------------------------------------------------------------------------------
-    // Scalars: steps 6 and 7 and their check order
+    // Scalars: their checks and their order
     // ---------------------------------------------------------------------------------------------
 
-    /** Scalars in check order. The order differs from the envelope order for Type-2 and Type-4. */
-    private static List<String> scalarCheckOrder(Layout layout) {
+    /** Scalars in envelope order, which is also their check order. */
+    private static List<String> scalarsInEnvelopeOrder(Layout layout) {
         return layout == TYPE_1
                 ? List.of("nonce", "gasPrice", "gasLimit", "value")
-                : List.of("nonce", "gasLimit", "value", "maxPriorityFee", "maxFee");
+                : List.of("nonce", "maxPriorityFee", "maxFee", "gasLimit", "value");
     }
 
     private static String dataWordMessage(String scalar) {
@@ -402,18 +460,9 @@ class TypedEnvelopeOutcomeOracleTest {
         };
     }
 
-    /**
-     * 2^256 spelled in 33 bytes. A priority fee that large would first trip the fee cap, so the
-     * priority fee edit also raises the cap above it, which makes that edit touch both fields.
-     */
+    /** 2^256 spelled in 33 bytes, on that scalar alone. The fee cap runs last, so no other field changes. */
     private static List<Edit> dataWordEdits(String scalar) {
-        String thirtyThreeBytes = "01" + "00".repeat(32);
-        return switch (scalar) {
-            case "maxPriorityFee" -> List.of(
-                    Edit.set("maxPriorityFee", item(thirtyThreeBytes)),
-                    Edit.set("maxFee", item("02" + "00".repeat(32))));
-            default -> List.of(Edit.set(scalar, item(thirtyThreeBytes)));
-        };
+        return List.of(Edit.set(scalar, item(THIRTY_THREE_BYTES)));
     }
 
     /** A leading zero byte over the base value, so the numeric value and the fee cap are unchanged. */
@@ -432,50 +481,35 @@ class TypedEnvelopeOutcomeOracleTest {
 
     private static List<Case> scalarCases(Layout layout) {
         List<Case> cases = new ArrayList<>();
-        List<String> order = scalarCheckOrder(layout);
-        String prefix = layout.label() + " ";
+        List<String> order = scalarsInEnvelopeOrder(layout);
+        String prefix = layout.label() + " scalar ";
 
         for (String scalar : order) {
-            cases.add(new Case(prefix + "step6 " + scalar + "33Bytes",
+            cases.add(new Case(prefix + scalar + "33Bytes",
                     layout.envelope(dataWordEdits(scalar)), IllegalArgumentException.class,
                     dataWordMessage(scalar)));
-            cases.add(new Case(prefix + "step7 " + scalar + "LeadingZero",
+            cases.add(new Case(prefix + scalar + "LeadingZero",
                     layout.envelope(canonicalEdits(scalar)), IllegalArgumentException.class,
                     canonicalMessage(scalar)));
         }
 
-        // Within step 6 and within step 7: the earlier scalar in check order wins.
+        // Two scalars broken in any combination of the two checks: the earlier scalar in envelope order
+        // wins, whichever of its checks it fails.
         for (int i = 0; i < order.size(); i++) {
             for (int j = i + 1; j < order.size(); j++) {
                 String first = order.get(i);
                 String second = order.get(j);
                 // The two fee data-word messages are identical, so that pair cannot show an order.
-                if (!(first.equals("maxPriorityFee") && second.equals("maxFee"))) {
-                    List<Edit> edits = new ArrayList<>(dataWordEdits(first));
-                    edits.addAll(dataWordEdits(second));
-                    cases.add(new Case(prefix + "step6 pair " + first + "+" + second,
-                            layout.envelope(edits), IllegalArgumentException.class, dataWordMessage(first)));
+                if (!dataWordMessage(first).equals(dataWordMessage(second))) {
+                    cases.add(pair(layout, prefix + "pair " + first + "33Bytes+" + second + "33Bytes",
+                            dataWordEdits(first), dataWordEdits(second), dataWordMessage(first)));
                 }
-                List<Edit> edits = new ArrayList<>(canonicalEdits(first));
-                edits.addAll(canonicalEdits(second));
-                cases.add(new Case(prefix + "step7 pair " + first + "+" + second,
-                        layout.envelope(edits), IllegalArgumentException.class, canonicalMessage(first)));
-            }
-        }
-
-        // Across the steps: a data-word failure on any scalar beats a canonical failure on any other.
-        for (String canonicalScalar : order) {
-            for (String dataWordScalar : order) {
-                List<Edit> canonicalEdits = canonicalEdits(canonicalScalar);
-                List<Edit> dataWordEdits = dataWordEdits(dataWordScalar);
-                if (sharesField(canonicalEdits, dataWordEdits)) {
-                    continue;
-                }
-                List<Edit> edits = new ArrayList<>(canonicalEdits);
-                edits.addAll(dataWordEdits);
-                cases.add(new Case(prefix + "step6 beats step7 " + dataWordScalar + "33Bytes+"
-                        + canonicalScalar + "LeadingZero",
-                        layout.envelope(edits), IllegalArgumentException.class, dataWordMessage(dataWordScalar)));
+                cases.add(pair(layout, prefix + "pair " + first + "LeadingZero+" + second + "LeadingZero",
+                        canonicalEdits(first), canonicalEdits(second), canonicalMessage(first)));
+                cases.add(pair(layout, prefix + "pair " + first + "LeadingZero+" + second + "33Bytes",
+                        canonicalEdits(first), dataWordEdits(second), canonicalMessage(first)));
+                cases.add(pair(layout, prefix + "pair " + first + "33Bytes+" + second + "LeadingZero",
+                        dataWordEdits(first), canonicalEdits(second), dataWordMessage(first)));
             }
         }
 
@@ -486,14 +520,14 @@ class TypedEnvelopeOutcomeOracleTest {
             if (scalar.equals("nonce") || scalar.equals("gasLimit")) {
                 continue;
             }
-            List<Edit> edits = switch (scalar) {
-                case "maxPriorityFee" -> List.of(
-                        Edit.set("maxPriorityFee", item("80" + "00".repeat(31))),
-                        Edit.set("maxFee", item("81" + "00".repeat(31))));
-                default -> List.of(Edit.set(scalar, item("80" + "00".repeat(31))));
-            };
             cases.add(new Case(prefix + "coinSignBitSet " + scalar + "32Bytes",
-                    layout.envelope(edits), IllegalArgumentException.class, dataWordMessage(scalar)));
+                    layout.envelope(List.of(Edit.set(scalar, item("80" + "00".repeat(31))))),
+                    IllegalArgumentException.class, dataWordMessage(scalar)));
+            // Both checks of one coin scalar fail: a leading zero over a value too wide for a data word.
+            // The data-word check runs first.
+            cases.add(new Case(prefix + "coinSignBitSetWithLeadingZero " + scalar + "33Bytes",
+                    layout.envelope(List.of(Edit.set(scalar, item("0080" + "00".repeat(31))))),
+                    IllegalArgumentException.class, dataWordMessage(scalar)));
         }
 
         // 33 bytes with a leading zero. Nonce and gas limit are measured on raw length and fail the
@@ -501,17 +535,17 @@ class TypedEnvelopeOutcomeOracleTest {
         String zeroThen32 = "00" + "01".repeat(32);
         for (String scalar : order) {
             boolean rawMeasured = scalar.equals("nonce") || scalar.equals("gasLimit");
-            List<Edit> edits = switch (scalar) {
-                case "maxPriorityFee" -> List.of(
-                        Edit.set("maxPriorityFee", item(zeroThen32)),
-                        Edit.set("maxFee", item("02".repeat(32))));
-                default -> List.of(Edit.set(scalar, item(zeroThen32)));
-            };
             cases.add(new Case(prefix + "33BytesLeadingZero " + scalar + (rawMeasured ? " failsDataWord" : " failsCanonical"),
-                    layout.envelope(edits), IllegalArgumentException.class,
+                    layout.envelope(List.of(Edit.set(scalar, item(zeroThen32)))), IllegalArgumentException.class,
                     rawMeasured ? dataWordMessage(scalar) : canonicalMessage(scalar)));
         }
         return cases;
+    }
+
+    private static Case pair(Layout layout, String name, List<Edit> first, List<Edit> second, String message) {
+        List<Edit> edits = new ArrayList<>(first);
+        edits.addAll(second);
+        return new Case(name, layout.envelope(edits), IllegalArgumentException.class, message);
     }
 
     private static boolean sharesField(List<Edit> a, List<Edit> b) {
@@ -526,77 +560,87 @@ class TypedEnvelopeOutcomeOracleTest {
     }
 
     // ---------------------------------------------------------------------------------------------
-    // Order inside step 3 and step 8
+    // Order of framing against the other checks, inside to, and inside the signature step
     // ---------------------------------------------------------------------------------------------
 
     private static List<Case> framingOrderCases(Layout layout) {
-        String prefix = layout.label() + " step3 pair ";
+        String prefix = layout.label() + " framing pair ";
         List<Case> cases = new ArrayList<>();
         // Index order: the lowest offending index is reported.
         cases.add(new Case(prefix + "nonceAsList+dataAsList",
                 layout.envelope(List.of(Edit.set("nonce", raw("c0")), Edit.set("data", raw("c0")))),
-                IllegalArgumentException.class, "Transaction field at index 1 must be encoded as an RLP byte string"));
+                IllegalArgumentException.class, framingMessage(1)));
         cases.add(new Case(prefix + "dataAsList+sAsList",
                 layout.envelope(List.of(Edit.set("data", raw("c0")), Edit.set("s", raw("c0")))),
-                IllegalArgumentException.class,
-                "Transaction field at index " + layout.dataIndex() + " must be encoded as an RLP byte string"));
+                IllegalArgumentException.class, framingMessage(layout.at("data"))));
         cases.add(new Case(prefix + "nonceAsList+sAsList",
                 layout.envelope(List.of(Edit.set("nonce", raw("c0")), Edit.set("s", raw("c0")))),
-                IllegalArgumentException.class, "Transaction field at index 1 must be encoded as an RLP byte string"));
+                IllegalArgumentException.class, framingMessage(1)));
         cases.add(new Case(prefix + "valueAsList+yParityAsList",
                 layout.envelope(List.of(Edit.set("value", raw("c0")), Edit.set("yParity", raw("c0")))),
-                IllegalArgumentException.class,
-                "Transaction field at index " + layout.valueIndex() + " must be encoded as an RLP byte string"));
+                IllegalArgumentException.class, framingMessage(layout.at("value"))));
         cases.add(new Case(prefix + "chainIdAsList+nonceAsList",
                 layout.envelope(List.of(Edit.set("chainId", raw("c0")), Edit.set("nonce", raw("c0")))),
-                IllegalArgumentException.class, "Transaction field at index 0 must be encoded as an RLP byte string"));
-        // Framing runs before any list codec, so a framing failure beats a malformed access list.
+                IllegalArgumentException.class, framingMessage(0)));
+        // Framing is a check of its own field, so a list codec at an earlier index runs first.
         cases.add(new Case(prefix + "sAsList+accessListAsByteString",
                 layout.envelope(List.of(Edit.set("s", raw("c0")), Edit.set("accessList", raw("80")))),
-                IllegalArgumentException.class,
-                "Transaction field at index " + (layout.count() - 1) + " must be encoded as an RLP byte string"));
-        // The to address is parsed before framing, so a wrong length beats a list elsewhere.
-        cases.add(new Case(layout.label() + " step2 beats step3 toNineteenBytes+chainIdAsList",
-                layout.envelope(List.of(Edit.set("to", item("12".repeat(19))), Edit.set("chainId", raw("c0")))),
-                InvalidRskAddressException.class, "An RSK address must be 20 bytes long"));
+                IllegalArgumentException.class, "Access list must be encoded as an RLP list"));
         cases.add(new Case(prefix + "yParityAsList+accessListAsByteString",
                 layout.envelope(List.of(Edit.set("yParity", raw("c0")), Edit.set("accessList", raw("80")))),
-                IllegalArgumentException.class,
-                "Transaction field at index " + (layout.count() - 3) + " must be encoded as an RLP byte string"));
+                IllegalArgumentException.class, "Access list must be encoded as an RLP list"));
         cases.add(new Case(prefix + "rAsList+accessListAsByteString",
                 layout.envelope(List.of(Edit.set("r", raw("c0")), Edit.set("accessList", raw("80")))),
-                IllegalArgumentException.class,
-                "Transaction field at index " + (layout.count() - 2) + " must be encoded as an RLP byte string"));
-        // A list-framed to is read through getRLPData() before framing, which includes the list header:
-        // a 19 byte payload reads as exactly 20 bytes and reaches the framing check, any other length
-        // fails the address check first.
-        String toFramingMessage = "Transaction field at index " + layout.toIndex() + " must be encoded as an RLP byte string";
-        cases.add(new Case(layout.label() + " step2 toAsListEmptyPayload",
-                layout.envelope(List.of(Edit.set("to", raw("c0")))),
-                InvalidRskAddressException.class, "An RSK address must be 20 bytes long"));
-        cases.add(new Case(layout.label() + " step2 toAsListPayload18Bytes",
+                IllegalArgumentException.class, "Access list must be encoded as an RLP list"));
+        // And a value check of an earlier field beats the framing of a later one.
+        cases.add(new Case(prefix + "nonceLeadingZero+dataAsList",
+                layout.envelope(List.of(Edit.set("nonce", item("0001")), Edit.set("data", raw("c0")))),
+                IllegalArgumentException.class, "Nonce" + LEADING_ZERO_SUFFIX));
+        cases.add(new Case(prefix + "nonceAsList+value33Bytes",
+                layout.envelope(List.of(Edit.set("nonce", raw("c0")), Edit.set("value", item(THIRTY_THREE_BYTES)))),
+                IllegalArgumentException.class, framingMessage(1)));
+        // The framing of yParity, r and s runs at their positions, before the signature step.
+        cases.add(new Case(prefix + "sAsList+yParityTwo",
+                layout.envelope(List.of(Edit.set("s", raw("c0")), Edit.set("yParity", item("02")))),
+                IllegalArgumentException.class, framingMessage(layout.at("s"))));
+        cases.add(new Case(prefix + "rAsList+sMissing",
+                layout.envelope(List.of(Edit.set("r", raw("c0")), Edit.set("s", item("")))),
+                IllegalArgumentException.class, framingMessage(layout.at("r"))));
+        return cases;
+    }
+
+    /** Inside to, framing runs first: a list is never read as an address, whatever its encoded length. */
+    private static List<Case> toFieldCases(Layout layout) {
+        String prefix = layout.label() + " to ";
+        String toFraming = framingMessage(layout.at("to"));
+        List<Case> cases = new ArrayList<>();
+        cases.add(new Case(prefix + "toAsListPayload18Bytes",
                 layout.envelope(List.of(Edit.set("to", raw("d2" + "01".repeat(18))))),
-                InvalidRskAddressException.class, "An RSK address must be 20 bytes long"));
-        cases.add(new Case(layout.label() + " step3 toAsListPayload19Bytes",
+                IllegalArgumentException.class, toFraming));
+        cases.add(new Case(prefix + "toAsListPayload19Bytes",
                 layout.envelope(List.of(Edit.set("to", raw("d3" + "01".repeat(19))))),
-                IllegalArgumentException.class, toFramingMessage));
-        cases.add(new Case(layout.label() + " step2 toAsListPayload20Bytes",
+                IllegalArgumentException.class, toFraming));
+        cases.add(new Case(prefix + "toAsListPayload20Bytes",
                 layout.envelope(List.of(Edit.set("to", raw("d4" + "01".repeat(20))))),
-                InvalidRskAddressException.class, "An RSK address must be 20 bytes long"));
-        cases.add(new Case(layout.label() + " step3 pair toAsListPayload19Bytes+chainIdAsList",
+                IllegalArgumentException.class, toFraming));
+        cases.add(new Case(prefix + "pair toAsListPayload19Bytes+chainIdAsList",
                 layout.envelope(List.of(Edit.set("to", raw("d3" + "01".repeat(19))), Edit.set("chainId", raw("c0")))),
-                IllegalArgumentException.class, "Transaction field at index 0 must be encoded as an RLP byte string"));
+                IllegalArgumentException.class, framingMessage(0)));
+        cases.add(new Case(prefix + "pair toNineteenBytes+chainIdAsList",
+                layout.envelope(List.of(Edit.set("to", item("12".repeat(19))), Edit.set("chainId", raw("c0")))),
+                IllegalArgumentException.class, framingMessage(0)));
+        cases.add(new Case(prefix + "pair toNineteenBytes+valueAsList",
+                layout.envelope(List.of(Edit.set("to", item("12".repeat(19))), Edit.set("value", raw("c0")))),
+                InvalidRskAddressException.class, ADDRESS_LENGTH_MESSAGE));
         return cases;
     }
 
     private static List<Case> signatureOrderCases(Layout layout) {
-        String prefix = layout.label() + " step8 pair ";
+        String prefix = layout.label() + " signature pair ";
+        String chainIdZeroMessage = "Typed transaction chainId must not be zero or absent";
         List<Case> cases = new ArrayList<>();
         cases.add(new Case(prefix + "yParityTwo+sMissing",
                 layout.envelope(List.of(Edit.set("yParity", item("02")), Edit.set("s", item("")))),
-                IllegalArgumentException.class, "Typed transaction yParity must be 0 or 1, got: 2"));
-        cases.add(new Case(prefix + "yParityTwo+chainIdZero",
-                layout.envelope(List.of(Edit.set("yParity", item("02")), Edit.set("chainId", item("")))),
                 IllegalArgumentException.class, "Typed transaction yParity must be 0 or 1, got: 2"));
         cases.add(new Case(prefix + "sMissing+rLeadingZero",
                 layout.envelope(List.of(Edit.set("s", item("")), Edit.set("r", item("00" + "11".repeat(31))))),
@@ -609,18 +653,50 @@ class TypedEnvelopeOutcomeOracleTest {
                 layout.envelope(List.of(
                         Edit.set("r", item("11".repeat(33))), Edit.set("s", item("00" + "22".repeat(31))))),
                 IllegalArgumentException.class, "Signature R is not valid"));
+        // chainId sits at index 0, so it is checked before the signature step on both paths.
+        cases.add(new Case(prefix + "yParityTwo+chainIdZero",
+                layout.envelope(List.of(Edit.set("yParity", item("02")), Edit.set("chainId", item("")))),
+                IllegalArgumentException.class, chainIdZeroMessage));
         cases.add(new Case(prefix + "sLeadingZero+chainIdZero",
                 layout.envelope(List.of(Edit.set("s", item("00" + "22".repeat(31))), Edit.set("chainId", item("")))),
-                IllegalArgumentException.class, "Signature S" + LEADING_ZERO_SUFFIX));
+                IllegalArgumentException.class, chainIdZeroMessage));
         cases.add(new Case(prefix + "sMissing+chainIdZero",
                 layout.envelope(List.of(Edit.set("s", item("")), Edit.set("chainId", item("")))),
-                IllegalArgumentException.class, "Typed transaction signature is incomplete"));
+                IllegalArgumentException.class, chainIdZeroMessage));
+        cases.add(new Case(prefix + "yParityOneWithoutSignature+chainIdAboveMax",
+                layout.envelope(List.of(
+                        Edit.set("r", item("")), Edit.set("s", item("")), Edit.set("chainId", item("0100")))),
+                IllegalArgumentException.class, "Typed transaction chainId must be between 1 and 255, got: 256"));
         return cases;
     }
 
-    /** Access list before authorization list, and the three authorization list checks in order. */
+    /** The fee cap runs after every field check, signature step included. */
+    private static List<Case> feeCapOrderCases() {
+        List<Case> cases = new ArrayList<>();
+        for (Layout layout : List.of(TYPE_2, TYPE_4)) {
+            String prefix = layout.label() + " feeCap pair ";
+            List<Edit> feeCap = List.of(
+                    Edit.set("maxPriorityFee", item(MAX_FEE_HEX)), Edit.set("maxFee", item(MAX_PRIORITY_HEX)));
+            cases.add(pair(layout, prefix + "priorityFeeAboveMaxFee+nonce33Bytes",
+                    feeCap, dataWordEdits("nonce"), "Nonce is not valid"));
+            cases.add(pair(layout, prefix + "priorityFeeAboveMaxFee+sMissing",
+                    feeCap, List.of(Edit.set("s", item(""))), "Typed transaction signature is incomplete"));
+            cases.add(pair(layout, prefix + "priorityFeeAboveMaxFee+rLeadingZero",
+                    feeCap, List.of(Edit.set("r", item("00" + "11".repeat(31)))), "Signature R" + LEADING_ZERO_SUFFIX));
+            // A priority fee too wide for a data word fails its own check, not the fee cap.
+            cases.add(pair(layout, prefix + "priorityFee33Bytes+maxFeeUnchanged",
+                    dataWordEdits("maxPriorityFee"), List.of(), "Gas Price is not valid"));
+            cases.add(pair(layout, prefix + "priorityFeeLeadingZero+priorityFeeAboveMaxFee",
+                    List.of(Edit.set("maxPriorityFee", item("00" + MAX_FEE_HEX))),
+                    List.of(Edit.set("maxFee", item(MAX_PRIORITY_HEX))),
+                    "Max priority fee per gas" + LEADING_ZERO_SUFFIX));
+        }
+        return cases;
+    }
+
+    /** Access list before authorization list, and the lists against scalars and the fee cap. */
     private static List<Case> type4ListOrderCases() {
-        String prefix = "type4 step4 pair ";
+        String prefix = "type4 lists pair ";
         List<Case> cases = new ArrayList<>();
         cases.add(new Case(prefix + "accessListEntryWithOneElement+authListAsByteString",
                 TYPE_4.envelope(List.of(
@@ -636,18 +712,21 @@ class TypedEnvelopeOutcomeOracleTest {
                 IllegalArgumentException.class, "Access list must be encoded as an RLP list"));
         cases.add(new Case(prefix + "authListAsByteString+nonce33Bytes",
                 TYPE_4.envelope(List.of(
-                        Edit.set("authList", raw("80")), Edit.set("nonce", item("01" + "00".repeat(32))))),
-                IllegalArgumentException.class, "Authorization list must be encoded as an RLP list"));
+                        Edit.set("authList", raw("80")), Edit.set("nonce", item(THIRTY_THREE_BYTES)))),
+                IllegalArgumentException.class, "Nonce is not valid"));
         cases.add(new Case(prefix + "authListEmpty+nonce33Bytes",
                 TYPE_4.envelope(List.of(
-                        Edit.set("authList", raw("c0")), Edit.set("nonce", item("01" + "00".repeat(32))))),
-                IllegalArgumentException.class, "Set-code transaction authorization_list must not be empty"));
+                        Edit.set("authList", raw("c0")), Edit.set("nonce", item(THIRTY_THREE_BYTES)))),
+                IllegalArgumentException.class, "Nonce is not valid"));
         cases.add(new Case(prefix + "authTupleWithOneField+priorityFeeAboveMaxFee",
                 TYPE_4.envelope(List.of(
                         Edit.set("authList", raw("c2c101")),
                         Edit.set("maxPriorityFee", item(MAX_FEE_HEX)),
                         Edit.set("maxFee", item(MAX_PRIORITY_HEX)))),
                 IllegalArgumentException.class, "Authorization list tuple must have 6 fields"));
+        cases.add(new Case(prefix + "authListEmpty+yParityAsList",
+                TYPE_4.envelope(List.of(Edit.set("authList", raw("c0")), Edit.set("yParity", raw("c0")))),
+                IllegalArgumentException.class, "Set-code transaction authorization_list must not be empty"));
         cases.add(new Case(prefix + "toEmpty+authListEmpty",
                 TYPE_4.envelope(List.of(Edit.set("to", item("")), Edit.set("authList", raw("c0")))),
                 IllegalArgumentException.class, "Set-code transaction must have a non-null destination"));
@@ -889,16 +968,20 @@ class TypedEnvelopeOutcomeOracleTest {
         return fields;
     }
 
-    /** One envelope layout: the type byte, the first-error type name, the field count, and a valid base. */
-    private record Layout(String label, byte typeByte, String typeName, int count, int dataIndex,
-                          Map<String, byte[]> baseFields) {
+    /** One envelope layout: the type byte, the first-error type name, and a valid base in envelope order. */
+    private record Layout(String label, byte typeByte, String typeName, Map<String, byte[]> baseFields) {
 
-        int toIndex() {
-            return dataIndex - 2;
+        int count() {
+            return baseFields.size();
         }
 
-        int valueIndex() {
-            return dataIndex - 1;
+        /** The envelope index of a named field. */
+        int at(String field) {
+            int index = new ArrayList<>(baseFields.keySet()).indexOf(field);
+            if (index < 0) {
+                throw new IllegalArgumentException("unknown field " + field + " for " + label);
+            }
+            return index;
         }
 
         byte[] envelope(List<Edit> edits) {
@@ -947,8 +1030,11 @@ class TypedEnvelopeOutcomeOracleTest {
         }
     }
 
-    /** One way to break a valid envelope at a given step, with the outcome the parsers give it alone. */
-    private record Violation(int step, String label, boolean representative, List<Edit> edits,
+    /**
+     * One way to break a valid envelope, with the outcome the parsers give it alone. The position is
+     * where its check runs: the field's envelope index, or one of the steps after every field.
+     */
+    private record Violation(int position, String label, boolean representative, List<Edit> edits,
                              Class<? extends Throwable> exceptionType, String message) {
 
         boolean touchesSameFieldAs(Violation other) {
@@ -956,8 +1042,7 @@ class TypedEnvelopeOutcomeOracleTest {
         }
 
         Case toCase(Layout layout) {
-            return new Case(layout.label() + " step" + step + " " + label,
-                    layout.envelope(edits), exceptionType, message);
+            return new Case(layout.label() + " " + label, layout.envelope(edits), exceptionType, message);
         }
     }
 
