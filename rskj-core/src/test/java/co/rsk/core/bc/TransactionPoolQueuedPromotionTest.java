@@ -19,6 +19,7 @@
 package co.rsk.core.bc;
 
 import co.rsk.blockchain.utils.BlockGenerator;
+import co.rsk.core.Coin;
 import co.rsk.core.genesis.TestGenesisLoader;
 import co.rsk.crypto.Keccak256;
 import co.rsk.mine.MinerUtils;
@@ -150,6 +151,27 @@ class TransactionPoolQueuedPromotionTest {
     }
 
     @Test
+    void queuedTransactionAtStateNonceThatCannotPayIsDroppedAndItsSuccessorStaysQueued() {
+        Transaction first = tx(sender, 1, 1000);
+        Transaction second = tx(sender, 2, 1000);
+        Assertions.assertEquals(SENDER_NONCE_1_HASH, first.getHash());
+        Assertions.assertEquals(SENDER_NONCE_2_HASH, second.getHash());
+        Assertions.assertTrue(pool.addTransaction(second).queuedTransactionsWereAdded());
+        Assertions.assertTrue(pool.addTransaction(first).queuedTransactionsWereAdded());
+
+        // a transaction the pool never held consumes the sender's nonce 0 and leaves 1000 wei,
+        // less than the 21000 wei of gas the nonce 1 transaction needs
+        Block block = connect(genesis, tx(sender, 0, 999_999_999_999_978_000L));
+        Assertions.assertEquals(BigInteger.ONE, stateNonce(block, sender));
+        Assertions.assertEquals(Coin.valueOf(1000), balance(block, sender));
+
+        Assertions.assertAll(
+                () -> Assertions.assertTrue(pool.getPendingTransactions().isEmpty(), "pending"),
+                () -> Assertions.assertEquals(
+                        Set.of(SENDER_NONCE_2_HASH), hashes(pool.getQueuedTransactions()), "queued"));
+    }
+
+    @Test
     void gappedQueuedTransactionStaysQueuedAndAgesOut() {
         Transaction gapped = tx(sender, 2, 1000);
         Assertions.assertEquals(SENDER_NONCE_2_HASH, gapped.getHash());
@@ -173,6 +195,10 @@ class TransactionPoolQueuedPromotionTest {
 
     private BigInteger stateNonce(Block block, Account account) {
         return context.getRepositoryLocator().snapshotAt(block.getHeader()).getNonce(account.getAddress());
+    }
+
+    private Coin balance(Block block, Account account) {
+        return context.getRepositoryLocator().snapshotAt(block.getHeader()).getBalance(account.getAddress());
     }
 
     private Transaction tx(Account from, long nonce, long valueInWei) {
