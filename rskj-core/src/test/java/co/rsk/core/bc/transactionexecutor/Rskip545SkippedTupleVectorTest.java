@@ -24,16 +24,20 @@ import org.bouncycastle.util.encoders.Hex;
 import org.ethereum.config.Constants;
 import org.ethereum.core.Repository;
 import org.ethereum.core.SetCodeAuthorizationTransactionExecutor;
+import org.ethereum.core.Transaction;
 import org.ethereum.core.transaction.SetCodeAuthorization;
 import org.ethereum.crypto.ECKey;
 import org.ethereum.crypto.signature.Secp256k1;
 import org.ethereum.crypto.signature.Secp256k1Service;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.MockedStatic;
 
 import java.math.BigInteger;
 import java.util.Arrays;
+import java.util.stream.IntStream;
 
 import static co.rsk.RskTestUtils.createRepository;
 import static co.rsk.core.bc.transactionexecutor.Rskip545BlockLevelSupport.AMPLE_GAS_LIMIT;
@@ -113,11 +117,19 @@ class Rskip545SkippedTupleVectorTest {
         assertSkipped(authorization(AUTHORITY, DELEGATE, MAX_UINT64), new byte[0], MAX_UINT64);
     }
 
-    /** y_parity 4 and 5 recover the same key as 0 and 1, so only the y_parity check can skip the tuple. */
-    @Test
-    void yParityOf4Or5_isSkipped() {
-        SetCodeAuthorization valid = validTuple();
-        assertSkipped(withSignature(valid, r(valid), s(valid), v(valid) + 4), new byte[0]);
+    /**
+     * Every y_parity outside {0, 1} that fits the tuple's byte range below 6 is skipped.
+     *
+     * <p>y_parity 4 and 5 recover the same key as 0 and 1, so the test starts from a valid tuple
+     * whose y_parity is {@code yParity - 4}: only the y_parity check can skip it. y_parity 2 and 3
+     * ask for a recovery that fails for these signatures, so key recovery skips them as well and the
+     * test does not show which check fired.
+     */
+    @ParameterizedTest(name = "y_parity {0}")
+    @ValueSource(ints = {2, 3, 4, 5})
+    void yParityOutsideZeroAndOne_isSkipped(int yParity) {
+        SetCodeAuthorization valid = validTupleWithYParity(yParity % 2);
+        assertSkipped(withSignature(valid, r(valid), s(valid), Transaction.LOWER_REAL_V + yParity), new byte[0]);
     }
 
     @Test
@@ -249,6 +261,16 @@ class Rskip545SkippedTupleVectorTest {
 
     private static SetCodeAuthorization validTuple() {
         return authorization(AUTHORITY, DELEGATE, BigInteger.ZERO);
+    }
+
+    /** A tuple from AUTHORITY with nonce 0, delegating to the first of a fixed list of addresses whose signature has the given y_parity. Signing is deterministic. */
+    private static SetCodeAuthorization validTupleWithYParity(int yParity) {
+        return IntStream.rangeClosed(1, 32)
+                .mapToObj(i -> new RskAddress(String.format("%040x", i)))
+                .map(delegate -> authorization(AUTHORITY, delegate, BigInteger.ZERO))
+                .filter(tuple -> v(tuple) - Transaction.LOWER_REAL_V == yParity)
+                .findFirst()
+                .orElseThrow(() -> new IllegalStateException("no candidate tuple has y_parity " + yParity));
     }
 
     private static BigInteger r(SetCodeAuthorization tuple) {
