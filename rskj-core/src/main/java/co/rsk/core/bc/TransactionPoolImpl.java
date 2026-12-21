@@ -332,6 +332,8 @@ public class TransactionPoolImpl implements TransactionPool {
             }
         }
 
+        promoteQueuedTransactionsAtStateNonce();
+
         removeObsoleteTransactions(this.outdatedThreshold, this.outdatedTimeout);
 
         if (listener != null) {
@@ -362,6 +364,61 @@ public class TransactionPoolImpl implements TransactionPool {
         logger.trace("Retracting block {} {} with {} txs", block.getNumber(), block.getPrintableHash(), txs.size());
 
         this.addTransactions(txs);
+    }
+
+    /**
+     * Moves a queued transaction whose nonce equals its sender's state nonce at the current best
+     * block to pending, together with its queued successors, so the miner can include it. The
+     * state nonce can reach a queued transaction through a block whose transactions this pool
+     * never held, in which case no transaction added here would promote it.
+     */
+    private void promoteQueuedTransactionsAtStateNonce() {
+        List<Transaction> queued = queuedTransactions.getTransactions();
+
+        if (queued.isEmpty()) {
+            return;
+        }
+
+        RepositorySnapshot repository = getCurrentRepository();
+        Map<RskAddress, BigInteger> stateNonceBySender = new HashMap<>();
+        List<Keccak256> toRemove = new ArrayList<>();
+        List<Transaction> toPromote = new ArrayList<>();
+
+        for (Transaction tx : queued) {
+            RskAddress sender = tx.getSender(signatureCache);
+            BigInteger stateNonce = stateNonceBySender.computeIfAbsent(sender, repository::getNonce);
+
+            if (tx.getNonceAsInteger().equals(stateNonce)) {
+                toRemove.add(tx.getHash());
+                toPromote.add(tx);
+                logger.trace("Promote queued transaction at state nonce, nonce: [{}] hash: [{}]", tx.getNonceAsInteger(), tx.getHash());
+            }
+        }
+
+        removeTransactionList(toRemove);
+
+        promoteTransactions(toPromote);
+    }
+
+    /**
+     * Re-adds each transaction through the admission rules, so it lands in pending. A transaction
+     * that no longer passes them is dropped, and the reason is logged.
+     */
+    private void promoteTransactions(List<Transaction> toPromote) {
+        List<Transaction> pendingTransactionsAdded = new ArrayList<>();
+
+        for (Transaction tx : toPromote) {
+            TransactionPoolAddResult result = this.internalAddTransaction(tx);
+
+            if (!result.transactionsWereAdded()) {
+                logger.debug("Dropped queued transaction on promotion, hash: [{}] reason: [{}]", tx.getHash(), result.getErrorMessage());
+            } else if (result.pendingTransactionsWereAdded()) {
+                pendingTransactionsAdded.add(tx);
+                pendingTransactionsAdded.addAll(this.addSuccessors(tx));
+            }
+        }
+
+        this.emitEvents(pendingTransactionsAdded);
     }
 
     private void removeObsoleteTransactions(int depth, int timeout) {
