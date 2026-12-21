@@ -36,11 +36,17 @@ class TxsMinGasPriceValidatorTest {
 
     private static final Coin BLOCK_MGP = Coin.valueOf(10);
 
+    /** A mocked block whose minimum gas price is {@code mgp}, the floor the rule checks every transaction against. */
+    private static Block blockWithMinimumGasPrice(Coin mgp) {
+        Block block = Mockito.mock(Block.class);
+        Mockito.when(block.getMinimumGasPrice()).thenReturn(mgp);
+        return block;
+    }
+
     @Test
     void blockWithEmptyTxList() {
-        Block block = Mockito.mock(Block.class);
+        Block block = blockWithMinimumGasPrice(BLOCK_MGP);
         Mockito.when(block.getTransactionsList()).thenReturn(new ArrayList<>());
-        Mockito.when(block.getMinimumGasPrice()).thenReturn(BLOCK_MGP);
         TxsMinGasPriceRule tmgpv = new TxsMinGasPriceRule();
 
         Assertions.assertTrue(tmgpv.isValid(block));
@@ -56,10 +62,9 @@ class TxsMinGasPriceValidatorTest {
 
     @Test
     void blockWithAllValidTx() {
-        Block block = Mockito.mock(Block.class);
+        Block block = blockWithMinimumGasPrice(BLOCK_MGP);
         List<Transaction> txs = buildTxList(10, 0, BLOCK_MGP);
         Mockito.when(block.getTransactionsList()).thenReturn(txs);
-        Mockito.when(block.getMinimumGasPrice()).thenReturn(BLOCK_MGP);
 
         TxsMinGasPriceRule tmgpv = new TxsMinGasPriceRule();
 
@@ -68,10 +73,9 @@ class TxsMinGasPriceValidatorTest {
 
     @Test
     void blockWithAllInvalidTx() {
-        Block block = Mockito.mock(Block.class);
+        Block block = blockWithMinimumGasPrice(BLOCK_MGP);
         List<Transaction> txs = buildTxList(0, 10, BLOCK_MGP);
         Mockito.when(block.getTransactionsList()).thenReturn(txs);
-        Mockito.when(block.getMinimumGasPrice()).thenReturn(BLOCK_MGP);
 
         TxsMinGasPriceRule tmgpv = new TxsMinGasPriceRule();
 
@@ -80,10 +84,9 @@ class TxsMinGasPriceValidatorTest {
 
     @Test
     void blockWithSomeInvalidTx() {
-        Block block = Mockito.mock(Block.class);
+        Block block = blockWithMinimumGasPrice(BLOCK_MGP);
         List<Transaction> txs = buildTxList(10, 10, BLOCK_MGP);
         Mockito.when(block.getTransactionsList()).thenReturn(txs);
-        Mockito.when(block.getMinimumGasPrice()).thenReturn(BLOCK_MGP);
 
         TxsMinGasPriceRule tmgpv = new TxsMinGasPriceRule();
 

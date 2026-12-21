@@ -23,6 +23,7 @@ import org.bouncycastle.util.encoders.Hex;
 import org.ethereum.config.Constants;
 import org.ethereum.core.AccountState;
 import org.ethereum.core.Transaction;
+import org.ethereum.core.transaction.TransactionType;
 import org.ethereum.crypto.ECKey;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
@@ -70,6 +71,41 @@ class TxValidatorAccountBalanceValidatorTest {
 
         Assertions.assertFalse(tvabv.validate(tx1, as, null, null, Long.MAX_VALUE, false).transactionIsValid());
         Assertions.assertFalse(tvabv.validate(tx2, as, null, null, Long.MAX_VALUE, false).transactionIsValid());
+    }
+
+    @Test
+    void type2BalanceIsReservedAgainstTheMaxFeePerGasCeiling() {
+        Coin baseFee = Coin.valueOf(10);
+        Transaction tx = Transaction.builder()
+                .nonce(BigInteger.ZERO)
+                .gasLimit(BigInteger.valueOf(21000))
+                .receiveAddress(new ECKey().getAddress())
+                .data(new byte[0])
+                .chainId(Constants.REGTEST_CHAIN_ID)
+                .value(BigInteger.ZERO)
+                .type(TransactionType.TYPE_2)
+                .maxPriorityFeePerGas(Coin.valueOf(100))
+                .maxFeePerGas(Coin.valueOf(300))
+                .build();
+
+        // what the block charges is 110 per gas, but what has to be reserved is the 300 ceiling
+        Assertions.assertEquals(Coin.valueOf(110), tx.effectiveGasPrice(baseFee));
+        Assertions.assertEquals(Coin.valueOf(300), tx.getGasPrice());
+
+        TxValidatorAccountBalanceValidator validator = new TxValidatorAccountBalanceValidator();
+
+        Assertions.assertFalse(
+                validator.validate(tx, balanceOf(21_000L * 110), null, baseFee, Long.MAX_VALUE, false).transactionIsValid(),
+                "covering only what the block charges must not be enough");
+        Assertions.assertTrue(
+                validator.validate(tx, balanceOf(21_000L * 300), null, baseFee, Long.MAX_VALUE, false).transactionIsValid(),
+                "covering the maxFeePerGas ceiling must be enough");
+    }
+
+    private static AccountState balanceOf(long weis) {
+        AccountState state = Mockito.mock(AccountState.class);
+        Mockito.when(state.getBalance()).thenReturn(Coin.valueOf(weis));
+        return state;
     }
 
     @Test

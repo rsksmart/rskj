@@ -1,3 +1,4 @@
+
 /*
  * This file is part of RskJ
  * Copyright (C) 2017 RSK Labs Ltd.
@@ -180,7 +181,7 @@ public class TransactionPoolImpl implements TransactionPool {
 
     private PendingState getPendingState(RepositorySnapshot currentRepository) {
         removeObsoleteTransactions(this.outdatedThreshold, this.outdatedTimeout);
-        return new PendingState(currentRepository, new TransactionSet(pendingTransactions, signatureCache), (repository, tx) -> transactionExecutorFactory.newInstance(tx, 0, bestBlock.getCoinbase(), repository, createFakePendingBlock(bestBlock), 0), signatureCache);
+        return new PendingState(currentRepository, new TransactionSet(pendingTransactions, signatureCache), (repository, tx) -> transactionExecutorFactory.newInstance(tx, 0, bestBlock.getCoinbase(), repository, createFakePendingBlock(bestBlock), 0), signatureCache, bestBlock.getMinimumGasPrice());
     }
 
     private RepositorySnapshot getCurrentRepository() {
@@ -330,10 +331,19 @@ public class TransactionPoolImpl implements TransactionPool {
 
     private boolean isBumpingGasPriceForSameNonceTx(Transaction newTx, Transaction oldTx) {
         //oldGasPrice * (100 + priceBump) / 100
-        Coin oldGasPrice = oldTx.getGasPrice();
+        Coin oldGasPrice = effectiveGasPrice(oldTx);
+        Coin newGasPrice = effectiveGasPrice(newTx);
         Coin gasPriceBumped = oldGasPrice.multiply(BigInteger.valueOf(config.getGasPriceBump() + 100L)).divide(BigInteger.valueOf(100));
 
-        return oldGasPrice.compareTo(newTx.getGasPrice()) < 0 && gasPriceBumped.compareTo(newTx.getGasPrice()) <= 0;
+        return oldGasPrice.compareTo(newGasPrice) < 0 && gasPriceBumped.compareTo(newGasPrice) <= 0;
+    }
+
+    /**
+     * The price a pending transaction would pay per unit of gas. It has no block to run in yet, so the best block's
+     * minimum gas price stands in for the base fee, the same one admission already weighs it against.
+     */
+    private Coin effectiveGasPrice(Transaction tx) {
+        return tx.effectiveGasPrice(bestBlock == null ? null : bestBlock.getMinimumGasPrice());
     }
 
     @Override

@@ -96,6 +96,7 @@ public abstract class Type4TransactionExecutorHelperTest {
         blockFactory = mock(BlockFactory.class);
         programInvokeFactory = mock(ProgramInvokeFactory.class);
         executionBlock = mock(Block.class);
+        when(executionBlock.getMinimumGasPrice()).thenReturn(Coin.ZERO);
         precompiledContracts = mock(PrecompiledContracts.class);
         config = spy(new TestSystemProperties());
 

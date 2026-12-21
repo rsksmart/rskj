@@ -58,6 +58,7 @@ class TransactionReceiptDTOTest {
         when(transaction.getSender(any(SignatureCache.class))).thenReturn(rskAddress);
         when(transaction.getReceiveAddress()).thenReturn(rskAddress);
         when(transaction.getGasPrice()).thenReturn(gasPrice);
+        when(transaction.effectiveGasPrice(any())).thenReturn(gasPrice);
         when(transaction.getType()).thenReturn(TransactionType.LEGACY);
         when(transaction.getTypeAsHex()).thenReturn("0x0");
 
@@ -95,6 +96,7 @@ class TransactionReceiptDTOTest {
         when(transaction.getSender(any(SignatureCache.class))).thenReturn(rskAddress);
         when(transaction.getReceiveAddress()).thenReturn(rskAddress);
         when(transaction.getGasPrice()).thenReturn(gasPrice);
+        when(transaction.effectiveGasPrice(any())).thenReturn(gasPrice);
         when(transaction.getType()).thenReturn(TransactionType.LEGACY);
         when(transaction.getTypeAsHex()).thenReturn("0x0");
 
@@ -132,6 +134,7 @@ class TransactionReceiptDTOTest {
         when(transaction.getSender(any(SignatureCache.class))).thenReturn(rskAddress);
         when(transaction.getReceiveAddress()).thenReturn(rskAddress);
         when(transaction.getGasPrice()).thenReturn(gasPrice);
+        when(transaction.effectiveGasPrice(any())).thenReturn(gasPrice);
         when(transaction.getType()).thenReturn(TransactionType.LEGACY);
         when(transaction.getTypeAsHex()).thenReturn("0x0");
 
@@ -169,6 +172,7 @@ class TransactionReceiptDTOTest {
         when(transaction.getSender(any(SignatureCache.class))).thenReturn(rskAddress);
         when(transaction.getReceiveAddress()).thenReturn(rskAddress);
         when(transaction.getGasPrice()).thenReturn(gasPrice);
+        when(transaction.effectiveGasPrice(any())).thenReturn(gasPrice);
         when(transaction.getType()).thenReturn(TransactionType.LEGACY);
         when(transaction.getTypeAsHex()).thenReturn("0x0");
 
@@ -207,6 +211,7 @@ class TransactionReceiptDTOTest {
         when(transaction.getSender(any(SignatureCache.class))).thenReturn(rskAddress);
         when(transaction.getReceiveAddress()).thenReturn(rskAddress);
         when(transaction.getGasPrice()).thenReturn(gasPrice);
+        when(transaction.effectiveGasPrice(any())).thenReturn(gasPrice);
         when(transaction.getType()).thenReturn(TransactionType.TYPE_1);
         when(transaction.getTypeAsHex()).thenReturn("0x1");
 
@@ -239,6 +244,7 @@ class TransactionReceiptDTOTest {
         when(transaction.getSender(any(SignatureCache.class))).thenReturn(rskAddress);
         when(transaction.getReceiveAddress()).thenReturn(rskAddress);
         when(transaction.getGasPrice()).thenReturn(effectiveGasPrice);
+        when(transaction.effectiveGasPrice(any())).thenReturn(effectiveGasPrice);
         when(transaction.getType()).thenReturn(TransactionType.TYPE_4);
         when(transaction.getTypeAsHex()).thenReturn("0x4");
 
@@ -272,6 +278,7 @@ class TransactionReceiptDTOTest {
         when(transaction.getSender(any(SignatureCache.class))).thenReturn(rskAddress);
         when(transaction.getReceiveAddress()).thenReturn(rskAddress);
         when(transaction.getGasPrice()).thenReturn(effectiveGasPrice);
+        when(transaction.effectiveGasPrice(any())).thenReturn(effectiveGasPrice);
         when(transaction.getType()).thenReturn(TransactionType.TYPE_2);
         when(transaction.getTypeAsHex()).thenReturn("0x2");
 
@@ -304,6 +311,7 @@ class TransactionReceiptDTOTest {
         when(transaction.getSender(any(SignatureCache.class))).thenReturn(rskAddress);
         when(transaction.getReceiveAddress()).thenReturn(rskAddress);
         when(transaction.getGasPrice()).thenReturn(gasPrice);
+        when(transaction.effectiveGasPrice(any())).thenReturn(gasPrice);
         when(transaction.getTypeAsHex()).thenReturn("0x1");
 
         TransactionReceipt txReceipt = mock(TransactionReceipt.class);
@@ -336,6 +344,7 @@ class TransactionReceiptDTOTest {
         when(transaction.getSender(any(SignatureCache.class))).thenReturn(rskAddress);
         when(transaction.getReceiveAddress()).thenReturn(rskAddress);
         when(transaction.getGasPrice()).thenReturn(gasPrice);
+        when(transaction.effectiveGasPrice(any())).thenReturn(gasPrice);
         when(transaction.getTypeAsHex()).thenReturn("0x0");
 
         TransactionReceipt txReceipt = mock(TransactionReceipt.class);
@@ -369,6 +378,7 @@ class TransactionReceiptDTOTest {
         when(transaction.getSender(any(SignatureCache.class))).thenReturn(rskAddress);
         when(transaction.getReceiveAddress()).thenReturn(rskAddress);
         when(transaction.getGasPrice()).thenReturn(gasPrice);
+        when(transaction.effectiveGasPrice(any())).thenReturn(gasPrice);
         when(transaction.getType()).thenReturn(TransactionType.LEGACY);
         when(transaction.getTypeAsHex()).thenReturn("0x0");
 

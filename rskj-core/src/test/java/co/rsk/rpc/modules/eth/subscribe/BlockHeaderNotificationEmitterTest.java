@@ -44,7 +44,7 @@ class BlockHeaderNotificationEmitterTest {
     void setUp() {
         Ethereum ethereum = mock(Ethereum.class);
         serializer = mock(JsonRpcSerializer.class);
-        emitter = new BlockHeaderNotificationEmitter(ethereum, serializer);
+        emitter = new BlockHeaderNotificationEmitter(ethereum, serializer, null);
 
         ArgumentCaptor<EthereumListener> listenerCaptor = ArgumentCaptor.forClass(EthereumListener.class);
         verify(ethereum).addListener(listenerCaptor.capture());

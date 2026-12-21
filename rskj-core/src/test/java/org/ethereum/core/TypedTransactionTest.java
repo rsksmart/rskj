@@ -277,7 +277,7 @@ class TypedTransactionTest {
     }
 
     @Test
-    void type2Standard_effectiveGasPrice_isMinOfMaxPriorityAndMaxFee() {
+    void type2Standard_gasPriceReportsTheMaxFeePerGasCeiling() {
         Transaction tx = Rskip546TestSupport.unsignedType2(
                 (byte) 33,
                 TEST_ADDRESS,
@@ -287,7 +287,7 @@ class TypedTransactionTest {
                 EMPTY_DATA,
                 Rskip546TestSupport.EMPTY_ACCESS_LIST);
 
-        assertEquals(Coin.valueOf(10), tx.getGasPrice());
+        assertEquals(Coin.valueOf(100), tx.getGasPrice());
         assertEquals(Coin.valueOf(10), tx.getMaxPriorityFeePerGas());
         assertEquals(Coin.valueOf(100), tx.getMaxFeePerGas());
     }

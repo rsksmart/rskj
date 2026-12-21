@@ -59,6 +59,7 @@ class WeightedPercentileGasPriceCalculatorTest {
         TransactionReceipt mockReceipt = Mockito.mock(TransactionReceipt.class);
         Transaction mockTransaction = Mockito.mock(Transaction.class);
         when(mockTransaction.getGasPrice()).thenReturn(new Coin(BigInteger.valueOf(100)));
+        when(mockTransaction.effectiveGasPrice(any())).thenReturn(new Coin(BigInteger.valueOf(100)));
         when(mockReceipt.getTransaction()).thenReturn(mockTransaction);
         when(mockReceipt.getGasUsed()).thenReturn(BigInteger.ZERO.toByteArray());
 
@@ -76,6 +77,7 @@ class WeightedPercentileGasPriceCalculatorTest {
         TransactionReceipt mockReceipt = Mockito.mock(TransactionReceipt.class);
         Transaction mockTransaction = Mockito.mock(Transaction.class);
         when(mockTransaction.getGasPrice()).thenReturn(new Coin(BigInteger.valueOf(100)));
+        when(mockTransaction.effectiveGasPrice(any())).thenReturn(new Coin(BigInteger.valueOf(100)));
         when(mockReceipt.getTransaction()).thenReturn(mockTransaction);
         when(mockReceipt.getGasUsed()).thenReturn(BigInteger.valueOf(500).toByteArray());
 
@@ -94,18 +96,21 @@ class WeightedPercentileGasPriceCalculatorTest {
         TransactionReceipt mockReceipt1 = Mockito.mock(TransactionReceipt.class);
         Transaction mockTransaction1 = Mockito.mock(Transaction.class);
         when(mockTransaction1.getGasPrice()).thenReturn(new Coin(BigInteger.valueOf(100)));
+        when(mockTransaction1.effectiveGasPrice(any())).thenReturn(new Coin(BigInteger.valueOf(100)));
         when(mockReceipt1.getTransaction()).thenReturn(mockTransaction1);
         when(mockReceipt1.getGasUsed()).thenReturn(BigInteger.valueOf(100).toByteArray());
 
         TransactionReceipt mockReceipt2 = Mockito.mock(TransactionReceipt.class);
         Transaction mockTransaction2 = Mockito.mock(Transaction.class);
         when(mockTransaction2.getGasPrice()).thenReturn(new Coin(BigInteger.valueOf(300)));
+        when(mockTransaction2.effectiveGasPrice(any())).thenReturn(new Coin(BigInteger.valueOf(300)));
         when(mockReceipt2.getTransaction()).thenReturn(mockTransaction2);
         when(mockReceipt2.getGasUsed()).thenReturn(BigInteger.valueOf(300).toByteArray());
 
         TransactionReceipt mockReceipt3 = Mockito.mock(TransactionReceipt.class);
         Transaction mockTransaction3 = Mockito.mock(Transaction.class);
         when(mockTransaction3.getGasPrice()).thenReturn(new Coin(BigInteger.valueOf(200)));
+        when(mockTransaction3.effectiveGasPrice(any())).thenReturn(new Coin(BigInteger.valueOf(200)));
         when(mockReceipt3.getTransaction()).thenReturn(mockTransaction3);
         when(mockReceipt3.getGasUsed()).thenReturn(BigInteger.valueOf(200).toByteArray());
         weightedPercentileGasPriceCalculator.onBlock(mockBlock, Arrays.asList(mockReceipt1, mockReceipt2, mockReceipt3));
@@ -169,6 +174,7 @@ class WeightedPercentileGasPriceCalculatorTest {
         TransactionReceipt mockReceipt = Mockito.mock(TransactionReceipt.class);
         Transaction mockTransaction = Mockito.mock(Transaction.class);
         when(mockTransaction.getGasPrice()).thenReturn(new Coin(BigInteger.valueOf(850)));
+        when(mockTransaction.effectiveGasPrice(any())).thenReturn(new Coin(BigInteger.valueOf(850)));
         when(mockReceipt.getTransaction()).thenReturn(mockTransaction);
         when(mockReceipt.getGasUsed()).thenReturn(BigInteger.valueOf(1).toByteArray());
         gpc.onBlock(mockBlock, Collections.singletonList(mockReceipt));
@@ -194,6 +200,7 @@ class WeightedPercentileGasPriceCalculatorTest {
             TransactionReceipt mockReceipt = Mockito.mock(TransactionReceipt.class);
             Transaction mockTransaction = Mockito.mock(Transaction.class);
             when(mockTransaction.getGasPrice()).thenReturn(new Coin(BigInteger.valueOf(1 + i)));
+            when(mockTransaction.effectiveGasPrice(any())).thenReturn(new Coin(BigInteger.valueOf(1 + i)));
             when(mockReceipt.getTransaction()).thenReturn(mockTransaction);
             when(mockReceipt.getGasUsed()).thenReturn(BigInteger.valueOf(gasUsed).toByteArray());
             receipts.add(mockReceipt);

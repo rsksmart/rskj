@@ -53,6 +53,7 @@ import static org.hamcrest.Matchers.is;
 import static org.hamcrest.Matchers.nullValue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 class TransactionResultDTOTest {
 
@@ -65,7 +66,7 @@ class TransactionResultDTOTest {
     void remascAddressSerialization() {
         RemascTransaction remascTransaction = new RemascTransaction(TestUtils.generateLong("remascTransaction"));
 
-        TransactionResultDTO dto = new TransactionResultDTO(mock(Block.class), 42, remascTransaction, false, new BlockTxSignatureCache(new ReceivedTxSignatureCache()));
+        TransactionResultDTO dto = new TransactionResultDTO(minedBlock(), 42, remascTransaction, false, new BlockTxSignatureCache(new ReceivedTxSignatureCache()));
         assertThat(dto.getFrom(), is("0x0000000000000000000000000000000000000000"));
         assertThat(dto.getR(), is(nullValue()));
         assertThat(dto.getS(), is(nullValue()));
@@ -81,7 +82,7 @@ class TransactionResultDTOTest {
 
         originalTransaction.sign(new byte[]{});
 
-        TransactionResultDTO dto = new TransactionResultDTO(mock(Block.class), 42, originalTransaction, false, new BlockTxSignatureCache(new ReceivedTxSignatureCache()));
+        TransactionResultDTO dto = new TransactionResultDTO(minedBlock(), 42, originalTransaction, false, new BlockTxSignatureCache(new ReceivedTxSignatureCache()));
 
         Assertions.assertNotNull(dto.getR());
         Assertions.assertNotNull(dto.getS());
@@ -101,7 +102,7 @@ class TransactionResultDTOTest {
         tx.sign(new byte[]{});
 
         byte[] wireV = RLP.decodeList(tx.getEncoded()).get(6).getRLPData();
-        TransactionResultDTO dto = new TransactionResultDTO(mock(Block.class), 42, tx, false, new BlockTxSignatureCache(new ReceivedTxSignatureCache()));
+        TransactionResultDTO dto = new TransactionResultDTO(minedBlock(), 42, tx, false, new BlockTxSignatureCache(new ReceivedTxSignatureCache()));
 
         Assertions.assertEquals(1, wireV.length);
         Assertions.assertEquals(String.format("0x%x", wireV[0] & 0xFF), dto.getV());
@@ -117,7 +118,7 @@ class TransactionResultDTOTest {
 
         originalTransaction.sign(new byte[]{});
 
-        TransactionResultDTO dto = new TransactionResultDTO(mock(Block.class), 42, originalTransaction, false, new BlockTxSignatureCache(new ReceivedTxSignatureCache()));
+        TransactionResultDTO dto = new TransactionResultDTO(minedBlock(), 42, originalTransaction, false, new BlockTxSignatureCache(new ReceivedTxSignatureCache()));
 
         Assertions.assertNotNull(dto.getNonce());
         Assertions.assertEquals("0x0", dto.getNonce());
@@ -132,7 +133,7 @@ class TransactionResultDTOTest {
 
         originalTransaction.sign(new byte[]{});
 
-        TransactionResultDTO dto = new TransactionResultDTO(mock(Block.class), 42, originalTransaction, false, new BlockTxSignatureCache(new ReceivedTxSignatureCache()));
+        TransactionResultDTO dto = new TransactionResultDTO(minedBlock(), 42, originalTransaction, false, new BlockTxSignatureCache(new ReceivedTxSignatureCache()));
 
         Assertions.assertNotNull(dto.getNonce());
         Assertions.assertEquals("0x1", dto.getNonce());
@@ -141,7 +142,7 @@ class TransactionResultDTOTest {
     @Test
     void transactionRemascHasSignatureNullWhenFlagIsFalse() {
         RemascTransaction remascTransaction = new RemascTransaction(TestUtils.generateLong("remascTransaction"));
-        TransactionResultDTO dto = new TransactionResultDTO(mock(Block.class), 42, remascTransaction, false, new BlockTxSignatureCache(new ReceivedTxSignatureCache()));
+        TransactionResultDTO dto = new TransactionResultDTO(minedBlock(), 42, remascTransaction, false, new BlockTxSignatureCache(new ReceivedTxSignatureCache()));
         Assertions.assertNull(dto.getV());
         Assertions.assertNull(dto.getR());
         Assertions.assertNull(dto.getS());
@@ -150,7 +151,7 @@ class TransactionResultDTOTest {
     @Test
     void transactionRemascHasSignatureZeroWhenFlagIsTrue() {
         RemascTransaction remascTransaction = new RemascTransaction(TestUtils.generateLong("remascTransaction"));
-        TransactionResultDTO dto = new TransactionResultDTO(mock(Block.class), 42, remascTransaction, true, new BlockTxSignatureCache(new ReceivedTxSignatureCache()));
+        TransactionResultDTO dto = new TransactionResultDTO(minedBlock(), 42, remascTransaction, true, new BlockTxSignatureCache(new ReceivedTxSignatureCache()));
         Assertions.assertEquals(HEX_ZERO, dto.getV());
         Assertions.assertEquals(HEX_ZERO, dto.getR());
         Assertions.assertEquals(HEX_ZERO, dto.getS());
@@ -165,7 +166,7 @@ class TransactionResultDTOTest {
 
         originalTransaction.sign(new byte[]{});
 
-        TransactionResultDTO dto = new TransactionResultDTO(mock(Block.class), 42, originalTransaction, false, new BlockTxSignatureCache(new ReceivedTxSignatureCache()));
+        TransactionResultDTO dto = new TransactionResultDTO(minedBlock(), 42, originalTransaction, false, new BlockTxSignatureCache(new ReceivedTxSignatureCache()));
 
         Assertions.assertEquals("0x0", dto.getType());
     }
@@ -181,7 +182,7 @@ class TransactionResultDTOTest {
                 Rskip546TestSupport.EMPTY_ACCESS_LIST);
         tx.sign(new byte[]{});
 
-        TransactionResultDTO dto = new TransactionResultDTO(mock(Block.class), 0, tx, false,
+        TransactionResultDTO dto = new TransactionResultDTO(minedBlock(), 0, tx, false,
                 new BlockTxSignatureCache(new ReceivedTxSignatureCache()));
 
         Assertions.assertEquals("0x1", dto.getType());
@@ -216,7 +217,7 @@ class TransactionResultDTOTest {
                 Rskip546TestSupport.EMPTY_ACCESS_LIST);
         tx.sign(new byte[]{});
 
-        TransactionResultDTO dto = new TransactionResultDTO(mock(Block.class), 0, tx, false,
+        TransactionResultDTO dto = new TransactionResultDTO(minedBlock(), 0, tx, false,
                 new BlockTxSignatureCache(new ReceivedTxSignatureCache()));
 
         Assertions.assertEquals("0x2", dto.getType());
@@ -252,7 +253,7 @@ class TransactionResultDTOTest {
                 List.of(auth1, auth2, auth3));
         tx.sign(new byte[]{});
 
-        TransactionResultDTO dto = new TransactionResultDTO(mock(Block.class), 0, tx, false,
+        TransactionResultDTO dto = new TransactionResultDTO(minedBlock(), 0, tx, false,
                 new BlockTxSignatureCache(new ReceivedTxSignatureCache()));
 
         Assertions.assertEquals("0x4", dto.getType());
@@ -343,7 +344,7 @@ class TransactionResultDTOTest {
                 accessList);
         tx.sign(new byte[]{});
 
-        TransactionResultDTO dto = new TransactionResultDTO(mock(Block.class), 0, tx, false,
+        TransactionResultDTO dto = new TransactionResultDTO(minedBlock(), 0, tx, false,
                 new BlockTxSignatureCache(new ReceivedTxSignatureCache()));
 
         Assertions.assertEquals(1, dto.getAccessList().size());
@@ -372,7 +373,7 @@ class TransactionResultDTOTest {
                 accessList);
         tx.sign(new byte[]{});
 
-        TransactionResultDTO dto = new TransactionResultDTO(mock(Block.class), 0, tx, false,
+        TransactionResultDTO dto = new TransactionResultDTO(minedBlock(), 0, tx, false,
                 new BlockTxSignatureCache(new ReceivedTxSignatureCache()));
 
         Assertions.assertEquals("0x4", dto.getType());
@@ -397,7 +398,7 @@ class TransactionResultDTOTest {
         Transaction tx = Mockito.spy(signed);
         Mockito.doReturn(new byte[]{(byte) 0xff, 0x01}).when(tx).getAccessListBytes();
 
-        TransactionResultDTO dto = new TransactionResultDTO(mock(Block.class), 0, tx, false,
+        TransactionResultDTO dto = new TransactionResultDTO(minedBlock(), 0, tx, false,
                 new BlockTxSignatureCache(new ReceivedTxSignatureCache()));
 
         Assertions.assertNotNull(dto.getAccessList());
@@ -464,6 +465,7 @@ class TransactionResultDTOTest {
         Mockito.when(tx.getNonce()).thenReturn(new byte[]{0x01});
         Mockito.when(tx.getGasLimit()).thenReturn(BigInteger.valueOf(21_000).toByteArray());
         Mockito.when(tx.getGasPrice()).thenReturn(Coin.valueOf(10));
+        Mockito.when(tx.effectiveGasPrice(Mockito.any())).thenReturn(Coin.valueOf(10));
         Mockito.when(tx.getReceiveAddress())
                 .thenReturn(new RskAddress("0x095e7baea6a6c7c4c2dfeb977efac326af552d87"));
         Mockito.when(tx.getValue()).thenReturn(Coin.ZERO);
@@ -476,7 +478,7 @@ class TransactionResultDTOTest {
         Mockito.when(tx.getChainId()).thenReturn((byte) 33);
         Mockito.when(tx.getAccessListBytes()).thenReturn(null);
 
-        TransactionResultDTO dto = new TransactionResultDTO(mock(Block.class), 0, tx, false,
+        TransactionResultDTO dto = new TransactionResultDTO(minedBlock(), 0, tx, false,
                 new BlockTxSignatureCache(new ReceivedTxSignatureCache()));
 
         Assertions.assertNotNull(dto.getAccessList());
@@ -494,6 +496,7 @@ class TransactionResultDTOTest {
         Mockito.when(tx.getNonce()).thenReturn(new byte[]{0x01});
         Mockito.when(tx.getGasLimit()).thenReturn(BigInteger.valueOf(21_000).toByteArray());
         Mockito.when(tx.getGasPrice()).thenReturn(Coin.valueOf(10));
+        Mockito.when(tx.effectiveGasPrice(Mockito.any())).thenReturn(Coin.valueOf(10));
         Mockito.when(tx.getReceiveAddress())
                 .thenReturn(new RskAddress("0x095e7baea6a6c7c4c2dfeb977efac326af552d87"));
         Mockito.when(tx.getValue()).thenReturn(Coin.ZERO);
@@ -508,10 +511,17 @@ class TransactionResultDTOTest {
         Mockito.when(tx.getMaxPriorityFeePerGas()).thenReturn(null);
         Mockito.when(tx.getMaxFeePerGas()).thenReturn(null);
 
-        TransactionResultDTO dto = new TransactionResultDTO(mock(Block.class), 0, tx, false,
+        TransactionResultDTO dto = new TransactionResultDTO(minedBlock(), 0, tx, false,
                 new BlockTxSignatureCache(new ReceivedTxSignatureCache()));
 
         Assertions.assertNull(dto.getMaxFeePerGas());
         Assertions.assertNull(dto.getMaxPriorityFeePerGas());
+    }
+
+    /** A mined block, as the DTO sees one: it resolves a transaction's price against its own minimum gas price. */
+    private static Block minedBlock() {
+        Block block = mock(Block.class);
+        when(block.getMinimumGasPrice()).thenReturn(Coin.ZERO);
+        return block;
     }
 }

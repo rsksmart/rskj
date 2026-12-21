@@ -2295,7 +2295,8 @@ public class RskContext implements NodeContext, NodeBootstrapper {
             Ethereum rsk = getRsk();
             SyncProcessor syncProcessor = getSyncProcessor();
             EthSubscriptionNotificationEmitter emitter = new EthSubscriptionNotificationEmitter(
-                    new BlockHeaderNotificationEmitter(rsk, jsonRpcSerializer),
+                    new BlockHeaderNotificationEmitter(rsk, jsonRpcSerializer,
+                            rskSystemProperties.getActivationConfig()),
                     new LogsNotificationEmitter(
                             rsk,
                             jsonRpcSerializer,

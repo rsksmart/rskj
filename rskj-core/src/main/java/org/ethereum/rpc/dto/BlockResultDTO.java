@@ -43,6 +43,9 @@ import java.util.stream.IntStream;
 import static org.ethereum.crypto.HashUtil.EMPTY_TRIE_HASH;
 
 public class BlockResultDTO {
+
+    private static final String ZERO_BASE_FEE_PER_GAS = "0x0";
+
     private final String number; // QUANTITY - the block number. null when its pending block.
     private final String hash; // DATA, 32 Bytes - hash of the block. null when its pending block.
     private final String parentHash; // DATA, 32 Bytes - hash of the parent block.
@@ -72,8 +75,6 @@ public class BlockResultDTO {
     private final String cumulativeDifficulty;
     private final short[] rskPteEdges;
     private final String baseEvent;
-    // RSKIP-546/EIP-1559: RSK has no dynamic base fee.
-    private static final String BASE_FEE_PER_GAS_AFTER_RSKIP546 = "0x0";
     @JsonInclude(JsonInclude.Include.NON_NULL)
     private final String baseFeePerGas;
 
@@ -141,7 +142,7 @@ public class BlockResultDTO {
 
         this.rskPteEdges = copyOfArrayOrNull(rskPteEdges);
         this.baseEvent = baseEvent != null && baseEvent.length > 0 ? HexUtils.toUnformattedJsonHex(baseEvent) : null;
-        this.baseFeePerGas = isRskip546Active ? BASE_FEE_PER_GAS_AFTER_RSKIP546 : null;
+        this.baseFeePerGas = !isRskip546Active ? null : (this.minimumGasPrice != null ? this.minimumGasPrice : ZERO_BASE_FEE_PER_GAS);
     }
 
     public static BlockResultDTO fromBlock(Block b, boolean fullTx, BlockStore blockStore, boolean skipRemasc, boolean zeroSignatureIfRemasc, SignatureCache signatureCache) {

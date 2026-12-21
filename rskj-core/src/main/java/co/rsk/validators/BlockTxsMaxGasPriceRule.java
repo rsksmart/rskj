@@ -52,7 +52,7 @@ public class BlockTxsMaxGasPriceRule implements BlockValidationRule {
         List<Transaction> txs = block.getTransactionsList();
         for (Transaction tx : txs) {
             if (TxGasPriceCap.FOR_BLOCK.isSurpassed(tx, minGasPrice)) {
-                logger.warn("Tx gas price={} is above the cap. Block={}, Tx={}", tx.getGasPrice(), block.getHash(), tx.getHash());
+                logger.warn("Tx gas price={} is above the cap. Block={}, Tx={}", tx.effectiveGasPrice(block.getMinimumGasPrice()), block.getHash(), tx.getHash());
                 return false;
             }
         }

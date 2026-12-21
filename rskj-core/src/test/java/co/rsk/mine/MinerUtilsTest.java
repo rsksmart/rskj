@@ -73,7 +73,9 @@ class MinerUtilsTest {
         Mockito.when(tx1.getNonce()).thenReturn(ByteUtil.cloneBytes(BigInteger.ZERO.toByteArray()));
         Mockito.when(tx2.getNonce()).thenReturn(ByteUtil.cloneBytes(BigInteger.TEN.toByteArray()));
         Mockito.when(tx1.getGasPrice()).thenReturn(Coin.valueOf(1));
+        Mockito.when(tx1.effectiveGasPrice(Mockito.any())).thenReturn(Coin.valueOf(1));
         Mockito.when(tx2.getGasPrice()).thenReturn(Coin.valueOf(1));
+        Mockito.when(tx2.effectiveGasPrice(Mockito.any())).thenReturn(Coin.valueOf(1));
         Mockito.when(tx1.getSender(any(SignatureCache.class))).thenReturn(new RskAddress(addressBytes));
         Mockito.when(tx2.getSender(any(SignatureCache.class))).thenReturn(new RskAddress(addressBytes));
 
@@ -84,7 +86,7 @@ class MinerUtilsTest {
 
         Mockito.when(transactionPool.getPendingTransactions()).thenReturn(txs);
 
-        List<Transaction> res = minerUtils.getAllTransactions(transactionPool, new BlockTxSignatureCache(new ReceivedTxSignatureCache()));
+        List<Transaction> res = minerUtils.getAllTransactions(transactionPool, Coin.ZERO, new BlockTxSignatureCache(new ReceivedTxSignatureCache()));
 
         Assertions.assertEquals(2, res.size());
     }
@@ -349,18 +351,22 @@ class MinerUtilsTest {
         Mockito.when(tx0.getSender(any(SignatureCache.class))).thenReturn(new RskAddress(addressBytes));
         Mockito.when(tx0.getNonce()).thenReturn(ByteUtil.cloneBytes(nonce0));
         Mockito.when(tx0.getGasPrice()).thenReturn(Coin.valueOf(10));
+        Mockito.when(tx0.effectiveGasPrice(Mockito.any())).thenReturn(Coin.valueOf(10));
 
         Mockito.when(tx1.getSender(any(SignatureCache.class))).thenReturn(new RskAddress(addressBytes));
         Mockito.when(tx1.getNonce()).thenReturn(ByteUtil.cloneBytes(nonce0));
         Mockito.when(tx1.getGasPrice()).thenReturn(Coin.valueOf(1));
+        Mockito.when(tx1.effectiveGasPrice(Mockito.any())).thenReturn(Coin.valueOf(1));
 
         Mockito.when(tx2.getSender(any(SignatureCache.class))).thenReturn(new RskAddress(addressBytes));
         Mockito.when(tx2.getNonce()).thenReturn(ByteUtil.cloneBytes(nonce1));
         Mockito.when(tx2.getGasPrice()).thenReturn(Coin.valueOf(10));
+        Mockito.when(tx2.effectiveGasPrice(Mockito.any())).thenReturn(Coin.valueOf(10));
 
         Mockito.when(tx3.getSender(any(SignatureCache.class))).thenReturn(new RskAddress(addressBytes));
         Mockito.when(tx3.getNonce()).thenReturn(ByteUtil.cloneBytes(nonce2));
         Mockito.when(tx3.getGasPrice()).thenReturn(Coin.valueOf(100));
+        Mockito.when(tx3.effectiveGasPrice(Mockito.any())).thenReturn(Coin.valueOf(100));
 
         List<Transaction> txs = new LinkedList<>();
 
@@ -370,7 +376,7 @@ class MinerUtilsTest {
 
         Mockito.when(transactionPool.getPendingTransactions()).thenReturn(txs);
 
-        List<Transaction> res = minerUtils.getAllTransactions(transactionPool, signatureCache);
+        List<Transaction> res = minerUtils.getAllTransactions(transactionPool, Coin.ZERO, signatureCache);
 
         Assertions.assertEquals(2, res.size());
         Assertions.assertEquals(res.get(0).getGasPrice(), Coin.valueOf(10));
@@ -384,7 +390,7 @@ class MinerUtilsTest {
 
         Mockito.when(transactionPool.getPendingTransactions()).thenReturn(txs);
 
-        res = minerUtils.getAllTransactions(transactionPool, signatureCache);
+        res = minerUtils.getAllTransactions(transactionPool, Coin.ZERO, signatureCache);
 
         Assertions.assertEquals(3, res.size());
         Assertions.assertEquals(res.get(0).getNonce(), tx1.getNonce());
@@ -403,14 +409,17 @@ class MinerUtilsTest {
         Mockito.when(tx4.getSender(any(SignatureCache.class))).thenReturn(new RskAddress(addressBytes2));
         Mockito.when(tx4.getNonce()).thenReturn(ByteUtil.cloneBytes(nonce0));
         Mockito.when(tx4.getGasPrice()).thenReturn(Coin.valueOf(50));
+        Mockito.when(tx4.effectiveGasPrice(Mockito.any())).thenReturn(Coin.valueOf(50));
 
         Mockito.when(tx5.getSender(any(SignatureCache.class))).thenReturn(new RskAddress(addressBytes2));
         Mockito.when(tx5.getNonce()).thenReturn(ByteUtil.cloneBytes(nonce1));
         Mockito.when(tx5.getGasPrice()).thenReturn(Coin.valueOf(1000));
+        Mockito.when(tx5.effectiveGasPrice(Mockito.any())).thenReturn(Coin.valueOf(1000));
 
         Mockito.when(tx6.getSender(any(SignatureCache.class))).thenReturn(new RskAddress(addressBytes2));
         Mockito.when(tx6.getNonce()).thenReturn(ByteUtil.cloneBytes(nonce2));
         Mockito.when(tx6.getGasPrice()).thenReturn(Coin.valueOf(1));
+        Mockito.when(tx6.effectiveGasPrice(Mockito.any())).thenReturn(Coin.valueOf(1));
 
         // Test another sender.
         txs.add(tx6);
@@ -419,7 +428,7 @@ class MinerUtilsTest {
 
         Mockito.when(transactionPool.getPendingTransactions()).thenReturn(txs);
 
-        res = minerUtils.getAllTransactions(transactionPool, signatureCache);
+        res = minerUtils.getAllTransactions(transactionPool, Coin.ZERO, signatureCache);
 
         Assertions.assertEquals(6, res.size());
         Assertions.assertEquals(res.get(0).getGasPrice(), Coin.valueOf(50));
@@ -437,14 +446,17 @@ class MinerUtilsTest {
         Mockito.when(tx7.getSender(any(SignatureCache.class))).thenReturn(new RskAddress(addressBytes3));
         Mockito.when(tx7.getNonce()).thenReturn(ByteUtil.cloneBytes(nonce0));
         Mockito.when(tx7.getGasPrice()).thenReturn(Coin.valueOf(500));
+        Mockito.when(tx7.effectiveGasPrice(Mockito.any())).thenReturn(Coin.valueOf(500));
 
         Mockito.when(tx8.getSender(any(SignatureCache.class))).thenReturn(new RskAddress(addressBytes3));
         Mockito.when(tx8.getNonce()).thenReturn(ByteUtil.cloneBytes(nonce1));
         Mockito.when(tx8.getGasPrice()).thenReturn(Coin.valueOf(500));
+        Mockito.when(tx8.effectiveGasPrice(Mockito.any())).thenReturn(Coin.valueOf(500));
 
         Mockito.when(tx9.getSender(any(SignatureCache.class))).thenReturn(new RskAddress(addressBytes3));
         Mockito.when(tx9.getNonce()).thenReturn(ByteUtil.cloneBytes(nonce2));
         Mockito.when(tx9.getGasPrice()).thenReturn(Coin.valueOf(2000));
+        Mockito.when(tx9.effectiveGasPrice(Mockito.any())).thenReturn(Coin.valueOf(2000));
 
         txs.add(tx7);
         txs.add(tx8);
@@ -452,7 +464,7 @@ class MinerUtilsTest {
 
         Mockito.when(transactionPool.getPendingTransactions()).thenReturn(txs);
 
-        res = minerUtils.getAllTransactions(transactionPool, signatureCache);
+        res = minerUtils.getAllTransactions(transactionPool, Coin.ZERO, signatureCache);
 
         Assertions.assertEquals(9, res.size());
         Assertions.assertEquals(res.get(0).getGasPrice(), Coin.valueOf(500));
@@ -478,6 +490,7 @@ class MinerUtilsTest {
         Mockito.when(validTx.getHash()).thenReturn(new Keccak256(new byte[32]));
         Mockito.when(validTx.getNonce()).thenReturn(new byte[]{0x01});
         Mockito.when(validTx.getGasPrice()).thenReturn(Coin.valueOf(1));
+        Mockito.when(validTx.effectiveGasPrice(Mockito.any())).thenReturn(Coin.valueOf(1));
         Mockito.when(validTx.getSender(any(SignatureCache.class))).thenReturn(new RskAddress(addressBytes));
 
         byte[] nonCanonicalHash = new byte[32];
@@ -485,6 +498,7 @@ class MinerUtilsTest {
         Mockito.when(nonCanonicalTx.getHash()).thenReturn(new Keccak256(nonCanonicalHash));
         Mockito.when(nonCanonicalTx.getNonce()).thenReturn(new byte[9]);
         Mockito.when(nonCanonicalTx.getGasPrice()).thenReturn(Coin.valueOf(1));
+        Mockito.when(nonCanonicalTx.effectiveGasPrice(Mockito.any())).thenReturn(Coin.valueOf(1));
         Mockito.when(nonCanonicalTx.getSender(any(SignatureCache.class))).thenReturn(new RskAddress(addressBytes));
 
         List<Transaction> txs = new LinkedList<>();
@@ -494,7 +508,7 @@ class MinerUtilsTest {
         Mockito.when(transactionPool.getPendingTransactions()).thenReturn(txs);
 
         List<Transaction> txsToRemove = new ArrayList<>();
-        List<Transaction> res = minerUtils.getAllTransactions(transactionPool, signatureCache, txsToRemove);
+        List<Transaction> res = minerUtils.getAllTransactions(transactionPool, Coin.ZERO, signatureCache, txsToRemove);
 
         Assertions.assertEquals(1, res.size());
         Assertions.assertEquals(validTx, res.get(0));
@@ -514,6 +528,7 @@ class MinerUtilsTest {
         Mockito.when(tx1.getHash()).thenReturn(new Keccak256(new byte[32]));
         Mockito.when(tx1.getNonce()).thenReturn(new byte[]{0x01});
         Mockito.when(tx1.getGasPrice()).thenReturn(Coin.valueOf(1));
+        Mockito.when(tx1.effectiveGasPrice(Mockito.any())).thenReturn(Coin.valueOf(1));
         Mockito.when(tx1.getSender(any(SignatureCache.class))).thenReturn(new RskAddress(addressBytes));
 
         byte[] hash2 = new byte[32];
@@ -521,6 +536,7 @@ class MinerUtilsTest {
         Mockito.when(tx2.getHash()).thenReturn(new Keccak256(hash2));
         Mockito.when(tx2.getNonce()).thenReturn(new byte[]{0x02});
         Mockito.when(tx2.getGasPrice()).thenReturn(Coin.valueOf(1));
+        Mockito.when(tx2.effectiveGasPrice(Mockito.any())).thenReturn(Coin.valueOf(1));
         Mockito.when(tx2.getSender(any(SignatureCache.class))).thenReturn(new RskAddress(addressBytes));
 
         List<Transaction> txs = new LinkedList<>();
@@ -530,7 +546,7 @@ class MinerUtilsTest {
         Mockito.when(transactionPool.getPendingTransactions()).thenReturn(txs);
 
         List<Transaction> txsToRemove = new ArrayList<>();
-        List<Transaction> res = minerUtils.getAllTransactions(transactionPool, signatureCache, txsToRemove);
+        List<Transaction> res = minerUtils.getAllTransactions(transactionPool, Coin.ZERO, signatureCache, txsToRemove);
 
         Assertions.assertEquals(2, res.size());
         Assertions.assertTrue(txsToRemove.isEmpty());

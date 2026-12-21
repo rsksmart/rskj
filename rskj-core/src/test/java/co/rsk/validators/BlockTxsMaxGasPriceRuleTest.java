@@ -18,6 +18,7 @@
 
 package co.rsk.validators;
 
+import static org.mockito.ArgumentMatchers.any;
 import co.rsk.core.Coin;
 import com.google.common.collect.ImmutableList;
 import org.ethereum.config.blockchain.upgrades.ActivationConfig;
@@ -68,11 +69,11 @@ class BlockTxsMaxGasPriceRuleTest {
 
         Transaction txLessGasPriceThanCap = Mockito.mock(Transaction.class);
         // lenient to avoid "unnecessary Mockito stubbing", if ever called
-        lenient().when(txLessGasPriceThanCap.getGasPrice()).thenReturn(Coin.valueOf(GAS_PRICE_CAP - 1));
+        lenient().when(txLessGasPriceThanCap.effectiveGasPrice(any())).thenReturn(Coin.valueOf(GAS_PRICE_CAP - 1));
 
         Transaction txMoreGasPriceThanCap = Mockito.mock(Transaction.class);
         // lenient to avoid "unnecessary Mockito stubbing", if ever called
-        lenient().when(txMoreGasPriceThanCap.getGasPrice()).thenReturn(Coin.valueOf(GAS_PRICE_CAP + 1_000_000_000_000L));
+        lenient().when(txMoreGasPriceThanCap.effectiveGasPrice(any())).thenReturn(Coin.valueOf(GAS_PRICE_CAP + 1_000_000_000_000L));
 
         // lenient to avoid "unnecessary Mockito stubbing", if ever called
         lenient().when(block.getTransactionsList()).thenReturn(ImmutableList.of(txLessGasPriceThanCap, txMoreGasPriceThanCap));
@@ -86,14 +87,14 @@ class BlockTxsMaxGasPriceRuleTest {
 
         Transaction txLessGasPriceThanCap = Mockito.mock(Transaction.class);
         // lenient to avoid "unnecessary Mockito stubbing", if ever called
-        when(txLessGasPriceThanCap.getGasPrice()).thenReturn(Coin.valueOf(GAS_PRICE_CAP - 1));
+        when(txLessGasPriceThanCap.effectiveGasPrice(any())).thenReturn(Coin.valueOf(GAS_PRICE_CAP - 1));
         when(block.getTransactionsList()).thenReturn(ImmutableList.of(txLessGasPriceThanCap));
 
         Assertions.assertTrue(validator.isValid(block)); // valid up until here, no tx surpassing cap
 
         Transaction txMoreGasPriceThanCap = Mockito.mock(Transaction.class);
         // lenient to avoid "unnecessary Mockito stubbing", if ever called
-        when(txMoreGasPriceThanCap.getGasPrice()).thenReturn(Coin.valueOf(GAS_PRICE_CAP + 1_000_000_000_000L));
+        when(txMoreGasPriceThanCap.effectiveGasPrice(any())).thenReturn(Coin.valueOf(GAS_PRICE_CAP + 1_000_000_000_000L));
         when(block.getTransactionsList()).thenReturn(ImmutableList.of(txLessGasPriceThanCap, txMoreGasPriceThanCap));
 
         Assertions.assertFalse(validator.isValid(block)); // now invalid up due to txMoreGasPriceThanCap

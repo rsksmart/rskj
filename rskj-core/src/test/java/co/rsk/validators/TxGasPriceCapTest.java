@@ -18,6 +18,7 @@
 
 package co.rsk.validators;
 
+import static org.mockito.ArgumentMatchers.any;
 import co.rsk.core.Coin;
 import co.rsk.remasc.RemascTransaction;
 import org.ethereum.core.Transaction;
@@ -38,6 +39,7 @@ class TxGasPriceCapTest {
         for (TxGasPriceCap cap : TxGasPriceCap.values()) {
             Transaction tx = mock(Transaction.class);
             when(tx.getGasPrice()).thenReturn(Coin.valueOf(txGasPrice));
+            when(tx.effectiveGasPrice(any())).thenReturn(Coin.valueOf(txGasPrice));
             Assertions.assertFalse(cap.isSurpassed(tx, minGasPrice), cap + " should have not been surpassed");
         }
     }
@@ -51,6 +53,7 @@ class TxGasPriceCapTest {
         for (TxGasPriceCap cap : TxGasPriceCap.values()) {
             RemascTransaction tx = mock(RemascTransaction.class);
             when(tx.getGasPrice()).thenReturn(Coin.valueOf(txGasPrice));
+            when(tx.effectiveGasPrice(any())).thenReturn(Coin.valueOf(txGasPrice));
             Assertions.assertFalse(cap.isSurpassed(tx, minGasPrice), cap + " should have not been surpassed");
         }
     }
@@ -64,6 +67,7 @@ class TxGasPriceCapTest {
             Transaction tx = mock(Transaction.class);
             long capPrice = minGasPrice.multiply(cap.timesMinGasPrice).asBigInteger().longValue();
             when(tx.getGasPrice()).thenReturn(Coin.valueOf(capPrice - 1));
+            when(tx.effectiveGasPrice(any())).thenReturn(Coin.valueOf(capPrice - 1));
             Assertions.assertFalse(cap.isSurpassed(tx, minGasPrice), cap + " should have not been surpassed");
         }
     }
@@ -77,6 +81,7 @@ class TxGasPriceCapTest {
             Transaction tx = mock(Transaction.class);
             long capPrice = minGasPrice.multiply(cap.timesMinGasPrice).asBigInteger().longValue();
             when(tx.getGasPrice()).thenReturn(Coin.valueOf(capPrice));
+            when(tx.effectiveGasPrice(any())).thenReturn(Coin.valueOf(capPrice));
             Assertions.assertFalse(cap.isSurpassed(tx, minGasPrice), cap + " should have not been surpassed");
         }
     }
@@ -90,6 +95,7 @@ class TxGasPriceCapTest {
             Transaction tx = mock(Transaction.class);
             long capPrice = minGasPrice.multiply(cap.timesMinGasPrice).asBigInteger().longValue();
             when(tx.getGasPrice()).thenReturn(Coin.valueOf(capPrice + 1));
+            when(tx.effectiveGasPrice(any())).thenReturn(Coin.valueOf(capPrice + 1));
             Assertions.assertTrue(cap.isSurpassed(tx, minGasPrice), cap + " should have been surpassed");
         }
     }

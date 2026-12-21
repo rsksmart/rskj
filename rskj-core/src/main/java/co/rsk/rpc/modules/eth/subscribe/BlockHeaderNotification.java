@@ -18,14 +18,23 @@
 
 package co.rsk.rpc.modules.eth.subscribe;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
+import org.ethereum.config.blockchain.upgrades.ActivationConfig;
+import org.ethereum.config.blockchain.upgrades.ConsensusRule;
 import org.ethereum.core.Block;
 
+import co.rsk.core.Coin;
 import co.rsk.util.HexUtils;
 
+import javax.annotation.Nullable;
 /**
  * The block header DTO for JSON serialization purposes.
  */
 public class BlockHeaderNotification implements EthSubscriptionNotificationDTO {
+
+    //Defensive: only a decoded header can omit the minimum gas price. A built one defaults to zero.
+    private static final String ZERO_BASE_FEE_PER_GAS = "0x0";
+
     private final String difficulty;
     private final String extraData;
     private final String gasLimit;
@@ -41,8 +50,11 @@ public class BlockHeaderNotification implements EthSubscriptionNotificationDTO {
     private final String transactionsRoot;
     private final String hash;
     private final String baseEvent;
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private final String baseFeePerGas;
 
-    public BlockHeaderNotification(Block block) {
+
+    public BlockHeaderNotification(Block block, @Nullable ActivationConfig activationConfig) {
         difficulty = HexUtils.toQuantityJsonHex(block.getDifficulty().getBytes());
         extraData = HexUtils.toUnformattedJsonHex(block.getExtraData());
         gasLimit = HexUtils.toQuantityJsonHex(block.getGasLimit());
@@ -58,6 +70,15 @@ public class BlockHeaderNotification implements EthSubscriptionNotificationDTO {
         transactionsRoot = HexUtils.toJsonHex(block.getTxTrieRoot());
         hash = block.getHashJsonString();
         baseEvent = HexUtils.toJsonHex(block.getHeader().getBaseEvent());
+        baseFeePerGas = isRskip546Active(block, activationConfig) ? baseFeePerGasOf(block.getMinimumGasPrice()) : null;
+    }
+
+    private static boolean isRskip546Active(Block block, @Nullable ActivationConfig activationConfig) {
+        return activationConfig != null && activationConfig.isActive(ConsensusRule.RSKIP546, block.getNumber());
+    }
+
+    private static String baseFeePerGasOf(Coin minimumGasPrice) {
+        return minimumGasPrice == null ? ZERO_BASE_FEE_PER_GAS : HexUtils.toQuantityJsonHex(minimumGasPrice.getBytes());
     }
 
     public String getDifficulty() {
@@ -118,5 +139,9 @@ public class BlockHeaderNotification implements EthSubscriptionNotificationDTO {
 
     public String getBaseEvent() {
         return baseEvent;
+    }
+
+    public String getBaseFeePerGas() {
+        return baseFeePerGas;
     }
 }

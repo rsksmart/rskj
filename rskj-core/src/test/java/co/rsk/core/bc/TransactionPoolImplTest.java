@@ -26,6 +26,7 @@ import co.rsk.db.RepositoryLocator;
 import co.rsk.net.handler.quota.TxQuotaChecker;
 import co.rsk.remasc.RemascTransaction;
 import co.rsk.test.builders.BlockBuilder;
+import co.rsk.test.builders.TransactionBuilder;
 import org.ethereum.TestUtils;
 import org.ethereum.config.Constants;
 import org.ethereum.core.Account;
@@ -37,6 +38,7 @@ import org.ethereum.core.Repository;
 import org.ethereum.core.Transaction;
 import org.ethereum.core.TransactionPoolAddResult;
 import org.ethereum.core.TransactionTypePrefix;
+import org.ethereum.core.transaction.TransactionType;
 import org.ethereum.core.genesis.GenesisLoader;
 import org.ethereum.listener.GasPriceTracker;
 import org.ethereum.util.RskTestContext;
@@ -865,6 +867,36 @@ class TransactionPoolImplTest {
 
         Assertions.assertEquals(1, transactionPool.getPendingTransactions().size());
         Assertions.assertTrue(transactionPool.getQueuedTransactions().isEmpty());
+    }
+
+    @Test
+    void pendingCostOfFeeCappedTxsAccumulatesAtTheMaxFeePerGasCeiling() {
+        createTestAccounts(2, Coin.valueOf(1_000_000));
+
+        Transaction tx1 = feeCappedTx(0);
+        Transaction tx2 = feeCappedTx(1);
+
+        Assertions.assertTrue(transactionPool.addTransaction(tx1).transactionsWereAdded(),
+                "one transaction at the ceiling fits in the balance");
+
+        TransactionPoolAddResult result = transactionPool.addTransaction(tx2);
+
+        Assertions.assertFalse(result.transactionsWereAdded());
+        Assertions.assertEquals("insufficient funds to pay for pending and new transactions", result.getErrorMessage());
+        Assertions.assertEquals(1, transactionPool.getPendingTransactions().size());
+    }
+
+    private static Transaction feeCappedTx(int nonce) {
+        return new TransactionBuilder()
+                .sender(createAccount(1))
+                .receiver(createAccount(2))
+                .nonce(nonce)
+                .value(BigInteger.ZERO)
+                .gasLimit(BigInteger.valueOf(21000))
+                .transactionType(TransactionType.TYPE_2.getByteCode())
+                .maxPriorityFeePerGas(BigInteger.ONE)
+                .maxFeePerGas(BigInteger.valueOf(30))
+                .build();
     }
 
     @Test

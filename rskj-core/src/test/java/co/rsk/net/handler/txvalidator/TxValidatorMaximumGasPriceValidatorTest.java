@@ -18,6 +18,7 @@
 
 package co.rsk.net.handler.txvalidator;
 
+import static org.mockito.ArgumentMatchers.any;
 import co.rsk.core.Coin;
 import co.rsk.validators.TxGasPriceCap;
 import org.ethereum.config.blockchain.upgrades.ActivationConfig;
@@ -66,12 +67,12 @@ class TxValidatorMaximumGasPriceValidatorTest {
 
         Transaction txLessGasPriceThanCap = Mockito.mock(Transaction.class);
         // lenient to avoid "unnecessary Mockito stubbing", if ever called
-        lenient().when(txLessGasPriceThanCap.getGasPrice()).thenReturn(Coin.valueOf(GAS_PRICE_CAP - 1));
+        lenient().when(txLessGasPriceThanCap.effectiveGasPrice(any())).thenReturn(Coin.valueOf(GAS_PRICE_CAP - 1));
         Assertions.assertTrue(validator.validate(txLessGasPriceThanCap, null, null, MIN_GAS_PRICE, BEST_BLOCK_NUMBER, false).transactionIsValid());
 
         Transaction txMoreGasPriceThanCap = Mockito.mock(Transaction.class);
         // lenient to avoid "unnecessary Mockito stubbing", if ever called
-        lenient().when(txMoreGasPriceThanCap.getGasPrice()).thenReturn(Coin.valueOf(GAS_PRICE_CAP + 1_000_000_000_000L));
+        lenient().when(txMoreGasPriceThanCap.effectiveGasPrice(any())).thenReturn(Coin.valueOf(GAS_PRICE_CAP + 1_000_000_000_000L));
         Assertions.assertTrue(validator.validate(txMoreGasPriceThanCap, null, null, MIN_GAS_PRICE, BEST_BLOCK_NUMBER, false).transactionIsValid());
     }
 
@@ -80,11 +81,11 @@ class TxValidatorMaximumGasPriceValidatorTest {
         when(activationConfig.isActive(ConsensusRule.RSKIP252, BEST_BLOCK_NUMBER)).thenReturn(true);
 
         Transaction txLessGasPriceThanCap = Mockito.mock(Transaction.class);
-        when(txLessGasPriceThanCap.getGasPrice()).thenReturn(Coin.valueOf(GAS_PRICE_CAP - 1));
+        when(txLessGasPriceThanCap.effectiveGasPrice(any())).thenReturn(Coin.valueOf(GAS_PRICE_CAP - 1));
         Assertions.assertTrue(validator.validate(txLessGasPriceThanCap, null, null, MIN_GAS_PRICE, BEST_BLOCK_NUMBER, false).transactionIsValid());
 
         Transaction txMoreGasPriceThanCap = Mockito.mock(Transaction.class);
-        when(txMoreGasPriceThanCap.getGasPrice()).thenReturn(Coin.valueOf(GAS_PRICE_CAP + 1));
+        when(txMoreGasPriceThanCap.effectiveGasPrice(any())).thenReturn(Coin.valueOf(GAS_PRICE_CAP + 1));
         Assertions.assertFalse(validator.validate(txMoreGasPriceThanCap, null, null, MIN_GAS_PRICE, BEST_BLOCK_NUMBER, false).transactionIsValid());
     }
 

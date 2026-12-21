@@ -26,9 +26,7 @@ import org.ethereum.core.Transaction;
 import javax.annotation.Nullable;
 import java.math.BigInteger;
 
-/**
- * Checks if an account can pay the transaction execution cost
- */
+// Checks if an account can pay the most the transaction can cost in gas: gasLimit * gasPrice, or gasLimit * maxFeePerGas for Type 2 and Type 4. The value is not included.
 public class TxValidatorAccountBalanceValidator implements TxValidatorStep {
 
     @Override

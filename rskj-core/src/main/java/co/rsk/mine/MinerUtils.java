@@ -144,13 +144,13 @@ public class MinerUtils {
         }
     }
 
-    public List<org.ethereum.core.Transaction> getAllTransactions(TransactionPool transactionPool, SignatureCache signatureCache) {
-        return getAllTransactions(transactionPool, signatureCache, null);
+    public List<org.ethereum.core.Transaction> getAllTransactions(TransactionPool transactionPool, Coin baseFee, SignatureCache signatureCache) {
+        return getAllTransactions(transactionPool, baseFee, signatureCache, null);
     }
 
-    public List<org.ethereum.core.Transaction> getAllTransactions(TransactionPool transactionPool, SignatureCache signatureCache, List<Transaction> txsToRemove) {
+    public List<org.ethereum.core.Transaction> getAllTransactions(TransactionPool transactionPool, Coin baseFee, SignatureCache signatureCache, List<Transaction> txsToRemove) {
         List<Transaction> txs = new ArrayList<>(transactionPool.getPendingTransactions());
-        return PendingState.sortByPriceTakingIntoAccountSenderAndNonce(txs, signatureCache, txsToRemove);
+        return PendingState.sortByPriceTakingIntoAccountSenderAndNonce(txs, baseFee, signatureCache, txsToRemove);
     }
 
     public List<org.ethereum.core.Transaction> filterTransactions(List<Transaction> txsToRemove, List<Transaction> txs, RepositorySnapshot originalRepo, Coin minGasPrice, ActivationConfig.ForBlock activations, SignatureCache signatureCache) {
