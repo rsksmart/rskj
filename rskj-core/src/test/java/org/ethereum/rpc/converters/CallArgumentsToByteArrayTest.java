@@ -169,8 +169,7 @@ class CallArgumentsToByteArrayTest {
                 Arguments.of("0x8000000000000000"),     // 2^63
                 Arguments.of("0xffffffffffffffff"),     // 2^64 - 1
                 Arguments.of("0x010000000000000000"),   // 2^64, nine bytes
-                Arguments.of("0x" + "ff".repeat(32)),   // 2^256 - 1
-                Arguments.of("-9223372036854775808")    // decimal, two's complement 0x8000000000000000
+                Arguments.of("0x" + "ff".repeat(32))    // 2^256 - 1
         );
     }
 
@@ -183,6 +182,17 @@ class CallArgumentsToByteArrayTest {
         byte[] gasLimit = new CallArgumentsToByteArray(callArguments).gasLimitForCall(CALL_GAS_CAP);
 
         Assertions.assertArrayEquals(Hex.decode(CALL_GAS_CAP_AS_8_BYTES), gasLimit);
+    }
+
+    @Test
+    void constructor_negativeGas_rejectsRequest() {
+        CallArguments callArguments = new CallArguments();
+        callArguments.setGas("-9223372036854775808");
+
+        RskJsonRpcRequestException ex = Assertions.assertThrows(RskJsonRpcRequestException.class,
+                () -> new CallArgumentsToByteArray(callArguments));
+        Assertions.assertEquals(-32602, ex.getCode());
+        Assertions.assertEquals("Invalid param gas: negative quantity -9223372036854775808", ex.getMessage());
     }
 
     private static Stream<Arguments> gasAtOrBelowTheCallGasCap() {
@@ -547,41 +557,14 @@ class CallArgumentsToByteArrayTest {
     }
 
     @Test
-    void getChainIdWhenValueIsNegativeForTypedTransaction_rejectsRequest() {
+    void constructor_negativeChainId_rejectsRequest() {
         CallArguments args = new CallArguments();
         args.setChainId("-56");
-
-        CallArgumentsToByteArray byteArrayArgs = new CallArgumentsToByteArray(args);
 
         RskJsonRpcRequestException ex = Assertions.assertThrows(RskJsonRpcRequestException.class,
-                () -> byteArrayArgs.getChainId(TransactionType.TYPE_2, (byte) 33));
+                () -> new CallArgumentsToByteArray(args));
         Assertions.assertEquals(-32602, ex.getCode());
-        Assertions.assertEquals("Typed transaction chainId must be between 1 and 255, got: -56", ex.getMessage());
-    }
-
-    @Test
-    void getChainIdWhenValueIsNegativeForLegacyTransaction_rejectsRequest() {
-        CallArguments args = new CallArguments();
-        args.setChainId("-56");
-
-        CallArgumentsToByteArray byteArrayArgs = new CallArgumentsToByteArray(args);
-
-        // -56 still reads as the byte 0xc8, which is not the node's chain id.
-        RskJsonRpcRequestException ex = Assertions.assertThrows(
-                RskJsonRpcRequestException.class,
-                () -> byteArrayArgs.getChainId(TransactionType.LEGACY, (byte) 33));
-        Assertions.assertEquals(-32602, ex.getCode());
-        Assertions.assertEquals("Invalid chainId: -56, the node's chain id is 33", ex.getMessage());
-    }
-
-    @Test
-    void getChainIdWhenValueIsNegativeForLegacyTransaction_keepsItsByteReading() {
-        CallArguments args = new CallArguments();
-        args.setChainId("-56");
-
-        CallArgumentsToByteArray byteArrayArgs = new CallArgumentsToByteArray(args);
-
-        Assertions.assertEquals((byte) 0xc8, byteArrayArgs.getChainId(TransactionType.LEGACY, (byte) 0xc8));
+        Assertions.assertEquals("Invalid param chainId: negative quantity -56", ex.getMessage());
     }
 
     @Test

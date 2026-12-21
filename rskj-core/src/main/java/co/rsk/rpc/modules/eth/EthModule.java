@@ -46,7 +46,6 @@ import org.ethereum.core.transaction.TransactionType;
 import org.ethereum.datasource.HashMapDB;
 import org.ethereum.db.MutableRepository;
 import org.ethereum.rpc.CallArguments;
-import org.ethereum.rpc.converters.CallArgumentsQuantities;
 import org.ethereum.rpc.converters.CallArgumentsToByteArray;
 import org.ethereum.rpc.exception.RskJsonRpcRequestException;
 import org.ethereum.rpc.parameters.BlockIdentifierParam;
@@ -169,7 +168,6 @@ public class EthModule
         MutableRepository mutableRepository = prepareRepository(result, block, shouldPerformStateOverride, accountOverrideList, overrideablePrecompiledContracts);
 
         CallArguments callArgs = argsParam.toCallArguments();
-        CallArgumentsQuantities.requireWellFormed(callArgs);
 
         String hReturn = null;
         try {
@@ -257,9 +255,7 @@ public class EthModule
 
         String estimation = null;
         try {
-            CallArguments callArgs = args.toCallArguments();
-            CallArgumentsQuantities.requireWellFormed(callArgs);
-            CallArgumentsToByteArray hexArgs = new CallArgumentsToByteArray(callArgs);
+            CallArgumentsToByteArray hexArgs = new CallArgumentsToByteArray(args.toCallArguments());
             ReversibleTransactionExecutor.ReversibleTransactionParams params = buildParams(hexArgs, ByteUtil.longToBytes(gasEstimationCap), this.chainId);
 
             TransactionExecutor executor = reversibleTransactionExecutor.estimateGas(
