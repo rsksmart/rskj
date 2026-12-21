@@ -69,9 +69,9 @@ class EthModuleType4CallSimulationTest {
     private static final byte CHAIN_ID = 33; // Constants.REGTEST_CHAIN_ID
     private static final BigInteger SELF_SPONSORED_NONCE = BigInteger.ONE;
     private static final long GAS_ESTIMATION_CAP = 6_800_000L;
-    private static final int TUPLES_OVER_THE_CAP = 272;  // 21,000 + 272 × 25,000 = 6,821,000
-    private static final int TUPLES_UNDER_THE_CAP = 271; // 21,000 + 271 × 25,000 = 6,796,000
-    private static final String REJECTED_OVER_THE_CAP =
+    private static final int TUPLES_OVER_THE_CAP = 272;  // 21,000 + 272 * 25,000 = 6,821,000
+    private static final int TUPLES_UNDER_THE_CAP = 271; // 21,000 + 271 * 25,000 = 6,796,000
+    private static final String REJECTED_OVER_THE_CAP_MESSAGE =
             "Not enough gas for transaction execution: tx needs: 6821000 tx sent: 6800000";
 
     /** getValue()/setValue(uint256) storage contract, reused from Rskip545RealWorldContractTest. */
@@ -667,7 +667,7 @@ class EthModuleType4CallSimulationTest {
     }
 
     @Test
-    void estimateGas_type4With272AuthorizationsToAContract_isRejectedAboveTheEstimationCap() {
+    void estimateGas_type4OverTheEstimationCapToAContract_isRejected() {
         EthModule ethWithCap = buildEthModuleWithGasEstimationCap();
         CallArgumentsParam params = callArgumentsParam(plainEoaWithNoCode.getAddress(), const42, new byte[0], copiesOfOneAuthorization(TUPLES_OVER_THE_CAP), null);
         BlockIdentifierParam latest = new BlockIdentifierParam("latest");
@@ -676,11 +676,11 @@ class EthModuleType4CallSimulationTest {
 
         assertAll(
                 () -> assertEquals(-32010, ex.getCode()),
-                () -> assertEquals(REJECTED_OVER_THE_CAP, ex.getMessage()));
+                () -> assertEquals(REJECTED_OVER_THE_CAP_MESSAGE, ex.getMessage()));
     }
 
     @Test
-    void estimateGas_type4With272AuthorizationsToAnEoa_isRejectedAboveTheEstimationCap() {
+    void estimateGas_type4OverTheEstimationCapToAnEoa_isRejected() {
         EthModule ethWithCap = buildEthModuleWithGasEstimationCap();
         CallArgumentsParam params = callArgumentsParam(plainEoaWithNoCode.getAddress(), authorityB.getAddress(), new byte[0], copiesOfOneAuthorization(TUPLES_OVER_THE_CAP), null);
         BlockIdentifierParam latest = new BlockIdentifierParam("latest");
@@ -689,31 +689,22 @@ class EthModuleType4CallSimulationTest {
 
         assertAll(
                 () -> assertEquals(-32010, ex.getCode()),
-                () -> assertEquals(REJECTED_OVER_THE_CAP, ex.getMessage()));
+                () -> assertEquals(REJECTED_OVER_THE_CAP_MESSAGE, ex.getMessage()));
     }
 
     @Test
-    void estimateGas_type4With271AuthorizationsToAnEoa_fitsUnderTheEstimationCap() {
+    void estimateGas_type4UnderTheEstimationCapToAnEoa_returnsTheIntrinsicCost() {
         EthModule ethWithCap = buildEthModuleWithGasEstimationCap();
         CallArgumentsParam params = callArgumentsParam(plainEoaWithNoCode.getAddress(), authorityB.getAddress(), new byte[0], copiesOfOneAuthorization(TUPLES_UNDER_THE_CAP), null);
 
         long estimate = HexUtils.jsonHexToLong(ethWithCap.estimateGas(params, new BlockIdentifierParam("latest")));
 
-        assertAll(
-                () -> assertTrue(estimate >= 6_796_000L, "the estimate must cover the 6,796,000 intrinsic cost; estimate=" + estimate),
-                () -> assertTrue(estimate < GAS_ESTIMATION_CAP, "the estimate must be under the cap, not clamped to it; estimate=" + estimate));
+        assertEquals(6_796_000L, estimate);
     }
 
     @Test
     void call_type4WithOneAuthorizationAndGasBelowTheIntrinsicCost_isRejected() {
-        CallArguments args = new CallArguments();
-        args.setFrom(plainEoaWithNoCode.getAddress().toJsonString());
-        args.setTo(const42.toJsonString());
-        args.setGas(toHex(BigInteger.valueOf(40_000)));
-        args.setData("0x");
-        args.setType("0x4");
-        args.setAuthorizationList(List.of(toEntry(signedAuthorization())));
-        CallArgumentsParam params = TransactionFactoryHelper.toCallArgumentsParam(args);
+        CallArgumentsParam params = type4CallWithOneAuthorization(const42, 40_000);
         BlockIdentifierParam latest = new BlockIdentifierParam("latest");
 
         RskJsonRpcRequestException ex = assertThrows(RskJsonRpcRequestException.class, () -> eth.call(params, latest));
@@ -721,6 +712,24 @@ class EthModuleType4CallSimulationTest {
         assertAll(
                 () -> assertEquals(-32010, ex.getCode()),
                 () -> assertEquals("Not enough gas for transaction execution: tx needs: 46000 tx sent: 40000", ex.getMessage()));
+    }
+
+    @Test
+    void call_type4WithOneAuthorizationAndGasEqualToTheIntrinsicCost_succeeds() {
+        CallArgumentsParam params = type4CallWithOneAuthorization(authorityB.getAddress(), 46_000);
+
+        assertEquals("0x", eth.call(params, new BlockIdentifierParam("latest")));
+    }
+
+    private CallArgumentsParam type4CallWithOneAuthorization(RskAddress to, long gas) {
+        CallArguments args = new CallArguments();
+        args.setFrom(plainEoaWithNoCode.getAddress().toJsonString());
+        args.setTo(to.toJsonString());
+        args.setGas(toHex(BigInteger.valueOf(gas)));
+        args.setData("0x");
+        args.setType("0x4");
+        args.setAuthorizationList(List.of(toEntry(signedAuthorization())));
+        return TransactionFactoryHelper.toCallArgumentsParam(args);
     }
 
     private EthModule buildEthModuleWithGasEstimationCap() {
