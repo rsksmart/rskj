@@ -676,6 +676,65 @@ class TransactionPoolTupleNonceTest {
     }
 
     @Test
+    void pendingStateTakenBeforeABlock_givesTheNonceAfterItForATupleTheBlockApplied() {
+        start(true);
+        Transaction sponsorTx = setCode(sponsor, 0, authority, 0);
+        assertPending(sponsorTx);
+        PendingState taken = pool.getPendingState();
+
+        connect(genesis, sponsorTx);
+
+        Assertions.assertEquals(BigInteger.ONE, taken.getNonce(authority.getAddress()));
+    }
+
+    @Test
+    void pendingStateTakenBeforeABlock_givesTheNonceAfterItForTxsTheBlockMined() {
+        start(true);
+        Transaction first = transfer(caller, 0);
+        Transaction second = transfer(caller, 1);
+        assertPending(first);
+        assertPending(second);
+        PendingState taken = pool.getPendingState();
+
+        connect(genesis, first, second);
+
+        Assertions.assertEquals(BigInteger.TWO, taken.getNonce(caller.getAddress()));
+    }
+
+    @Test
+    void delegatedAuthorityTx_isDroppedOnTheBlockThatUsesItsCarriersNonceWithoutTheTuple() {
+        start(true);
+        Block delegated = connect(genesis, setCode(sponsor, 0, authority, 0));
+        assertPending(setCode(caller, 0, authority, 1));
+        Transaction authorityTx = transfer(authority, 2);
+        assertPending(authorityTx);
+
+        // the caller's nonce 0 is used by another tx, so the carrier's tuple never applies
+        connect(delegated, transfer(caller, 0, 5000, BigInteger.ONE));
+
+        Assertions.assertFalse(pool.getPendingTransactions().contains(authorityTx));
+        Assertions.assertFalse(pool.getQueuedTransactions().contains(authorityTx));
+    }
+
+    @Test
+    void txAdmittedThroughANestedCarrier_goesBackToQueuedOnTheSameBlockAsItsCarrier() {
+        start(true);
+        // the sponsor's tuple admits the caller's set-code tx, whose tuple admits the authority's tx
+        assertPending(setCode(sponsor, 0, caller, 0));
+        Transaction nestedCarrier = setCode(caller, 1, authority, 0);
+        assertPending(nestedCarrier);
+        Transaction authorityTx = transfer(authority, 1);
+        assertPending(authorityTx);
+
+        assertPending(transfer(sponsor, 0, 1000, BigInteger.valueOf(100)));
+        connect(genesis);
+
+        Assertions.assertTrue(pool.getQueuedTransactions().contains(nestedCarrier));
+        Assertions.assertTrue(pool.getQueuedTransactions().contains(authorityTx));
+        Assertions.assertEquals(BigInteger.ZERO, rpcPendingNonce(authority));
+    }
+
+    @Test
     void accountWithoutTuples_keepsTheBasePendingNonce() {
         start(true);
         assertPending(setCode(sponsor, 0, authority, 0));

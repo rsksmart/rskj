@@ -74,6 +74,8 @@ public class TransactionPoolImpl implements TransactionPool {
     private final PendingAuthorizations pendingAuthorizations = new PendingAuthorizations();
     // pending txs admitted above the sender's own next nonce because pending tuples take the nonces below
     private final Set<Keccak256> admittedThroughTuples = new HashSet<>();
+    // counts processBest calls, so a pending state handed out earlier can tell that a block came in since
+    private long processedBlocks;
 
     private final Map<Keccak256, Long> transactionBlocks = new HashMap<>();
     private final Map<Keccak256, Long> transactionTimes = new HashMap<>();
@@ -181,7 +183,9 @@ public class TransactionPoolImpl implements TransactionPool {
 
     @Override
     public synchronized PendingState getPendingState() {
-        return getPendingState(getCurrentRepository());
+        RepositorySnapshot currentRepository = getCurrentRepository();
+        removeObsoleteTransactions(this.outdatedThreshold, this.outdatedTimeout);
+        return new BlockAwarePendingState(currentRepository, new TransactionSet(pendingTransactions, signatureCache), processedBlocks);
     }
 
     private PendingState getPendingState(RepositorySnapshot currentRepository) {
@@ -190,11 +194,15 @@ public class TransactionPoolImpl implements TransactionPool {
     }
 
     private PendingState newPendingState(RepositorySnapshot repository, TransactionSet transactions) {
-        return new PendingState(repository, transactions, (executionRepository, tx) -> transactionExecutorFactory.newInstance(tx, 0, bestBlock.getCoinbase(), executionRepository, createFakePendingBlock(bestBlock), 0), signatureCache, this::pendingTupleNonces);
+        return new PendingState(repository, transactions, pendingExecutorFactory(), signatureCache, this::pendingTupleNonces);
     }
 
-    // RPC threads call this outside the pool lock through PendingState, so it takes the lock and returns a copy
-    private synchronized List<List<BigInteger>> pendingTupleNonces(RskAddress authority) {
+    private PendingState.TransactionExecutorFactory pendingExecutorFactory() {
+        return (executionRepository, tx) -> transactionExecutorFactory.newInstance(tx, 0, bestBlock.getCoinbase(), executionRepository, createFakePendingBlock(bestBlock), 0);
+    }
+
+    // called under the pool lock only
+    private List<List<BigInteger>> pendingTupleNonces(RskAddress authority) {
         return pendingAuthorizations.tupleNonces(authority, pendingTransactions::hasTransactionWithHash);
     }
 
@@ -422,6 +430,7 @@ public class TransactionPoolImpl implements TransactionPool {
 
     @Override
     public synchronized void processBest(Block newBlock) {
+        processedBlocks++;
         SetCodePromotions setCodePromotions = SetCodePromotions.oneForThisBlock();
         logger.trace("Processing best block {} {}", newBlock.getNumber(), newBlock.getPrintableHash());
 
@@ -506,19 +515,30 @@ public class TransactionPoolImpl implements TransactionPool {
         Map<RskAddress, Boolean> isDelegatedBySender = new HashMap<>();
         Predicate<RskAddress> isDelegated = sender -> isDelegatedBySender.computeIfAbsent(
                 sender, s -> isDelegatedAccount(repository, s));
+        List<Keccak256> consumed = new ArrayList<>();
+        List<Transaction> live = new ArrayList<>();
+        for (Transaction tx : pooled) {
+            BigInteger stateNonce = stateNonceBySender.computeIfAbsent(tx.getSender(signatureCache), repository::getNonce);
+            if (tx.getNonceAsInteger().compareTo(stateNonce) < 0) {
+                consumed.add(tx.getHash());
+                logger.trace("Clear transaction with consumed nonce (mined or stale), nonce: [{}] state nonce: [{}] hash: [{}]", tx.getNonceAsInteger(), stateNonce, tx.getHash());
+            } else {
+                live.add(tx);
+            }
+        }
+        // removed first, so a set-code tx whose nonce is used no longer counts its tuples below
+        removeTransactionList(consumed);
+
         List<Keccak256> toRemove = new ArrayList<>();
         List<Transaction> toPromote = new ArrayList<>();
 
-        for (Transaction tx : pooled) {
+        for (Transaction tx : live) {
             RskAddress sender = tx.getSender(signatureCache);
-            BigInteger stateNonce = stateNonceBySender.computeIfAbsent(sender, repository::getNonce);
+            BigInteger stateNonce = stateNonceBySender.get(sender);
 
             int nonceComparison = tx.getNonceAsInteger().compareTo(stateNonce);
 
-            if (nonceComparison < 0) {
-                toRemove.add(tx.getHash());
-                logger.trace("Clear transaction with consumed nonce (mined or stale), nonce: [{}] state nonce: [{}] hash: [{}]", tx.getNonceAsInteger(), stateNonce, tx.getHash());
-            } else if (nonceComparison > 0 && isDelegated.test(sender) && isAboveTheNonceTuplesReach(tx, stateNonce)) {
+            if (nonceComparison > 0 && isDelegated.test(sender) && isAboveTheNonceTuplesReach(tx, stateNonce)) {
                 toRemove.add(tx.getHash());
                 logger.trace("Clear gapped transaction of delegated account, nonce: [{}] state nonce: [{}] hash: [{}]", tx.getNonceAsInteger(), stateNonce, tx.getHash());
             } else if (nonceComparison == 0 && queuedTransactions.hasTransaction(tx) && isDelegated.test(sender) && setCodePromotions.allows(tx)) {
@@ -542,6 +562,14 @@ public class TransactionPoolImpl implements TransactionPool {
      * relayed as executable, and the sender's pending nonce falls back to the gap.
      */
     private void demoteTransactionsTuplesNoLongerReach(RepositorySnapshot repository) {
+        // a demoted set-code tx stops counting its tuples, which can leave other senders' txs unreached
+        while (demoteOnce(repository)) {
+            logger.trace("Demoted txs pending tuples no longer reach; checking again");
+        }
+    }
+
+    private boolean demoteOnce(RepositorySnapshot repository) {
+        boolean demoted = false;
         admittedThroughTuples.removeIf(hash -> !pendingTransactions.hasTransactionWithHash(hash));
         Set<RskAddress> senders = new HashSet<>();
         for (Transaction tx : pendingTransactions.getTransactions()) {
@@ -563,10 +591,12 @@ public class TransactionPoolImpl implements TransactionPool {
                     pendingTransactions.removeTransactionByHash(tx.getHash());
                     admittedThroughTuples.remove(tx.getHash());
                     queuedTransactions.addTransaction(tx);
+                    demoted = true;
                     logger.trace("Move back to queued a tx pending tuples no longer reach, nonce: [{}] hash: [{}]", tx.getNonceAsInteger(), tx.getHash());
                 }
             }
         }
+        return demoted;
     }
 
     // the sender's next nonce from its own pending txs only, as before RSKIP-545 tuples
@@ -827,6 +857,30 @@ public class TransactionPoolImpl implements TransactionPool {
 
         void take(Transaction promoted) {
             isTaken = isTaken || promoted.isType4();
+        }
+    }
+
+    /**
+     * The pending state handed out by {@link #getPendingState()}, read outside the pool lock. Its nonce is read under the
+     * lock, and, if a block was processed since it was taken, from a fresh pending state, so the old state root is never
+     * mixed with the pool's current transactions and tuples.
+     */
+    private final class BlockAwarePendingState extends PendingState {
+        private final long takenAtBlock;
+
+        private BlockAwarePendingState(RepositorySnapshot repository, TransactionSet transactions, long takenAtBlock) {
+            super(repository, transactions, pendingExecutorFactory(), signatureCache, TransactionPoolImpl.this::pendingTupleNonces);
+            this.takenAtBlock = takenAtBlock;
+        }
+
+        @Override
+        public BigInteger getNonce(RskAddress addr) {
+            synchronized (TransactionPoolImpl.this) {
+                if (processedBlocks != takenAtBlock) {
+                    return getPendingState(getCurrentRepository()).getNonce(addr);
+                }
+                return super.getNonce(addr);
+            }
         }
     }
 }
