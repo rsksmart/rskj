@@ -27,6 +27,7 @@ import co.rsk.test.builders.BlockBuilder;
 import co.rsk.util.HexUtils;
 import com.typesafe.config.ConfigValueFactory;
 import org.bouncycastle.util.encoders.Hex;
+import org.ethereum.config.Constants;
 import org.ethereum.core.Account;
 import org.ethereum.core.Block;
 import org.ethereum.core.DelegationCodeResolver;
@@ -34,7 +35,6 @@ import org.ethereum.core.ImportResult;
 import org.ethereum.core.Rskip545TestSupport;
 import org.ethereum.core.Transaction;
 import org.ethereum.core.TransactionReceipt;
-import org.ethereum.config.Constants;
 import org.ethereum.core.transaction.SetCodeAuthorization;
 import org.ethereum.core.transaction.TransactionType;
 import org.ethereum.core.transaction.parser.util.AccessListCodec;
@@ -68,7 +68,6 @@ class EthModuleType4CallSimulationTest {
 
     private static final byte CHAIN_ID = 33; // Constants.REGTEST_CHAIN_ID
     private static final BigInteger SELF_SPONSORED_NONCE = BigInteger.ONE;
-    /** Pinned here, not read from reference.conf: the expected "tx sent" values depend on it. */
     private static final long GAS_ESTIMATION_CAP = 6_800_000L;
     private static final int TUPLES_OVER_THE_CAP = 272;  // 21,000 + 272 × 25,000 = 6,821,000
     private static final int TUPLES_UNDER_THE_CAP = 271; // 21,000 + 271 × 25,000 = 6,796,000
@@ -667,12 +666,6 @@ class EthModuleType4CallSimulationTest {
         assertTrue(ex.getMessage() != null && ex.getMessage().toLowerCase().contains("must be an eoa"), "expected an invalid-sender error, got: " + ex.getMessage());
     }
 
-    // A local call whose gas does not cover the intrinsic cost is rejected with -32010 before it runs.
-    // Intrinsic cost of a type-4 call with empty calldata: 21,000 + 25,000 per authorization tuple.
-    // eth_estimateGas runs with the estimation cap as its gas: 272 tuples need 6,821,000, over the
-    // 6,800,000 cap; 271 tuples need 6,796,000, which fits.
-    // Without the check, a contract target and an EOA target fail in different ways, so each has a test.
-
     @Test
     void estimateGas_type4With272AuthorizationsToAContract_isRejectedAboveTheEstimationCap() {
         EthModule ethWithCap = buildEthModuleWithGasEstimationCap();
@@ -699,8 +692,6 @@ class EthModuleType4CallSimulationTest {
                 () -> assertEquals(REJECTED_OVER_THE_CAP, ex.getMessage()));
     }
 
-    // Boundary control: this call fits, so it passes with or without the check. It fails if the
-    // check rejects a call whose gas covers its intrinsic cost.
     @Test
     void estimateGas_type4With271AuthorizationsToAnEoa_fitsUnderTheEstimationCap() {
         EthModule ethWithCap = buildEthModuleWithGasEstimationCap();
@@ -708,10 +699,9 @@ class EthModuleType4CallSimulationTest {
 
         long estimate = HexUtils.jsonHexToLong(ethWithCap.estimateGas(params, new BlockIdentifierParam("latest")));
 
-        // Below the cap, not equal to it: eth_estimateGas clamps an estimate above the cap to the cap.
         assertAll(
                 () -> assertTrue(estimate >= 6_796_000L, "the estimate must cover the 6,796,000 intrinsic cost; estimate=" + estimate),
-                () -> assertTrue(estimate < GAS_ESTIMATION_CAP, "the estimate must be under the cap; estimate=" + estimate));
+                () -> assertTrue(estimate < GAS_ESTIMATION_CAP, "the estimate must be under the cap, not clamped to it; estimate=" + estimate));
     }
 
     @Test
@@ -739,7 +729,6 @@ class EthModuleType4CallSimulationTest {
         return EthModuleTestUtils.buildCustomEthModule(world, executorFactory, config);
     }
 
-    /** The intrinsic cost counts every tuple in the list, so copies of one signed tuple are enough. */
     private List<SetCodeAuthorization> copiesOfOneAuthorization(int count) {
         return Collections.nCopies(count, signedAuthorization());
     }
