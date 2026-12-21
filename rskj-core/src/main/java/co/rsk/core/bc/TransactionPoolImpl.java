@@ -572,6 +572,7 @@ public class TransactionPoolImpl implements TransactionPool {
                                         .setNumber(best.getNumber() + 1)
                                         .setGasLimit(ByteUtil.longToBytesNoLeadZeroes(Long.MAX_VALUE))
                                         .setTimestamp(best.getTimestamp() + 1)
+                                        .setMinimumGasPrice(best.getMinimumGasPrice())
                                         .build(),
                 Collections.emptyList(), Collections.emptyList());
     }

@@ -886,6 +886,25 @@ class TransactionPoolImplTest {
         Assertions.assertEquals(1, transactionPool.getPendingTransactions().size());
     }
 
+    @Test
+    void pendingStateChargesFeeCappedTxsAtTheBestBlocksMinimumGasPrice() {
+        Coin balance = Coin.valueOf(1_000_000);
+        createTestAccounts(2, balance);
+        Block best = new BlockBuilder(null, null, null)
+                .parent(blockChain.getBestBlock())
+                .minGasPrice(BigInteger.TEN)
+                .build();
+        transactionPool.processBest(best);
+
+        Assertions.assertTrue(transactionPool.addTransaction(feeCappedTx(0)).transactionsWereAdded());
+
+        // base fee 10 plus the whole tip of 1, under the fee cap of 30
+        Coin charged = Coin.valueOf(11).multiply(BigInteger.valueOf(21000));
+        Assertions.assertEquals(balance.subtract(charged),
+                transactionPool.getPendingState().getBalance(createAccount(1).getAddress()),
+                "the pending block must carry the best block's minimum gas price as its base fee");
+    }
+
     private static Transaction feeCappedTx(int nonce) {
         return new TransactionBuilder()
                 .sender(createAccount(1))
