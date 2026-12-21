@@ -34,6 +34,7 @@ import org.slf4j.LoggerFactory;
 
 import java.math.BigInteger;
 import java.util.List;
+import java.util.function.Function;
 
 import static org.ethereum.rpc.exception.RskJsonRpcRequestException.invalidParamError;
 
@@ -43,10 +44,47 @@ import static org.ethereum.rpc.exception.RskJsonRpcRequestException.invalidParam
 public class CallArgumentsToByteArray {
     private static final Logger LOGGER = LoggerFactory.getLogger(CallArgumentsToByteArray.class); //NOSONAR
 
+    private record QuantityField(String name, Function<CallArguments, String> getter) {
+    }
+
+    /** Every quantity field of the call arguments, in request order. */
+    private static final List<QuantityField> QUANTITY_FIELDS = List.of(
+            new QuantityField("gas", CallArguments::getGas),
+            new QuantityField("gasPrice", CallArguments::getGasPrice),
+            new QuantityField("maxPriorityFeePerGas", CallArguments::getMaxPriorityFeePerGas),
+            new QuantityField("maxFeePerGas", CallArguments::getMaxFeePerGas),
+            new QuantityField("gasLimit", CallArguments::getGasLimit),
+            new QuantityField("nonce", CallArguments::getNonce),
+            new QuantityField("chainId", CallArguments::getChainId),
+            new QuantityField("value", CallArguments::getValue),
+            new QuantityField("type", CallArguments::getType),
+            new QuantityField("rskSubtype", CallArguments::getRskSubtype)
+    );
+
     private final CallArguments args;
 
+    /**
+     * Throws invalid params (-32602) if a quantity field is negative or holds only the {@code 0x}
+     * prefix. Hex digits and decimal syntax are already checked when the request is parsed.
+     */
     public CallArgumentsToByteArray(CallArguments args) {
+        requireWellFormedQuantities(args);
         this.args = args;
+    }
+
+    private static void requireWellFormedQuantities(CallArguments args) {
+        for (QuantityField field : QUANTITY_FIELDS) {
+            String value = field.getter().apply(args);
+            if (value == null || value.isEmpty()) {
+                continue;
+            }
+            if (value.startsWith("-")) {
+                throw invalidParamError("Invalid param " + field.name() + ": negative quantity " + value);
+            }
+            if ("0x".equals(value)) {
+                throw invalidParamError("Invalid param " + field.name() + ": empty hex quantity " + value);
+            }
+        }
     }
 
     public byte[] getGasPrice() {
