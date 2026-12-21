@@ -70,6 +70,10 @@ class EthModuleType4CallSimulationTest {
     private static final BigInteger SELF_SPONSORED_NONCE = BigInteger.ONE;
     /** Pinned here, not read from reference.conf: the expected "tx sent" values depend on it. */
     private static final long GAS_ESTIMATION_CAP = 6_800_000L;
+    private static final int TUPLES_OVER_THE_CAP = 272;  // 21,000 + 272 × 25,000 = 6,821,000
+    private static final int TUPLES_UNDER_THE_CAP = 271; // 21,000 + 271 × 25,000 = 6,796,000
+    private static final String REJECTED_OVER_THE_CAP =
+            "Not enough gas for transaction execution: tx needs: 6821000 tx sent: 6800000";
 
     /** getValue()/setValue(uint256) storage contract, reused from Rskip545RealWorldContractTest. */
     private static final byte[] SIMPLE_STORAGE_INIT = Hex.decode("603980600b6000396000f36004361060205760003560e01c806360fe47b114602557632a1afcd914602d575b600080fd5b600435600055005b60005460005260206000f3");
@@ -672,27 +676,27 @@ class EthModuleType4CallSimulationTest {
     @Test
     void estimateGas_type4With272AuthorizationsToAContract_isRejectedAboveTheEstimationCap() {
         EthModule ethWithCap = buildEthModuleWithGasEstimationCap();
-        CallArgumentsParam params = callArgumentsParam(plainEoaWithNoCode.getAddress(), const42, new byte[0], copiesOfOneAuthorization(272), null);
+        CallArgumentsParam params = callArgumentsParam(plainEoaWithNoCode.getAddress(), const42, new byte[0], copiesOfOneAuthorization(TUPLES_OVER_THE_CAP), null);
         BlockIdentifierParam latest = new BlockIdentifierParam("latest");
 
         RskJsonRpcRequestException ex = assertThrows(RskJsonRpcRequestException.class, () -> ethWithCap.estimateGas(params, latest));
 
         assertAll(
                 () -> assertEquals(-32010, ex.getCode()),
-                () -> assertEquals("Not enough gas for transaction execution: tx needs: 6821000 tx sent: 6800000", ex.getMessage()));
+                () -> assertEquals(REJECTED_OVER_THE_CAP, ex.getMessage()));
     }
 
     @Test
     void estimateGas_type4With272AuthorizationsToAnEoa_isRejectedAboveTheEstimationCap() {
         EthModule ethWithCap = buildEthModuleWithGasEstimationCap();
-        CallArgumentsParam params = callArgumentsParam(plainEoaWithNoCode.getAddress(), authorityB.getAddress(), new byte[0], copiesOfOneAuthorization(272), null);
+        CallArgumentsParam params = callArgumentsParam(plainEoaWithNoCode.getAddress(), authorityB.getAddress(), new byte[0], copiesOfOneAuthorization(TUPLES_OVER_THE_CAP), null);
         BlockIdentifierParam latest = new BlockIdentifierParam("latest");
 
         RskJsonRpcRequestException ex = assertThrows(RskJsonRpcRequestException.class, () -> ethWithCap.estimateGas(params, latest));
 
         assertAll(
                 () -> assertEquals(-32010, ex.getCode()),
-                () -> assertEquals("Not enough gas for transaction execution: tx needs: 6821000 tx sent: 6800000", ex.getMessage()));
+                () -> assertEquals(REJECTED_OVER_THE_CAP, ex.getMessage()));
     }
 
     // Boundary control: this call fits, so it passes with or without the check. It fails if the
@@ -700,11 +704,11 @@ class EthModuleType4CallSimulationTest {
     @Test
     void estimateGas_type4With271AuthorizationsToAnEoa_fitsUnderTheEstimationCap() {
         EthModule ethWithCap = buildEthModuleWithGasEstimationCap();
-        CallArgumentsParam params = callArgumentsParam(plainEoaWithNoCode.getAddress(), authorityB.getAddress(), new byte[0], copiesOfOneAuthorization(271), null);
+        CallArgumentsParam params = callArgumentsParam(plainEoaWithNoCode.getAddress(), authorityB.getAddress(), new byte[0], copiesOfOneAuthorization(TUPLES_UNDER_THE_CAP), null);
 
         long estimate = HexUtils.jsonHexToLong(ethWithCap.estimateGas(params, new BlockIdentifierParam("latest")));
 
-        // Below the cap, not equal to it: eth_estimateGas clamps an estimate that reaches the cap.
+        // Below the cap, not equal to it: eth_estimateGas clamps an estimate above the cap to the cap.
         assertAll(
                 () -> assertTrue(estimate >= 6_796_000L, "the estimate must cover the 6,796,000 intrinsic cost; estimate=" + estimate),
                 () -> assertTrue(estimate < GAS_ESTIMATION_CAP, "the estimate must be under the cap; estimate=" + estimate));
