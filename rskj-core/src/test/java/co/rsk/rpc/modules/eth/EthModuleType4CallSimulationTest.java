@@ -54,6 +54,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 
 import java.math.BigInteger;
+import java.util.Collections;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertAll;
@@ -67,6 +68,8 @@ class EthModuleType4CallSimulationTest {
 
     private static final byte CHAIN_ID = 33; // Constants.REGTEST_CHAIN_ID
     private static final BigInteger SELF_SPONSORED_NONCE = BigInteger.ONE;
+    /** Pinned here, not read from reference.conf: the expected "tx sent" values depend on it. */
+    private static final long GAS_ESTIMATION_CAP = 6_800_000L;
 
     /** getValue()/setValue(uint256) storage contract, reused from Rskip545RealWorldContractTest. */
     private static final byte[] SIMPLE_STORAGE_INIT = Hex.decode("603980600b6000396000f36004361060205760003560e01c806360fe47b114602557632a1afcd914602d575b600080fd5b600435600055005b60005460005260206000f3");
@@ -658,6 +661,87 @@ class EthModuleType4CallSimulationTest {
 
         RskJsonRpcRequestException ex = assertThrows(RskJsonRpcRequestException.class, () -> ethGas.estimateGas(params, latest));
         assertTrue(ex.getMessage() != null && ex.getMessage().toLowerCase().contains("must be an eoa"), "expected an invalid-sender error, got: " + ex.getMessage());
+    }
+
+    // A local call whose gas does not cover the intrinsic cost is rejected with -32010 before it runs.
+    // Intrinsic cost of a type-4 call with empty calldata: 21,000 + 25,000 per authorization tuple.
+    // eth_estimateGas runs with the estimation cap as its gas: 272 tuples need 6,821,000, over the
+    // 6,800,000 cap; 271 tuples need 6,796,000, which fits.
+    // Without the check, a contract target and an EOA target fail in different ways, so each has a test.
+
+    @Test
+    void estimateGas_type4With272AuthorizationsToAContract_isRejectedAboveTheEstimationCap() {
+        EthModule ethWithCap = buildEthModuleWithGasEstimationCap();
+        CallArgumentsParam params = callArgumentsParam(plainEoaWithNoCode.getAddress(), const42, new byte[0], copiesOfOneAuthorization(272), null);
+        BlockIdentifierParam latest = new BlockIdentifierParam("latest");
+
+        RskJsonRpcRequestException ex = assertThrows(RskJsonRpcRequestException.class, () -> ethWithCap.estimateGas(params, latest));
+
+        assertAll(
+                () -> assertEquals(-32010, ex.getCode()),
+                () -> assertEquals("Not enough gas for transaction execution: tx needs: 6821000 tx sent: 6800000", ex.getMessage()));
+    }
+
+    @Test
+    void estimateGas_type4With272AuthorizationsToAnEoa_isRejectedAboveTheEstimationCap() {
+        EthModule ethWithCap = buildEthModuleWithGasEstimationCap();
+        CallArgumentsParam params = callArgumentsParam(plainEoaWithNoCode.getAddress(), authorityB.getAddress(), new byte[0], copiesOfOneAuthorization(272), null);
+        BlockIdentifierParam latest = new BlockIdentifierParam("latest");
+
+        RskJsonRpcRequestException ex = assertThrows(RskJsonRpcRequestException.class, () -> ethWithCap.estimateGas(params, latest));
+
+        assertAll(
+                () -> assertEquals(-32010, ex.getCode()),
+                () -> assertEquals("Not enough gas for transaction execution: tx needs: 6821000 tx sent: 6800000", ex.getMessage()));
+    }
+
+    // Boundary control: this call fits, so it passes with or without the check. It fails if the
+    // check rejects a call whose gas covers its intrinsic cost.
+    @Test
+    void estimateGas_type4With271AuthorizationsToAnEoa_fitsUnderTheEstimationCap() {
+        EthModule ethWithCap = buildEthModuleWithGasEstimationCap();
+        CallArgumentsParam params = callArgumentsParam(plainEoaWithNoCode.getAddress(), authorityB.getAddress(), new byte[0], copiesOfOneAuthorization(271), null);
+
+        long estimate = HexUtils.jsonHexToLong(ethWithCap.estimateGas(params, new BlockIdentifierParam("latest")));
+
+        // Below the cap, not equal to it: eth_estimateGas clamps an estimate that reaches the cap.
+        assertAll(
+                () -> assertTrue(estimate >= 6_796_000L, "the estimate must cover the 6,796,000 intrinsic cost; estimate=" + estimate),
+                () -> assertTrue(estimate < GAS_ESTIMATION_CAP, "the estimate must be under the cap; estimate=" + estimate));
+    }
+
+    @Test
+    void call_type4WithOneAuthorizationAndGasBelowTheIntrinsicCost_isRejected() {
+        CallArguments args = new CallArguments();
+        args.setFrom(plainEoaWithNoCode.getAddress().toJsonString());
+        args.setTo(const42.toJsonString());
+        args.setGas(toHex(BigInteger.valueOf(40_000)));
+        args.setData("0x");
+        args.setType("0x4");
+        args.setAuthorizationList(List.of(toEntry(signedAuthorization())));
+        CallArgumentsParam params = TransactionFactoryHelper.toCallArgumentsParam(args);
+        BlockIdentifierParam latest = new BlockIdentifierParam("latest");
+
+        RskJsonRpcRequestException ex = assertThrows(RskJsonRpcRequestException.class, () -> eth.call(params, latest));
+
+        assertAll(
+                () -> assertEquals(-32010, ex.getCode()),
+                () -> assertEquals("Not enough gas for transaction execution: tx needs: 46000 tx sent: 40000", ex.getMessage()));
+    }
+
+    private EthModule buildEthModuleWithGasEstimationCap() {
+        TestSystemProperties config = new TestSystemProperties(rawConfig -> rawConfig.withValue("rpc.gasEstimationCap", ConfigValueFactory.fromAnyRef(GAS_ESTIMATION_CAP)));
+        TransactionExecutorFactory executorFactory = EthModuleTestUtils.buildCustomExecutorFactory(world, config, null, null, null);
+        return EthModuleTestUtils.buildCustomEthModule(world, executorFactory, config);
+    }
+
+    /** The intrinsic cost counts every tuple in the list, so copies of one signed tuple are enough. */
+    private List<SetCodeAuthorization> copiesOfOneAuthorization(int count) {
+        return Collections.nCopies(count, signedAuthorization());
+    }
+
+    private SetCodeAuthorization signedAuthorization() {
+        return Rskip545TestSupport.createSignedAuthorization(authorityA.getEcKey(), const42, BigInteger.ZERO, CHAIN_ID);
     }
 
     @ParameterizedTest(name = "{0}")
