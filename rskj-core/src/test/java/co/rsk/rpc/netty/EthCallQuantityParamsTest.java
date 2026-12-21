@@ -42,6 +42,7 @@ import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
@@ -64,13 +65,14 @@ class EthCallQuantityParamsTest {
 
     /**
      * Each quantity field, with the companion field a request needs to reach it. A fee cap is only
-     * read when the other cap is present, so each one comes with a valid partner.
+     * read when the other cap is present, so each one comes with a partner that stays valid when the
+     * field is zero.
      */
     private static final String[][] QUANTITY_FIELDS = {
             {"gas", ""},
             {"gasPrice", ""},
             {"maxPriorityFeePerGas", "\"maxFeePerGas\": \"0x10\""},
-            {"maxFeePerGas", "\"maxPriorityFeePerGas\": \"0x1\""},
+            {"maxFeePerGas", "\"maxPriorityFeePerGas\": \"0x0\""},
             {"gasLimit", ""},
             {"nonce", ""},
             {"chainId", ""},
@@ -121,7 +123,7 @@ class EthCallQuantityParamsTest {
 
     private static Stream<Arguments> negativeDecimalInEachQuantityField() {
         return Stream.of(METHODS).flatMap(method -> Stream.of(QUANTITY_FIELDS)
-                .flatMap(field -> Stream.of("-21000", "-1")
+                .flatMap(field -> Stream.of("-21000", "-1", "-0")
                         .map(value -> Arguments.of(method, field[0], value))));
     }
 
@@ -157,6 +159,21 @@ class EthCallQuantityParamsTest {
         JsonNode response = send(method, fields);
 
         assertFalse(response.has("error"), () -> response.toString());
+    }
+
+    private static Stream<Arguments> zeroInEachQuantityField() {
+        return Stream.of(METHODS).flatMap(method -> Stream.of(QUANTITY_FIELDS)
+                .flatMap(field -> Stream.of("0x0", "0")
+                        .map(value -> Arguments.of(method, field[0], value))));
+    }
+
+    @ParameterizedTest(name = "{0} {1}={2}")
+    @MethodSource("zeroInEachQuantityField")
+    void zeroQuantity_isNotRejectedAsInvalidParams(String method, String field, String value) throws Exception {
+        JsonNode response = send(method, withField(field, value));
+
+        // Zero gas or gasLimit fails later, at execution, so only the invalid-params answer is ruled out.
+        assertNotEquals(INVALID_PARAMS, response.path("error").path("code").asInt(), () -> response.toString());
     }
 
     @ParameterizedTest
