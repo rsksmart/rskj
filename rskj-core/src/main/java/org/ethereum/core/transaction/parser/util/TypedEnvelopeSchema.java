@@ -72,17 +72,13 @@ public final class TypedEnvelopeSchema {
         this.sIndex = soleIndexOf(fields, Kind.SIGNATURE_S);
     }
 
-    private static void requireExactlyOne(Field[] fields, Kind kind) {
-        long count = IntStream.range(0, fields.length).filter(i -> fields[i].kind == kind).count();
-        if (count != 1) {
-            throw new IllegalArgumentException(
-                    "A typed envelope schema must declare exactly one " + kind + " field, got " + count);
-        }
-    }
-
     private static int soleIndexOf(Field[] fields, Kind kind) {
-        requireExactlyOne(fields, kind);
-        return IntStream.range(0, fields.length).filter(i -> fields[i].kind == kind).findFirst().getAsInt();
+        int[] indices = IntStream.range(0, fields.length).filter(i -> fields[i].kind == kind).toArray();
+        if (indices.length != 1) {
+            throw new IllegalArgumentException(
+                    "A typed envelope schema must declare exactly one " + kind + " field, got " + indices.length);
+        }
+        return indices[0];
     }
 
     /** Expected field count is {@code fields.length}; fields are listed in envelope index order. */
