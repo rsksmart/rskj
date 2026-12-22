@@ -1,6 +1,16 @@
 # Copilot custom instructions for RSKj
 
-Trust these instructions. If a step is missing here or appears wrong, fall back to a focused repo search; do not perform a broad exploration before consulting this document.
+## Before you post a finding
+
+Post a runtime defect only when you have all three: an input that reaches the changed code, the path from that input to the flagged line, and the wrong result. Otherwise do not post it, not even as a question.
+
+- **Start at an entry point:** block or transaction decoding, a JSON-RPC method, or config loading. A state that only a test can build does not count.
+- **Read the callers and the rest of the diff** before you report a null, a mutable argument or a missing guard. Drop the finding if they prevent it.
+- **Compare consensus code with `master`:** run `git show origin/master:<path>`. If `master` treats the same bytes the same way, it is not a defect of this PR. Nodes must accept every block that released nodes accept. If you cannot read `master`, do not claim a compatibility break.
+- **Never suggest stricter decoding, or a different hash or encoding, without an RSKIP activation gate.**
+- **Do not comment on changed lines that are identical on `origin/master`.**
+- **Report an API break only if the symbol exists on `origin/master`.**
+- **Do not report compile errors.** CI compiles every PR.
 
 ## Repository summary
 
@@ -22,9 +32,7 @@ Review-ability is the top priority. Use these heuristics to flag PRs and to auth
 - **Anti-flakiness.** This repository has a known flakiness backlog the team is actively reducing. Flag new or changed tests that use `Thread.sleep` for synchronization, real-clock timing dependencies, real network calls without stubs, parallel-execution ordering assumptions, fragile filesystem assumptions, or that are newly `@Disabled` / `@Ignore`d.
 - **Clean Code is a guideline, not a rule.** The codebase is large and partly legacy; do not demand rewrites in legacy modules. Apply Clean Code principles where reasonable.
 - **No unrelated reordering or renaming.** Diffs that reorder or rename unchanged code without a clear benefit hurt review-ability — flag them.
-- **Ground claims of breakage in observation.** Before asserting that code is broken, will fail at runtime, or produces invalid output, verify the claim against repo reality — the actual file format, an existing working usage of the same idiom, or the trigger/permission model. Prefer "this is unusual, please confirm X" over "this is broken". Distinguish *the underlying tool/library supports case X* from *this repo's inputs ever reach case X*.
-- **Review the change holistically.** Do not raise a finding that another part of the same diff already prevents (e.g. an early validation guard that makes a later branch unreachable). Read the whole changed unit before commenting on a line in isolation.
-- **PR template compliance.** PRs targeted at **master** or a branch ending with the **-rc** sufix must populate every section of `.github/pull_request_template.md`: **Description**, **Motivation and Context**, **How Has This Been Tested?**, **Types of changes**, **Checklist**. The checklist contains a deliberate "Requires Activation Code (Hard Fork)" question — flag PRs that touch consensus, validators, VM, peg, mining, or activation logic without answering it.
+- **PR template.** Check `.github/pull_request_template.md` only when the base branch is `master` or ends in `-rc`. There, flag an empty section, and flag an unanswered "Requires Activation Code (Hard Fork)" box on a PR that touches consensus, validators, VM, peg, mining, or activation logic. On any other base branch, do not comment on the template.
 
 Java style conventions are defined in `./CONTRIBUTING.md`. Key reviewer-facing rules: prefer constructor injection with `private final` fields and `Objects.requireNonNull` on parameters; prefer `Optional<T>` over `null` (annotate nullable returns with `@Nullable`); always brace control structures; treat `@VisibleForTesting` as a design smell and flag accordingly. Standard Java naming applies: lowercase packages, `UpperCamelCase` classes, `lowerCamelCase` members, `CONSTANT_CASE` for static final immutable constants.
 
@@ -46,7 +54,7 @@ Key rules:
 
 ## CI gates a reviewer must predict
 
-Every build job uses JDK 17 and the in-repo Gradle wrapper 8.6. Workflows live in `.github/workflows/`.
+In `build_and_test.yml` on `master`, the `smell-test` job uses JDK 21 and every other job that sets up Java uses JDK 17. All jobs use the in-repo Gradle wrapper 8.6. Workflows live in `.github/workflows/`.
 
 **PR-blocking** (run on `pull_request`):
 
@@ -70,6 +78,7 @@ Commands that mirror CI:
 - `./gradlew build -x test` — runs the full `build` minus the unit-test task. The per-source-set Checkstyle tasks (`checkstyleMain`, `checkstyleTest`, …) are wired into `check` by the checkstyle plugin and still run. The custom `checkstyleAll` aggregator task and `integrationTest` (a `JvmTestSuite`) are **not** wired into `check`, so this command does **not** run them — invoke `./gradlew integrationTest` and `./gradlew checkstyleAll` explicitly. A green `build -x test` does not mean integration tests passed.
 - `./gradlew test` — unit tests (JUnit 5). Filter with `--tests "FullyQualifiedClass"` or `--tests "FullyQualifiedClass.method"`.
 - `./gradlew integrationTest` — integration tests; depends on `assemble`.
+- `JAZZER_FUZZ=1 ./gradlew fuzzTest --tests "FullyQualifiedClass"` — the Jazzer fuzz targets of one class under `src/fuzzTest/java`; `JAZZER_FUZZ=1 ./gradlew runAllFuzzTests` runs every target. Neither `check` nor any PR gate runs them; `fuzz-test.yml` runs them on pushes to `master` and `*-rc`. See `FUZZING.md`.
 - `./gradlew checkstyleAll` — runs `checkstyleMain`, `checkstyleTest`, `checkstyleIntegrationTest`, and `checkstyleFuzzTest`.
 - `./gradlew checkstyleFile -PfilePath="src/main/java/A.java,src/main/java/B.java"` — checkstyle on a specific, arbitrary file set (no CI job calls this; it's for ad hoc local use). Paths must be relative to the `rskj-core` subproject, and the task resolves the list via `project.files(...)` inside `rskj-core`. Repo-relative paths (e.g. `rskj-core/src/main/java/...`) silently match nothing.
 - `./gradlew spotlessJavaCheck -PratchetFrom=origin/master` — Spotless on changed files; replace `master` with the PR base branch when applicable.
@@ -101,19 +110,15 @@ The workflow and templates under `.github/reproducible-build/` exist to **mirror
   - `co.rsk.config`, `co.rsk.db`, `co.rsk.crypto`, `co.rsk.scoring`, `co.rsk.metrics`, `co.rsk.util`, `co.rsk.panic`, `co.rsk.logfilter` — configuration, storage, crypto, and supporting subsystems.
   - `co.rsk.cli.tools.*` — standalone CLI utilities (`ImportBlocks`, `ExportBlocks`, `ConnectBlocks`, `RewindBlocks`, `ExecuteBlocks`, `ImportState`, `ExportState`, `DbMigrate`, `IndexBlooms`, `ShowStateInfo`, `StartBootstrap`, `ValidateBtcHeaders`, `GenerateOpenRpcDoc`).
 - `org.ethereum.*` — Ethereum compatibility layer inherited from the EthereumJ ancestry. The actual per-network activation **heights** live in the config resources (`rskj-core/src/main/resources/config/{main,testnet,testnet2,regtest}.conf`, under `hardforkActivationHeights` / `consensusRules`). The `org.ethereum.config.blockchain.upgrades` package (`ActivationConfig`, `ConsensusRule`, `NetworkUpgrade`) defines the RSKIP / hard-fork identifiers and the loader (`ActivationConfig.read`) that parses those heights — not the height values themselves. Treat both the config values and this package as consensus-critical.
+- `doc/rpc/` — the JSON-RPC reference: one OpenRPC fragment per method in `doc/rpc/methods/` (e.g. `eth_call.json`), shared schemas in `doc/rpc/components/`, and `template.json`. `./gradlew genRpcDocs` assembles them with `co.rsk.cli.tools.GenerateOpenRpcDoc` into `rskj-core/build/rpc-docs/rskj-openrpc.json`, and `devportal-update.yml` syncs the result to the devportal when `doc/rpc/` changes on `master`. A change to an RPC method's name, parameters or result updates that method's fragment in the same PR.
+- `docs/` — node-operator pages mirrored to the devportal. A page under `docs/03-node-operators/` reaches the devportal only if `.github/workflows/scripts/devportal-update/doc_config.yaml` lists it, so a new page does nothing until it is added there. The JSON-RPC method reference, `docs/03-node-operators/03-json-rpc/06-method-details-part-1.md` and `07-method-details-part-2.md`, is one of the mirrored pages. `docs/README.md` explains the sync.
 - `.github/CODEOWNERS` — `@rsksmart/rsk-core` owns mining-related code; `@rsksmart/rsk-fed` owns peg/bridge. Treat changes to activation heights in config resources as requiring review from both groups, even if current CODEOWNERS path coverage does not enforce that automatically.
 
 ## Sensitive areas (extra scrutiny)
 
-Changes touching the following require deeper review even when the diff is small. Treat unexplained behavioural changes here as potential defects until proven otherwise.
+Changes touching the following require deeper review even when the diff is small. Compare them with `master` and the cited RSKIP, then report only what meets "Before you post a finding".
 
-- `co.rsk.peg`, `co.rsk.mine`, `co.rsk.remasc`, `co.rsk.vm`, `co.rsk.trie`, `co.rsk.validators`, `co.rsk.pcc`.
+- `co.rsk.peg`, `co.rsk.mine`, `co.rsk.remasc`, `co.rsk.vm`, `co.rsk.trie`, `co.rsk.validators`, `co.rsk.pcc`, `co.rsk.core.bc`, `org.ethereum.core`, `org.ethereum.vm`.
 - The per-network activation heights in `config/*.conf` (`hardforkActivationHeights` / `consensusRules`), the `org.ethereum.config.blockchain.upgrades` loader, and any code gated by RSKIP activation flags.
 - Anything that changes consensus behaviour, persistence formats, JSON-RPC response shapes, wire-protocol messages, or block / transaction validation rules.
 - Any new or upgraded dependency (requires a companion `rsksmart/reproducible-builds` PR).
-
-## Trust these instructions
-
-This document is the canonical reference for working in this repository. Trust it. Search the repo only when a step is missing here or has been proven wrong by direct observation.
-
-One scoping caveat: the "trust, don't explore" bias optimizes authoring and CI prediction. For **review correctness specifically, the bias flips** — a claim that existing code is defective, will fail, or is non-idiomatic must be backed by direct observation (an actual failing case, the real file format, or a contradicting in-repo usage), never inferred from this document's silence on a topic.
