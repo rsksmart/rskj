@@ -27,6 +27,7 @@ import co.rsk.test.builders.BlockBuilder;
 import co.rsk.util.HexUtils;
 import com.typesafe.config.ConfigValueFactory;
 import org.bouncycastle.util.encoders.Hex;
+import org.ethereum.config.Constants;
 import org.ethereum.core.Account;
 import org.ethereum.core.Block;
 import org.ethereum.core.DelegationCodeResolver;
@@ -34,7 +35,6 @@ import org.ethereum.core.ImportResult;
 import org.ethereum.core.Rskip545TestSupport;
 import org.ethereum.core.Transaction;
 import org.ethereum.core.TransactionReceipt;
-import org.ethereum.config.Constants;
 import org.ethereum.core.transaction.SetCodeAuthorization;
 import org.ethereum.core.transaction.TransactionType;
 import org.ethereum.core.transaction.parser.util.AccessListCodec;
@@ -54,6 +54,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 
 import java.math.BigInteger;
+import java.util.Collections;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertAll;
@@ -67,6 +68,11 @@ class EthModuleType4CallSimulationTest {
 
     private static final byte CHAIN_ID = 33; // Constants.REGTEST_CHAIN_ID
     private static final BigInteger SELF_SPONSORED_NONCE = BigInteger.ONE;
+    private static final long GAS_ESTIMATION_CAP = 6_800_000L;
+    private static final int TUPLES_OVER_THE_CAP = 272;  // 21,000 + 272 * 25,000 = 6,821,000
+    private static final int TUPLES_UNDER_THE_CAP = 271; // 21,000 + 271 * 25,000 = 6,796,000
+    private static final String REJECTED_OVER_THE_CAP_MESSAGE =
+            "Not enough gas for transaction execution: tx needs: 6821000 tx sent: 6800000";
 
     /** getValue()/setValue(uint256) storage contract, reused from Rskip545RealWorldContractTest. */
     private static final byte[] SIMPLE_STORAGE_INIT = Hex.decode("603980600b6000396000f36004361060205760003560e01c806360fe47b114602557632a1afcd914602d575b600080fd5b600435600055005b60005460005260206000f3");
@@ -658,6 +664,86 @@ class EthModuleType4CallSimulationTest {
 
         RskJsonRpcRequestException ex = assertThrows(RskJsonRpcRequestException.class, () -> ethGas.estimateGas(params, latest));
         assertTrue(ex.getMessage() != null && ex.getMessage().toLowerCase().contains("must be an eoa"), "expected an invalid-sender error, got: " + ex.getMessage());
+    }
+
+    @Test
+    void estimateGas_type4OverTheEstimationCapToAContract_isRejected() {
+        EthModule ethWithCap = buildEthModuleWithGasEstimationCap();
+        CallArgumentsParam params = callArgumentsParam(plainEoaWithNoCode.getAddress(), const42, new byte[0], copiesOfOneAuthorization(TUPLES_OVER_THE_CAP), null);
+        BlockIdentifierParam latest = new BlockIdentifierParam("latest");
+
+        RskJsonRpcRequestException ex = assertThrows(RskJsonRpcRequestException.class, () -> ethWithCap.estimateGas(params, latest));
+
+        assertAll(
+                () -> assertEquals(-32010, ex.getCode()),
+                () -> assertEquals(REJECTED_OVER_THE_CAP_MESSAGE, ex.getMessage()));
+    }
+
+    @Test
+    void estimateGas_type4OverTheEstimationCapToAnEoa_isRejected() {
+        EthModule ethWithCap = buildEthModuleWithGasEstimationCap();
+        CallArgumentsParam params = callArgumentsParam(plainEoaWithNoCode.getAddress(), authorityB.getAddress(), new byte[0], copiesOfOneAuthorization(TUPLES_OVER_THE_CAP), null);
+        BlockIdentifierParam latest = new BlockIdentifierParam("latest");
+
+        RskJsonRpcRequestException ex = assertThrows(RskJsonRpcRequestException.class, () -> ethWithCap.estimateGas(params, latest));
+
+        assertAll(
+                () -> assertEquals(-32010, ex.getCode()),
+                () -> assertEquals(REJECTED_OVER_THE_CAP_MESSAGE, ex.getMessage()));
+    }
+
+    @Test
+    void estimateGas_type4UnderTheEstimationCapToAnEoa_returnsTheIntrinsicCost() {
+        EthModule ethWithCap = buildEthModuleWithGasEstimationCap();
+        CallArgumentsParam params = callArgumentsParam(plainEoaWithNoCode.getAddress(), authorityB.getAddress(), new byte[0], copiesOfOneAuthorization(TUPLES_UNDER_THE_CAP), null);
+
+        long estimate = HexUtils.jsonHexToLong(ethWithCap.estimateGas(params, new BlockIdentifierParam("latest")));
+
+        assertEquals(6_796_000L, estimate);
+    }
+
+    @Test
+    void call_type4WithOneAuthorizationAndGasBelowTheIntrinsicCost_isRejected() {
+        CallArgumentsParam params = type4CallWithOneAuthorization(const42, 40_000);
+        BlockIdentifierParam latest = new BlockIdentifierParam("latest");
+
+        RskJsonRpcRequestException ex = assertThrows(RskJsonRpcRequestException.class, () -> eth.call(params, latest));
+
+        assertAll(
+                () -> assertEquals(-32010, ex.getCode()),
+                () -> assertEquals("Not enough gas for transaction execution: tx needs: 46000 tx sent: 40000", ex.getMessage()));
+    }
+
+    @Test
+    void call_type4WithOneAuthorizationAndGasEqualToTheIntrinsicCost_succeeds() {
+        CallArgumentsParam params = type4CallWithOneAuthorization(authorityB.getAddress(), 46_000);
+
+        assertEquals("0x", eth.call(params, new BlockIdentifierParam("latest")));
+    }
+
+    private CallArgumentsParam type4CallWithOneAuthorization(RskAddress to, long gas) {
+        CallArguments args = new CallArguments();
+        args.setFrom(plainEoaWithNoCode.getAddress().toJsonString());
+        args.setTo(to.toJsonString());
+        args.setGas(toHex(BigInteger.valueOf(gas)));
+        args.setData("0x");
+        args.setType("0x4");
+        args.setAuthorizationList(List.of(toEntry(signedAuthorization())));
+        return TransactionFactoryHelper.toCallArgumentsParam(args);
+    }
+
+    private EthModule buildEthModuleWithGasEstimationCap() {
+        TestSystemProperties config = new TestSystemProperties(rawConfig -> rawConfig.withValue("rpc.gasEstimationCap", ConfigValueFactory.fromAnyRef(GAS_ESTIMATION_CAP)));
+        TransactionExecutorFactory executorFactory = EthModuleTestUtils.buildCustomExecutorFactory(world, config, null, null, null);
+        return EthModuleTestUtils.buildCustomEthModule(world, executorFactory, config);
+    }
+
+    private List<SetCodeAuthorization> copiesOfOneAuthorization(int count) {
+        return Collections.nCopies(count, signedAuthorization());
+    }
+
+    private SetCodeAuthorization signedAuthorization() {
+        return Rskip545TestSupport.createSignedAuthorization(authorityA.getEcKey(), const42, BigInteger.ZERO, CHAIN_ID);
     }
 
     @ParameterizedTest(name = "{0}")
