@@ -22,7 +22,7 @@ import co.rsk.blockchain.utils.BlockGenerator;
 import co.rsk.core.Coin;
 import co.rsk.core.genesis.TestGenesisLoader;
 import co.rsk.crypto.Keccak256;
-import co.rsk.mine.MinerUtils;
+import co.rsk.remasc.RemascTransaction;
 import co.rsk.test.builders.AccountBuilder;
 import co.rsk.test.builders.TransactionBuilder;
 import co.rsk.validators.BlockValidator;
@@ -35,12 +35,14 @@ import org.ethereum.core.Blockchain;
 import org.ethereum.core.ImportResult;
 import org.ethereum.core.Transaction;
 import org.ethereum.core.genesis.GenesisLoader;
+import org.ethereum.listener.EthereumListener;
 import org.ethereum.util.RskTestContext;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.mockito.Mockito;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
@@ -76,6 +78,8 @@ class TransactionPoolQueuedPromotionTest {
     private final Account sender = new AccountBuilder().name("queuedPromotionSender").build();
     private final Account otherSender = new AccountBuilder().name("queuedPromotionOtherSender").build();
     private final Account receiver = new AccountBuilder().name("queuedPromotionReceiver").build();
+    private final Transaction senderNonce1 = tx(sender, 1, 1000);
+    private final Transaction senderNonce2 = tx(sender, 2, 1000);
     private final BlockGenerator blockGenerator = new BlockGenerator();
 
     private RskTestContext context;
@@ -102,6 +106,9 @@ class TransactionPoolQueuedPromotionTest {
         genesis = blockchain.getBestBlock();
         // not calling start() to avoid creating cleaner threads
         pool.processBest(genesis);
+
+        Assertions.assertEquals(SENDER_NONCE_1_HASH, senderNonce1.getHash());
+        Assertions.assertEquals(SENDER_NONCE_2_HASH, senderNonce2.getHash());
     }
 
     @AfterEach
@@ -111,86 +118,132 @@ class TransactionPoolQueuedPromotionTest {
 
     @Test
     void queuedTransactionAtStateNonceBecomesPendingAfterBlockFromOutsideThePool() {
-        Transaction queued = tx(sender, 1, 1000);
         Transaction control = tx(otherSender, 0, 1000);
-        Assertions.assertEquals(SENDER_NONCE_1_HASH, queued.getHash());
-        Assertions.assertTrue(pool.addTransaction(queued).queuedTransactionsWereAdded());
+        addQueued(senderNonce1);
         Assertions.assertTrue(pool.addTransaction(control).pendingTransactionsWereAdded());
 
-        // a transaction the pool never held consumes the sender's nonce 0
-        Block block = connect(genesis, tx(sender, 0, 2000));
-        Assertions.assertEquals(BigInteger.ONE, stateNonce(block, sender));
+        Block block = mineSenderNonce0OutsideThePool(genesis, 2000);
 
         Set<Keccak256> expected = Set.of(SENDER_NONCE_1_HASH, control.getHash());
         Assertions.assertAll(
-                () -> Assertions.assertEquals(expected, hashes(pool.getPendingTransactions()), "pending"),
-                () -> Assertions.assertEquals(
-                        expected,
-                        hashes(new MinerUtils().getAllTransactions(pool, context.getReceivedTxSignatureCache())),
-                        "miner selection"),
-                () -> Assertions.assertTrue(pool.getQueuedTransactions().isEmpty(), "queued"));
+                () -> assertPool("after nonce 0 is mined", expected, Set.of()),
+                () -> Assertions.assertEquals(expected, nextBlockTemplateHashes(block), "next block template"));
     }
 
     @Test
     void queuedSuccessorsArePromotedWithTheTransactionAtStateNonce() {
-        Transaction first = tx(sender, 1, 1000);
-        Transaction second = tx(sender, 2, 1000);
-        Assertions.assertEquals(SENDER_NONCE_1_HASH, first.getHash());
-        Assertions.assertEquals(SENDER_NONCE_2_HASH, second.getHash());
-        Assertions.assertTrue(pool.addTransaction(second).queuedTransactionsWereAdded());
-        Assertions.assertTrue(pool.addTransaction(first).queuedTransactionsWereAdded());
+        addQueued(senderNonce2);
+        addQueued(senderNonce1);
 
-        // a transaction the pool never held consumes the sender's nonce 0
-        Block block = connect(genesis, tx(sender, 0, 2000));
+        mineSenderNonce0OutsideThePool(genesis, 2000);
+
+        assertPool("after nonce 0 is mined", Set.of(SENDER_NONCE_1_HASH, SENDER_NONCE_2_HASH), Set.of());
+    }
+
+    @Test
+    void queuedTransactionsOfEachSenderArePromotedAtTheirOwnStateNonce() {
+        Transaction otherSenderNonce2 = tx(otherSender, 2, 1000);
+        addQueued(senderNonce1);
+        addQueued(otherSenderNonce2);
+
+        Block block = connect(genesis, tx(sender, 0, 2000), tx(otherSender, 0, 2000), tx(otherSender, 1, 2000));
         Assertions.assertEquals(BigInteger.ONE, stateNonce(block, sender));
+        Assertions.assertEquals(BigInteger.TWO, stateNonce(block, otherSender));
 
-        Assertions.assertAll(
-                () -> Assertions.assertEquals(
-                        Set.of(SENDER_NONCE_1_HASH, SENDER_NONCE_2_HASH), hashes(pool.getPendingTransactions()), "pending"),
-                () -> Assertions.assertTrue(pool.getQueuedTransactions().isEmpty(), "queued"));
+        assertPool("after the block", Set.of(SENDER_NONCE_1_HASH, otherSenderNonce2.getHash()), Set.of());
+    }
+
+    @Test
+    void queuedTransactionIsPromotedWhenAReorgBringsItsPredecessor() {
+        addQueued(senderNonce1);
+        connect(connect(genesis));
+
+        // a competing branch consumes the sender's nonce 0 in its first block and wins with its third
+        Block side1 = connectSide(genesis, tx(sender, 0, 2000));
+        Block side2 = connectSide(side1);
+        assertPool("before the reorg", Set.of(), Set.of(SENDER_NONCE_1_HASH));
+
+        Block newBest = connect(side2);
+        Assertions.assertEquals(BigInteger.ONE, stateNonce(newBest, sender));
+
+        assertPool("after the reorg", Set.of(SENDER_NONCE_1_HASH), Set.of());
+    }
+
+    @Test
+    void promotedTransactionsAreAnnouncedAsPending() {
+        addQueued(senderNonce2);
+        addQueued(senderNonce1);
+        EthereumListener listener = Mockito.mock(EthereumListener.class);
+        context.getCompositeEthereumListener().addListener(listener);
+
+        mineSenderNonce0OutsideThePool(genesis, 2000);
+
+        // events are delivered on another thread
+        Mockito.verify(listener, Mockito.timeout(5000))
+                .onPendingTransactionsReceived(List.of(senderNonce1, senderNonce2));
     }
 
     @Test
     void queuedTransactionAtStateNonceThatCannotPayIsDroppedAndItsSuccessorStaysQueued() {
-        Transaction first = tx(sender, 1, 1000);
-        Transaction second = tx(sender, 2, 1000);
-        Assertions.assertEquals(SENDER_NONCE_1_HASH, first.getHash());
-        Assertions.assertEquals(SENDER_NONCE_2_HASH, second.getHash());
-        Assertions.assertTrue(pool.addTransaction(second).queuedTransactionsWereAdded());
-        Assertions.assertTrue(pool.addTransaction(first).queuedTransactionsWereAdded());
+        addQueued(senderNonce2);
+        addQueued(senderNonce1);
 
-        // a transaction the pool never held consumes the sender's nonce 0 and leaves 1000 wei,
-        // less than the 21000 wei of gas the nonce 1 transaction needs
-        Block block = connect(genesis, tx(sender, 0, 999_999_999_999_978_000L));
-        Assertions.assertEquals(BigInteger.ONE, stateNonce(block, sender));
+        // leaves 1000 wei, less than the 21000 wei of gas the nonce 1 transaction needs
+        Block block = mineSenderNonce0OutsideThePool(genesis, 999_999_999_999_978_000L);
         Assertions.assertEquals(Coin.valueOf(1000), balance(block, sender));
 
-        Assertions.assertAll(
-                () -> Assertions.assertTrue(pool.getPendingTransactions().isEmpty(), "pending"),
-                () -> Assertions.assertEquals(
-                        Set.of(SENDER_NONCE_2_HASH), hashes(pool.getQueuedTransactions()), "queued"));
+        assertPool("after nonce 0 is mined", Set.of(), Set.of(SENDER_NONCE_2_HASH));
     }
 
     @Test
     void gappedQueuedTransactionStaysQueuedAndAgesOut() {
-        Transaction gapped = tx(sender, 2, 1000);
-        Assertions.assertEquals(SENDER_NONCE_2_HASH, gapped.getHash());
-        Assertions.assertTrue(pool.addTransaction(gapped).queuedTransactionsWereAdded());
-        Assertions.assertEquals(OUTDATED_THRESHOLD_IN_BLOCKS, context.getRskSystemProperties().txOutdatedThreshold());
+        addQueued(senderNonce2);
 
         // the sender's state nonce stays 0, so the gap never closes
-        Block best = genesis;
-        for (int i = 0; i < OUTDATED_THRESHOLD_IN_BLOCKS; i++) {
-            best = connect(best);
-            Assertions.assertTrue(pool.getPendingTransactions().isEmpty(), "pending at block " + best.getNumber());
-            Assertions.assertEquals(
-                    Set.of(SENDER_NONCE_2_HASH), hashes(pool.getQueuedTransactions()), "queued at block " + best.getNumber());
-        }
+        Block best = connectEmptyBlocksUpToOutdatedThreshold(Set.of(SENDER_NONCE_2_HASH));
 
         // one block past the threshold the age cleaner drops it, which it would not if each block re-admitted it
         connect(best);
-        Assertions.assertTrue(pool.getPendingTransactions().isEmpty(), "pending");
-        Assertions.assertTrue(pool.getQueuedTransactions().isEmpty(), "queued");
+        assertPool("past the threshold", Set.of(), Set.of());
+    }
+
+    private void addQueued(Transaction tx) {
+        Assertions.assertTrue(pool.addTransaction(tx).queuedTransactionsWereAdded());
+    }
+
+    /**
+     * Connects a block in which a transaction the pool never held consumes the sender's nonce 0.
+     */
+    private Block mineSenderNonce0OutsideThePool(Block parent, long valueInWei) {
+        Block block = connect(parent, tx(sender, 0, valueInWei));
+        Assertions.assertEquals(BigInteger.ONE, stateNonce(block, sender));
+        return block;
+    }
+
+    private Block connectEmptyBlocksUpToOutdatedThreshold(Set<Keccak256> expectedQueued) {
+        Assertions.assertEquals(OUTDATED_THRESHOLD_IN_BLOCKS, context.getRskSystemProperties().txOutdatedThreshold());
+        Block best = genesis;
+        for (int i = 0; i < OUTDATED_THRESHOLD_IN_BLOCKS; i++) {
+            best = connect(best);
+            assertPool("at block " + best.getNumber(), Set.of(), expectedQueued);
+        }
+        return best;
+    }
+
+    private void assertPool(String when, Set<Keccak256> expectedPending, Set<Keccak256> expectedQueued) {
+        Assertions.assertAll(
+                () -> Assertions.assertEquals(expectedPending, hashes(pool.getPendingTransactions()), "pending " + when),
+                () -> Assertions.assertEquals(expectedQueued, hashes(pool.getQueuedTransactions()), "queued " + when));
+    }
+
+    private Set<Keccak256> nextBlockTemplateHashes(Block parent) {
+        context.getMinerServer().buildBlockToMine(parent, false);
+        Block template = context.getMinerServer().getLatestBlock().orElseThrow();
+        Assertions.assertEquals(parent.getHash(), template.getParentHash());
+        // every template ends with the REMASC transaction, which does not come from the pool
+        return hashes(template.getTransactionsList().stream()
+                .filter(t -> !(t instanceof RemascTransaction))
+                .collect(Collectors.toList()));
     }
 
     private BigInteger stateNonce(Block block, Account account) {
@@ -212,10 +265,21 @@ class TransactionPoolQueuedPromotionTest {
     }
 
     private Block connect(Block parent, Transaction... txs) {
+        Block block = executedChild(parent, txs);
+        Assertions.assertEquals(ImportResult.IMPORTED_BEST, blockchain.tryToConnect(block));
+        return block;
+    }
+
+    private Block connectSide(Block parent, Transaction... txs) {
+        Block block = executedChild(parent, txs);
+        Assertions.assertEquals(ImportResult.IMPORTED_NOT_BEST, blockchain.tryToConnect(block));
+        return block;
+    }
+
+    private Block executedChild(Block parent, Transaction... txs) {
         Block block = blockGenerator.createChildBlock(parent, Arrays.asList(txs));
         context.getBlockExecutor().executeAndFillAll(block, parent.getHeader());
         block.seal();
-        Assertions.assertEquals(ImportResult.IMPORTED_BEST, blockchain.tryToConnect(block));
         return block;
     }
 
