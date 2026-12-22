@@ -20,6 +20,9 @@ package org.ethereum.core;
 import co.rsk.core.Coin;
 import org.ethereum.config.blockchain.upgrades.ActivationConfigsForTest;
 import org.ethereum.core.transaction.TransactionType;
+import org.ethereum.crypto.ECKey;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.api.Test;
 
 import java.math.BigInteger;
@@ -27,7 +30,9 @@ import java.util.Collections;
 import java.util.List;
 
 import static org.ethereum.core.Rskip545TestSupport.minimalAuthorization;
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -135,6 +140,22 @@ class EffectiveGasPriceTest {
             assertTrue(tx.getGasPrice().compareTo(tx.effectiveGasPrice(Coin.valueOf(baseFee))) >= 0,
                     "ceiling fell below the charged price at base fee " + baseFee);
         }
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = TransactionType.class, names = {"TYPE_2", "TYPE_4"})
+    void aDecodedDynamicFeeTransactionKeepsItsBytesHashSenderAndPrices(TransactionType type) {
+        Transaction signed = feeCapped(type, Coin.valueOf(100), Coin.valueOf(300));
+        signed.sign(new ECKey().getPrivKeyBytes());
+
+        Transaction decoded = Transaction.fromRaw(signed.getEncoded());
+
+        assertArrayEquals(signed.getEncoded(), decoded.getEncoded());
+        assertEquals(signed.getHash(), decoded.getHash());
+        assertEquals(signed.getSender(), decoded.getSender());
+        assertNull(decoded.getDecodedGasPrice());
+        assertEquals(Coin.valueOf(300), decoded.getGasPrice());
+        assertEquals(Coin.valueOf(110), decoded.effectiveGasPrice(BASE_FEE));
     }
 
     private Transaction feeCapped(Coin maxPriorityFeePerGas, Coin maxFeePerGas) {

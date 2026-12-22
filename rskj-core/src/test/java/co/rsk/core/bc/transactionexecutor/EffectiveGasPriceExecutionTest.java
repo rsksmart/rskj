@@ -18,6 +18,8 @@
 package co.rsk.core.bc.transactionexecutor;
 
 import co.rsk.blockchain.utils.BlockGenerator;
+import co.rsk.core.BlockDifficulty;
+import co.rsk.rpc.modules.eth.subscribe.BlockHeaderNotification;
 import co.rsk.config.TestSystemProperties;
 import co.rsk.core.Coin;
 import co.rsk.core.RskAddress;
@@ -33,9 +35,17 @@ import org.ethereum.core.Rskip545TestSupport;
 import org.ethereum.core.Transaction;
 import org.ethereum.core.TransactionBuilder;
 import org.ethereum.core.TransactionExecutor;
+import org.ethereum.core.TransactionReceipt;
 import org.ethereum.core.transaction.TransactionType;
 import org.ethereum.crypto.ECKey;
+import org.ethereum.db.BlockStore;
 import org.ethereum.db.BlockStoreDummy;
+import org.ethereum.db.TransactionInfo;
+import org.ethereum.rpc.dto.BlockResultDTO;
+import org.ethereum.rpc.dto.TransactionReceiptDTO;
+import org.ethereum.rpc.dto.TransactionResultDTO;
+import org.ethereum.vm.DataWord;
+import org.ethereum.vm.PrecompiledContracts;
 import org.ethereum.vm.program.invoke.ProgramInvokeFactoryImpl;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -57,13 +67,16 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 class EffectiveGasPriceExecutionTest {
 
     private static final long BASE_FEE = 10L;
     private static final long TIP = 100L;
-    private static final long LOOSE_FEE_CAP = 300L;
-    private static final long BINDING_FEE_CAP = 105L;
+    private static final long HIGH_MAX_FEE_PER_GAS = 300L;
+    private static final long LOW_MAX_FEE_PER_GAS = 105L;
     private static final long PRICE_WITH_WHOLE_TIP = BASE_FEE + TIP;
 
     private static final long TRANSFER_GAS = 21_000L;
@@ -71,17 +84,21 @@ class EffectiveGasPriceExecutionTest {
     private static final long VALUE = 1_000L;
     private static final Coin SENDER_INITIAL_BALANCE = Coin.valueOf(100_000_000L);
 
+    private static final DataWord GASPRICE_SLOT = DataWord.ZERO;
+    private static final DataWord BASEFEE_SLOT = DataWord.ONE;
+
     private TestSystemProperties config;
     private Repository track;
     private Account sender;
     private RskAddress receiver;
     private Block block;
     private TransactionExecutorFactory transactionExecutorFactory;
+    private BlockTxSignatureCache signatureCache;
 
     @BeforeEach
     void setUp() {
         config = new TestSystemProperties();
-        BlockTxSignatureCache signatureCache = new BlockTxSignatureCache(new ReceivedTxSignatureCache());
+        signatureCache = new BlockTxSignatureCache(new ReceivedTxSignatureCache());
         transactionExecutorFactory = new TransactionExecutorFactory(
                 config,
                 new BlockStoreDummy(),
@@ -107,20 +124,20 @@ class EffectiveGasPriceExecutionTest {
         assertEquals(Coin.valueOf(BASE_FEE), block.getMinimumGasPrice());
     }
 
-    static Stream<Arguments> feeCappedCases() {
+    static Stream<Arguments> dynamicFeeCases() {
         return Stream.of(
-                Arguments.of(TransactionType.TYPE_2, LOOSE_FEE_CAP, PRICE_WITH_WHOLE_TIP),
-                Arguments.of(TransactionType.TYPE_2, BINDING_FEE_CAP, BINDING_FEE_CAP),
-                Arguments.of(TransactionType.TYPE_4, LOOSE_FEE_CAP, PRICE_WITH_WHOLE_TIP),
-                Arguments.of(TransactionType.TYPE_4, BINDING_FEE_CAP, BINDING_FEE_CAP)
+                Arguments.of(TransactionType.TYPE_2, HIGH_MAX_FEE_PER_GAS, PRICE_WITH_WHOLE_TIP),
+                Arguments.of(TransactionType.TYPE_2, LOW_MAX_FEE_PER_GAS, LOW_MAX_FEE_PER_GAS),
+                Arguments.of(TransactionType.TYPE_4, HIGH_MAX_FEE_PER_GAS, PRICE_WITH_WHOLE_TIP),
+                Arguments.of(TransactionType.TYPE_4, LOW_MAX_FEE_PER_GAS, LOW_MAX_FEE_PER_GAS)
         );
     }
 
     @ParameterizedTest(name = "{0} with maxFeePerGas {1} pays {2}")
-    @MethodSource("feeCappedCases")
+    @MethodSource("dynamicFeeCases")
     void aSuccessfulCallPaysTheEffectivePriceForTheGasItUsedAndGetsTheRestBack(
             TransactionType type, long maxFeePerGas, long expectedPrice) {
-        TransactionExecutor executor = execute(feeCapped(type, maxFeePerGas, receiver, new byte[0]));
+        TransactionExecutor executor = execute(dynamicFeeTx(type, maxFeePerGas, receiver, new byte[0]));
 
         assertNull(executor.getResult().getException());
         long gasUsed = executor.getGasConsumed();
@@ -134,18 +151,18 @@ class EffectiveGasPriceExecutionTest {
 
     @Test
     void aType2TransferUsesExactlyTheIntrinsicGas() {
-        TransactionExecutor executor = execute(feeCapped(TransactionType.TYPE_2, LOOSE_FEE_CAP, receiver, new byte[0]));
+        TransactionExecutor executor = execute(dynamicFeeTx(TransactionType.TYPE_2, HIGH_MAX_FEE_PER_GAS, receiver, new byte[0]));
 
         assertEquals(TRANSFER_GAS, executor.getGasConsumed());
         assertEquals(Coin.valueOf(PRICE_WITH_WHOLE_TIP * TRANSFER_GAS), executor.getPaidFees());
     }
 
     @ParameterizedTest(name = "{0} with maxFeePerGas {1} pays {2}")
-    @MethodSource("feeCappedCases")
+    @MethodSource("dynamicFeeCases")
     void aFailingPrecompileCallPaysTheEffectivePriceForTheWholeGasLimit(
             TransactionType type, long maxFeePerGas, long expectedPrice) {
         TransactionExecutor executor = execute(
-                feeCapped(type, maxFeePerGas, FAILING_PRECOMPILE_ADDR, new byte[]{WRITE_STORAGE}));
+                dynamicFeeTx(type, maxFeePerGas, FAILING_PRECOMPILE_ADDR, new byte[]{WRITE_STORAGE}));
 
         assertNotNull(executor.getResult().getException());
         Coin fee = Coin.valueOf(expectedPrice * GAS_LIMIT);
@@ -169,40 +186,129 @@ class EffectiveGasPriceExecutionTest {
     }
 
     @Test
-    void aBalanceOneShortOfTheFeeCapTimesTheGasLimitIsRejected() {
+    void aBalanceOneShortOfMaxFeePerGasTimesTheGasLimitIsRejected() {
         setSenderBalance(mostTheTransactionCanCost().subtract(Coin.valueOf(1)));
         Coin balanceBefore = track.getBalance(sender.getAddress());
 
         TransactionExecutor executor = transactionExecutorFactory.newInstance(
-                feeCapped(TransactionType.TYPE_2, LOOSE_FEE_CAP, receiver, new byte[0]),
+                dynamicFeeTx(TransactionType.TYPE_2, HIGH_MAX_FEE_PER_GAS, receiver, new byte[0]),
                 0, block.getCoinbase(), track, block, 0L);
 
-        assertFalse(executor.executeTransaction(),
-                "the balance must cover gasLimit * maxFeePerGas, not gasLimit * the price charged");
+        assertFalse(executor.executeTransaction(), "the balance must cover gasLimit * maxFeePerGas, not gasLimit * the price charged");
         assertEquals(balanceBefore, track.getBalance(sender.getAddress()));
     }
 
     @Test
-    void aBalanceOfExactlyTheFeeCapTimesTheGasLimitIsAcceptedAndChargedTheEffectivePrice() {
+    void aBalanceOfExactlyMaxFeePerGasTimesTheGasLimitIsAcceptedAndChargedTheEffectivePrice() {
         setSenderBalance(mostTheTransactionCanCost());
         Coin balanceBefore = track.getBalance(sender.getAddress());
 
-        TransactionExecutor executor = execute(feeCapped(TransactionType.TYPE_2, LOOSE_FEE_CAP, receiver, new byte[0]));
+        TransactionExecutor executor = execute(dynamicFeeTx(TransactionType.TYPE_2, HIGH_MAX_FEE_PER_GAS, receiver, new byte[0]));
 
         Coin fee = Coin.valueOf(PRICE_WITH_WHOLE_TIP * TRANSFER_GAS);
         assertEquals(fee, executor.getPaidFees());
         assertEquals(balanceBefore.subtract(fee).subtract(Coin.valueOf(VALUE)), track.getBalance(sender.getAddress()));
     }
 
+    @Test
+    void aType1TransactionPaysItsStatedPriceWhateverTheBaseFee() {
+        long gasPrice = 50L;
+        Transaction tx = signed(baseBuilder(receiver, new byte[0])
+                .type(TransactionType.TYPE_1)
+                .gasPrice(BigInteger.valueOf(gasPrice)));
+
+        TransactionExecutor executor = execute(tx);
+
+        Coin fee = Coin.valueOf(gasPrice * executor.getGasConsumed());
+        assertEquals(fee, executor.getPaidFees());
+        assertEquals(SENDER_INITIAL_BALANCE.subtract(fee).subtract(Coin.valueOf(VALUE)),
+                track.getBalance(sender.getAddress()));
+    }
+
+    @ParameterizedTest(name = "{0} with maxFeePerGas {1} pays {2}")
+    @MethodSource("dynamicFeeCases")
+    void theFeeCollectedForTheMinersIsTheEffectivePriceTimesTheGasUsed(
+            TransactionType type, long maxFeePerGas, long expectedPrice) {
+        assertTrue(config.isRemascEnabled());
+        Coin collectedBefore = track.getBalance(PrecompiledContracts.REMASC_ADDR);
+
+        TransactionExecutor executor = execute(dynamicFeeTx(type, maxFeePerGas, receiver, new byte[0]));
+
+        assertEquals(Coin.valueOf(expectedPrice * executor.getGasConsumed()),
+                track.getBalance(PrecompiledContracts.REMASC_ADDR).subtract(collectedBefore),
+                "what the sender is charged and what is collected must be the same amount");
+    }
+
+    @ParameterizedTest(name = "{0} with maxFeePerGas {1} pays {2}")
+    @MethodSource("dynamicFeeCases")
+    void gasPriceOpcodeReceiptAndMinedTransactionReportThePriceCharged(TransactionType type, long maxFeePerGas, long expectedPrice) {
+        RskAddress probe = deployPriceProbe();
+        Transaction tx = dynamicFeeTx(type, maxFeePerGas, probe, new byte[0]);
+
+        TransactionExecutor executor = execute(tx);
+
+        assertNull(executor.getResult().getException());
+        String expectedHex = "0x" + Long.toHexString(expectedPrice);
+        assertEquals(DataWord.valueOf(expectedPrice), track.getStorageValue(probe, GASPRICE_SLOT));
+        assertEquals(Coin.valueOf(expectedPrice * executor.getGasConsumed()), executor.getPaidFees());
+        assertEquals(expectedHex, receiptOf(executor, tx).getEffectiveGasPrice());
+        assertEquals(expectedHex, new TransactionResultDTO(block, 0, tx, false, signatureCache).getGasPrice());
+    }
+
+    @Test
+    void theTipAContractCanDeriveIsGasPriceMinusBaseFee() {
+        RskAddress probe = deployPriceProbe();
+
+        execute(dynamicFeeTx(TransactionType.TYPE_2, HIGH_MAX_FEE_PER_GAS, probe, new byte[0]));
+
+        long gasPrice = track.getStorageValue(probe, GASPRICE_SLOT).longValue();
+        long baseFee = track.getStorageValue(probe, BASEFEE_SLOT).longValue();
+        assertEquals(TIP, gasPrice - baseFee);
+    }
+
+
+    @Test
+    void baseFeeOpcodeBlockResultAndNewHeadsReportTheBlocksMinimumGasPrice() {
+        RskAddress probe = deployPriceProbe();
+        BlockStore blockStore = mock(BlockStore.class);
+        when(blockStore.getTotalDifficultyForHash(any())).thenReturn(BlockDifficulty.ONE);
+
+        execute(dynamicFeeTx(TransactionType.TYPE_2, HIGH_MAX_FEE_PER_GAS, probe, new byte[0]));
+
+        String expectedHex = "0x" + Long.toHexString(BASE_FEE);
+        BlockResultDTO blockResult = BlockResultDTO.fromBlock(block, false, blockStore, false, false, signatureCache, config.getActivationConfig());
+        assertEquals(DataWord.valueOf(BASE_FEE), track.getStorageValue(probe, BASEFEE_SLOT));
+        assertEquals(expectedHex, blockResult.getBaseFeePerGas());
+        assertEquals(expectedHex, blockResult.getMinimumGasPrice());
+        assertEquals(expectedHex, new BlockHeaderNotification(block, config.getActivationConfig()).getBaseFeePerGas());
+    }
+
+    private RskAddress deployPriceProbe() {
+        // GASPRICE PUSH1 0 SSTORE, BASEFEE PUSH1 1 SSTORE, STOP: keeps what the two opcodes return in slots 0 and 1
+        final byte[] PRICE_PROBE_CODE = {0x3a, 0x60, 0x00, 0x55, 0x48, 0x60, 0x01, 0x55, 0x00};
+        RskAddress probe = createAccount("effectiveGasPriceProbe").getAddress();
+        track.createAccount(probe);
+        track.initializeStorage(probe);
+        track.saveCode(probe, PRICE_PROBE_CODE);
+        return probe;
+    }
+
+    private TransactionReceiptDTO receiptOf(TransactionExecutor executor, Transaction tx) {
+        TransactionReceipt receipt = executor.getReceipt();
+        receipt.setTransaction(tx);
+        TransactionInfo txInfo = new TransactionInfo(receipt, block.getHash().getBytes(), 0);
+        return new TransactionReceiptDTO(block, txInfo, signatureCache);
+    }
+
     private static Coin mostTheTransactionCanCost() {
-        return Coin.valueOf(LOOSE_FEE_CAP * GAS_LIMIT + VALUE);
+        return Coin.valueOf(HIGH_MAX_FEE_PER_GAS * GAS_LIMIT + VALUE);
     }
 
     private void setSenderBalance(Coin balance) {
         track.addBalance(sender.getAddress(), balance.subtract(track.getBalance(sender.getAddress())));
     }
 
-    private Transaction feeCapped(TransactionType type, long maxFeePerGas, RskAddress to, byte[] data) {
+    private Transaction dynamicFeeTx(TransactionType type, long maxFeePerGas, RskAddress to, byte[] data) {
         TransactionBuilder builder = baseBuilder(to, data)
                 .type(type)
                 .maxPriorityFeePerGas(Coin.valueOf(TIP))
@@ -211,8 +317,7 @@ class EffectiveGasPriceExecutionTest {
         if (type == TransactionType.TYPE_4) {
             byte chainId = config.getNetworkConstants().getChainId();
             RskAddress delegate = new RskAddress(new ECKey().getAddress());
-            builder.authorizationList(List.of(
-                    Rskip545TestSupport.createSignedAuthorization(new ECKey(), delegate, BigInteger.ZERO, chainId)));
+            builder.authorizationList(List.of(Rskip545TestSupport.createSignedAuthorization(new ECKey(), delegate, BigInteger.ZERO, chainId)));
         }
 
         return signed(builder);

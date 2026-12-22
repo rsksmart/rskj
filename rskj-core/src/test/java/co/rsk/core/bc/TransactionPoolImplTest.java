@@ -905,7 +905,40 @@ class TransactionPoolImplTest {
                 "the pending block must carry the best block's minimum gas price as its base fee");
     }
 
+
+    @Test
+    void aDynamicFeeTxIsReplacedOnlyWhenThePriceItPaysIsBumped() {
+        createTestAccounts(2, Coin.valueOf(10_000_000));
+        Block best = new BlockBuilder(null, null, null)
+                .parent(blockChain.getBestBlock())
+                .minGasPrice(BigInteger.TEN)
+                .build();
+        transactionPool.processBest(best);
+        Transaction pending = dynamicFeeTx(0, 1, 30);
+        Transaction sameTipHigherMaxFeePerGas = dynamicFeeTx(0, 1, 100);
+        Transaction higherTip = dynamicFeeTx(0, 6, 30);
+        Assertions.assertTrue(transactionPool.addTransaction(pending).transactionsWereAdded());
+
+        TransactionPoolAddResult rejected = transactionPool.addTransaction(sameTipHigherMaxFeePerGas);
+
+        // both pay 10 + 1 = 11
+        Assertions.assertFalse(rejected.transactionsWereAdded());
+        Assertions.assertEquals("gas price not enough to bump transaction", rejected.getErrorMessage());
+
+        TransactionPoolAddResult replaced = transactionPool.addTransaction(higherTip);
+
+        // 10 + 6 = 16 clears the 40% bump over 11
+        Assertions.assertTrue(replaced.transactionsWereAdded(), replaced.getErrorMessage());
+        List<Transaction> pendingTransactions = transactionPool.getPendingTransactions();
+        Assertions.assertEquals(1, pendingTransactions.size());
+        Assertions.assertEquals(higherTip.getHash(), pendingTransactions.get(0).getHash());
+    }
+
     private static Transaction feeCappedTx(int nonce) {
+        return dynamicFeeTx(nonce, 1, 30);
+    }
+
+    private static Transaction dynamicFeeTx(int nonce, long maxPriorityFeePerGas, long maxFeePerGas) {
         return new TransactionBuilder()
                 .sender(createAccount(1))
                 .receiver(createAccount(2))
@@ -913,8 +946,8 @@ class TransactionPoolImplTest {
                 .value(BigInteger.ZERO)
                 .gasLimit(BigInteger.valueOf(21000))
                 .transactionType(TransactionType.TYPE_2.getByteCode())
-                .maxPriorityFeePerGas(BigInteger.ONE)
-                .maxFeePerGas(BigInteger.valueOf(30))
+                .maxPriorityFeePerGas(BigInteger.valueOf(maxPriorityFeePerGas))
+                .maxFeePerGas(BigInteger.valueOf(maxFeePerGas))
                 .build();
     }
 

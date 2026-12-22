@@ -25,6 +25,7 @@ import org.ethereum.config.blockchain.upgrades.ActivationConfig;
 import org.ethereum.config.blockchain.upgrades.ConsensusRule;
 import org.ethereum.core.Block;
 import org.ethereum.core.Transaction;
+import org.ethereum.core.transaction.TransactionType;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -98,5 +99,35 @@ class BlockTxsMaxGasPriceRuleTest {
         when(block.getTransactionsList()).thenReturn(ImmutableList.of(txLessGasPriceThanCap, txMoreGasPriceThanCap));
 
         Assertions.assertFalse(validator.isValid(block)); // now invalid up due to txMoreGasPriceThanCap
+    }
+
+
+    @Test
+    void isValid_aDynamicFeeTxIsJudgedByThePriceItPaysNotByItsMaxFeePerGas() {
+        when(activationConfig.isActive(ConsensusRule.RSKIP252, BEST_BLOCK_NUMBER)).thenReturn(true);
+        long tipThatLandsOnTheCap = GAS_PRICE_CAP - MIN_GAS_PRICE.asBigInteger().longValue();
+        long maxFeePerGasFarAboveTheCap = GAS_PRICE_CAP * 10;
+
+        when(block.getTransactionsList()).thenReturn(ImmutableList.of(
+                dynamicFeeTx(tipThatLandsOnTheCap, maxFeePerGasFarAboveTheCap)));
+        Assertions.assertTrue(validator.isValid(block));
+
+        when(block.getTransactionsList()).thenReturn(ImmutableList.of(
+                dynamicFeeTx(tipThatLandsOnTheCap + 1, maxFeePerGasFarAboveTheCap)));
+        Assertions.assertFalse(validator.isValid(block));
+    }
+
+    private static Transaction dynamicFeeTx(long maxPriorityFeePerGas, long maxFeePerGas) {
+        return Transaction.builder()
+                .type(TransactionType.TYPE_2)
+                .chainId((byte) 33)
+                .nonce(new byte[]{1})
+                .gasLimit(new byte[]{0x52, 0x08})
+                .receiveAddress("0000000000000000000000000000000000000001")
+                .value(Coin.ZERO)
+                .data(new byte[0])
+                .maxPriorityFeePerGas(Coin.valueOf(maxPriorityFeePerGas))
+                .maxFeePerGas(Coin.valueOf(maxFeePerGas))
+                .build();
     }
 }

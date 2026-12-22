@@ -22,11 +22,13 @@ import co.rsk.core.Coin;
 import co.rsk.crypto.Keccak256;
 import org.ethereum.core.Block;
 import org.ethereum.core.Transaction;
+import org.ethereum.core.transaction.TransactionType;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 
 /**
@@ -91,6 +93,48 @@ class TxsMinGasPriceValidatorTest {
         TxsMinGasPriceRule tmgpv = new TxsMinGasPriceRule();
 
         Assertions.assertFalse(tmgpv.isValid(block));
+    }
+
+    @Test
+    void blockWithADynamicFeeTxWhoseMaxFeePerGasIsUnderTheMgpIsInvalid() {
+        Block block = blockWithMinimumGasPrice(BLOCK_MGP);
+        Transaction tx = dynamicFeeTx(Coin.valueOf(5), BLOCK_MGP.subtract(Coin.valueOf(1)));
+        Mockito.when(block.getTransactionsList()).thenReturn(Collections.singletonList(tx));
+
+        Assertions.assertFalse(new TxsMinGasPriceRule().isValid(block));
+    }
+
+    @Test
+    void blockWithADynamicFeeTxWhoseMaxFeePerGasEqualsTheMgpIsValidAndPaysTheMgp() {
+        Block block = blockWithMinimumGasPrice(BLOCK_MGP);
+        Transaction tx = dynamicFeeTx(Coin.valueOf(5), BLOCK_MGP);
+        Mockito.when(block.getTransactionsList()).thenReturn(Collections.singletonList(tx));
+
+        Assertions.assertTrue(new TxsMinGasPriceRule().isValid(block));
+        Assertions.assertEquals(BLOCK_MGP, tx.effectiveGasPrice(BLOCK_MGP), "maxFeePerGas leaves no room for a tip");
+    }
+
+    @Test
+    void blockWithADynamicFeeTxWhoseTipIsUnderTheMgpIsValid() {
+        Block block = blockWithMinimumGasPrice(BLOCK_MGP);
+        Transaction tx = dynamicFeeTx(Coin.valueOf(1), BLOCK_MGP.add(Coin.valueOf(20)));
+        Mockito.when(block.getTransactionsList()).thenReturn(Collections.singletonList(tx));
+
+        Assertions.assertTrue(new TxsMinGasPriceRule().isValid(block));
+    }
+
+    private static Transaction dynamicFeeTx(Coin maxPriorityFeePerGas, Coin maxFeePerGas) {
+        return Transaction.builder()
+                .type(TransactionType.TYPE_2)
+                .chainId((byte) 33)
+                .nonce(new byte[]{1})
+                .gasLimit(new byte[]{0x52, 0x08})
+                .receiveAddress("0000000000000000000000000000000000000001")
+                .value(Coin.ZERO)
+                .data(new byte[0])
+                .maxPriorityFeePerGas(maxPriorityFeePerGas)
+                .maxFeePerGas(maxFeePerGas)
+                .build();
     }
 
     private List<Transaction> buildTxList(int validTxNbr, int invalidTxNbr, Coin blockGasPrice) {
