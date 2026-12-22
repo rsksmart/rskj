@@ -332,9 +332,10 @@ public class TransactionPoolImpl implements TransactionPool {
             }
         }
 
-        promoteQueuedTransactionsAtStateNonce();
-
+        // expire first: promotion renews a transaction's age, so an expired one would outlive its successors
         removeObsoleteTransactions(this.outdatedThreshold, this.outdatedTimeout);
+
+        promoteQueuedTransactionsAtStateNonce();
 
         if (listener != null) {
             EventDispatchThread.invokeLater(() -> listener.onTransactionPoolChanged(TransactionPoolImpl.this));

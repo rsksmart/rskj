@@ -207,6 +207,18 @@ class TransactionPoolQueuedPromotionTest {
         assertPool("past the threshold", Set.of(), Set.of());
     }
 
+    @Test
+    void queuedTransactionsThatExpireAtTheBlockReachingTheirNonceAreNotPromoted() {
+        addQueued(senderNonce2);
+        addQueued(senderNonce1);
+        Block best = connectEmptyBlocksUpToOutdatedThreshold(Set.of(SENDER_NONCE_1_HASH, SENDER_NONCE_2_HASH));
+
+        // the block that makes nonce 1 executable is also the one past the threshold
+        mineSenderNonce0OutsideThePool(best, 2000);
+
+        assertPool("past the threshold", Set.of(), Set.of());
+    }
+
     private void addQueued(Transaction tx) {
         Assertions.assertTrue(pool.addTransaction(tx).queuedTransactionsWereAdded());
     }
