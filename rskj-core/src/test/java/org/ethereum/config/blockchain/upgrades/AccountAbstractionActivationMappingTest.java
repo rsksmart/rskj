@@ -23,7 +23,7 @@ import com.typesafe.config.ConfigValueFactory;
 import org.ethereum.config.SystemProperties;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.ValueSource;
+import org.junit.jupiter.params.provider.CsvSource;
 
 import java.util.List;
 
@@ -40,17 +40,21 @@ class AccountAbstractionActivationMappingTest {
     private static final List<ConsensusRule> CARDAMOM_RULES = List.of(
             ConsensusRule.RSKIP543, ConsensusRule.RSKIP545, ConsensusRule.RSKIP546, ConsensusRule.RSKIP692);
 
-    // Far above any real height, to tell "never active" apart from "active later"
-    private static final long FAR_FUTURE = 1_000_000_000_000L;
-
+    /**
+     * Deliberate tripwire: the heights are written out, so a commit that moves the activation of these rules on any
+     * network must also update this test.
+     */
     @ParameterizedTest(name = "{0}")
-    @ValueSource(strings = {"config/main", "config/testnet", "config/testnet2", "config/regtest"})
-    void accountAbstractionRules_activateExactlyWithTheirHardforkOnEachNetwork(String network) {
-        Config blockchainConfig = ConfigFactory.load(network).getConfig(SystemProperties.PROPERTY_BLOCKCHAIN_CONFIG);
-        ActivationConfig activationConfig = ActivationConfig.read(blockchainConfig);
-
-        long cardamom = blockchainConfig.getLong("hardforkActivationHeights.cardamom1000");
-        long vetiver = blockchainConfig.getLong("hardforkActivationHeights.vetiver900");
+    @CsvSource({
+            // network, vetiver900, cardamom1000
+            "config/main, 8804200, 9583600",
+            "config/testnet, 7604200, 8479600",
+            "config/testnet2, 0, 0",
+            "config/regtest, 0, 0"
+    })
+    void accountAbstractionRules_activateExactlyAtTheScheduledHeightOnEachNetwork(String network, long vetiver, long cardamom) {
+        ActivationConfig activationConfig = ActivationConfig.read(
+                ConfigFactory.load(network).getConfig(SystemProperties.PROPERTY_BLOCKCHAIN_CONFIG));
 
         for (ConsensusRule rule : CARDAMOM_RULES) {
             assertActivatesExactlyAt(activationConfig, rule, cardamom, network);
@@ -60,7 +64,7 @@ class AccountAbstractionActivationMappingTest {
 
     @Test
     void accountAbstractionRules_followTheirHardforkWhenHeightsAreDistinct() {
-        // Distinct heights make a rule moved to another hardfork visible even where both are -1
+        // Distinct heights make a rule moved to another hardfork visible, which regtest with both at 0 does not
         Config blockchainConfig = ConfigFactory.load("config/regtest")
                 .withValue("blockchain.config.hardforkActivationHeights.vetiver900", ConfigValueFactory.fromAnyRef(100))
                 .withValue("blockchain.config.hardforkActivationHeights.cardamom1000", ConfigValueFactory.fromAnyRef(200))
@@ -73,26 +77,7 @@ class AccountAbstractionActivationMappingTest {
         assertActivatesExactlyAt(activationConfig, ConsensusRule.RSKIP544, 100, "distinct heights");
     }
 
-    /**
-     * Deliberate tripwire: this fails on the commit that sets the cardamom1000 height for mainnet or testnet.
-     * That commit must update this test, so turning the rules on is always a visible decision.
-     */
-    @Test
-    void accountAbstractionRules_areOffOnMainnetAndTestnet() {
-        for (String network : List.of("config/main", "config/testnet")) {
-            ActivationConfig activationConfig = ActivationConfig.read(
-                    ConfigFactory.load(network).getConfig(SystemProperties.PROPERTY_BLOCKCHAIN_CONFIG));
-            for (ConsensusRule rule : CARDAMOM_RULES) {
-                assertFalse(activationConfig.forBlock(FAR_FUTURE).isActive(rule), network + ": " + rule + " must be off");
-            }
-        }
-    }
-
     private static void assertActivatesExactlyAt(ActivationConfig activationConfig, ConsensusRule rule, long height, String context) {
-        if (height < 0) {
-            assertFalse(activationConfig.forBlock(FAR_FUTURE).isActive(rule), context + ": " + rule + " must never activate");
-            return;
-        }
         assertTrue(activationConfig.forBlock(height).isActive(rule), context + ": " + rule + " must be active at " + height);
         if (height > 0) {
             assertFalse(activationConfig.forBlock(height - 1).isActive(rule), context + ": " + rule + " must be inactive at " + (height - 1));
