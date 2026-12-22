@@ -36,7 +36,7 @@ public final class TypedTransactionCodec {
      * Checks yParity, r and s together and builds the signature state. {@code chainId} was parsed
      * earlier with {@link #parseTypedTxChainId}, at its own envelope position.
      */
-    public static SignatureState parseTypedSignatureState(RLPList txFields,
+    static SignatureState parseTypedSignatureState(RLPList txFields,
                                                       byte chainId,
                                                       int yParityIndex,
                                                       int rIndex,
