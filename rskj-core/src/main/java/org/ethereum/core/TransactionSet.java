@@ -75,7 +75,11 @@ public class TransactionSet {
     }
 
     public boolean hasTransaction(Transaction transaction) {
-        return this.transactionsByHash.containsKey(transaction.getHash());
+        return hasTransactionWithHash(transaction.getHash());
+    }
+
+    public boolean hasTransactionWithHash(Keccak256 hash) {
+        return this.transactionsByHash.containsKey(hash);
     }
 
     public void removeTransactionByHash(Keccak256 hash) {

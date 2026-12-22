@@ -34,12 +34,14 @@ import org.slf4j.LoggerFactory;
 
 import java.math.BigInteger;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.PriorityQueue;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 
 import static java.util.Collections.reverseOrder;
@@ -54,12 +56,17 @@ public class PendingState implements AccountInformationProvider {
     private final TransactionSet pendingTransactions;
     private boolean executed = false;
     private final SignatureCache signatureCache;
+    private final Function<RskAddress, List<List<BigInteger>>> pendingTupleNonces;
 
-    public PendingState(RepositorySnapshot repository, TransactionSet pendingTransactions, TransactionExecutorFactory transactionExecutorFactory, SignatureCache signatureCache) {
+    /**
+     * @param pendingTupleNonces the RSKIP-545 tuple nonces for an account, in list order, of each pending set-code transaction
+     */
+    public PendingState(RepositorySnapshot repository, TransactionSet pendingTransactions, TransactionExecutorFactory transactionExecutorFactory, SignatureCache signatureCache, Function<RskAddress, List<List<BigInteger>>> pendingTupleNonces) {
         this.pendingRepository = repository.startTracking();
         this.pendingTransactions = pendingTransactions;
         this.transactionExecutorFactory = transactionExecutorFactory;
         this.signatureCache = signatureCache;
+        this.pendingTupleNonces = pendingTupleNonces;
     }
 
     @Override
@@ -110,7 +117,20 @@ public class PendingState implements AccountInformationProvider {
                 .map(nonce -> nonce.add(BigInteger.ONE))
                 .filter(nonce -> nonce.compareTo(nextNonce) >= 0);
 
-        return maxNonce.orElse(nextNonce);
+        return nextNonceAfterTuples(addr, maxNonce.orElse(nextNonce));
+    }
+
+    // RSKIP-545: each pending tuple for addr at the next nonce takes it, if addr's code lets a tuple apply (step 4)
+    private BigInteger nextNonceAfterTuples(RskAddress addr, BigInteger nonce) {
+        BigInteger next = PendingAuthorizations.nonceReached(nonce, Collections.emptySet(), pendingTupleNonces.apply(addr));
+        if (next.equals(nonce)) {
+            return nonce;
+        }
+        byte[] code = pendingRepository.getCode(addr);
+        if (code != null && code.length > 0 && !pendingRepository.isActiveDelegatedEOA(addr)) {
+            return nonce;
+        }
+        return next;
     }
 
     // sortByPriceTakingIntoAccountSenderAndNonce sorts the transactions by price, but
