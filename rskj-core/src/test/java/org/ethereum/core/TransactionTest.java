@@ -29,6 +29,8 @@ import co.rsk.db.HashMapBlocksIndex;
 import co.rsk.db.MutableTrieImpl;
 import co.rsk.peg.BridgeSupportFactory;
 import co.rsk.peg.RepositoryBtcBlockStoreWithCache;
+import co.rsk.test.builders.AccountBuilder;
+import co.rsk.test.builders.TransactionBuilder;
 import co.rsk.trie.Trie;
 import co.rsk.trie.TrieStore;
 import co.rsk.trie.TrieStoreImpl;
@@ -55,19 +57,195 @@ import org.ethereum.vm.program.invoke.ProgramInvokeFactoryImpl;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.math.BigInteger;
 import java.util.ArrayList;
 import java.util.List;
 
+import static org.ethereum.config.Constants.REGTEST_CHAIN_ID;
+import static org.ethereum.config.Constants.TESTNET_CHAIN_ID;
 import static org.ethereum.util.ByteUtil.EMPTY_BYTE_ARRAY;
 import static org.junit.jupiter.api.Assertions.*;
 
 @SuppressWarnings("squid:S1607") // many @Disabled annotations for diverse reasons
 class TransactionTest {
 
+    // secp256k1 curve order n, as published in SEC 2 (Recommended Elliptic Curve Domain Parameters)
+    private static final BigInteger SECP256K1N =
+            new BigInteger("fffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141", 16);
+    // Half the secp256k1 curve order, rounded down, as published in EIP-2
+    private static final BigInteger SECP256K1N_HALF =
+            new BigInteger("7fffffffffffffffffffffffffffffff5d576e7357a4501ddfe92f46681b20a0", 16);
+
     private final TestSystemProperties config = new TestSystemProperties();
     private final BlockFactory blockFactory = new BlockFactory(config.getActivationConfig());
+
+    @Test
+    void acceptTransactionSignature_sEqualToHalfCurveOrder_isRejected() {
+        Transaction tx = signedRegtestTransaction();
+        replaceS(tx, SECP256K1N_HALF);
+
+        assertFalse(tx.hasAcceptableSignatureComponents());
+        assertFalse(tx.acceptTransactionSignature(REGTEST_CHAIN_ID));
+    }
+
+    @Test
+    void acceptTransactionSignature_sJustBelowHalfCurveOrder_isAccepted() {
+        Transaction tx = signedRegtestTransaction();
+        replaceS(tx, SECP256K1N_HALF.subtract(BigInteger.ONE));
+
+        assertTrue(tx.hasAcceptableSignatureComponents());
+        assertTrue(tx.acceptTransactionSignature(REGTEST_CHAIN_ID));
+    }
+
+    @Test
+    void acceptTransactionSignature_zeroR_isRejected() {
+        Transaction tx = signedRegtestTransaction();
+        replaceR(tx, BigInteger.ZERO);
+
+        assertFalse(tx.hasAcceptableSignatureComponents());
+        assertFalse(tx.acceptTransactionSignature(REGTEST_CHAIN_ID));
+    }
+
+    @Test
+    void acceptTransactionSignature_zeroS_isRejected() {
+        Transaction tx = signedRegtestTransaction();
+        replaceS(tx, BigInteger.ZERO);
+
+        assertFalse(tx.hasAcceptableSignatureComponents());
+        assertFalse(tx.acceptTransactionSignature(REGTEST_CHAIN_ID));
+    }
+
+    @Test
+    void acceptTransactionSignature_rEqualToCurveOrder_isRejected() {
+        Transaction tx = signedRegtestTransaction();
+        replaceR(tx, SECP256K1N);
+
+        assertFalse(tx.hasAcceptableSignatureComponents());
+        assertFalse(tx.acceptTransactionSignature(REGTEST_CHAIN_ID));
+    }
+
+    @Test
+    void acceptTransactionSignature_rJustBelowCurveOrder_isAccepted() {
+        Transaction tx = signedRegtestTransaction();
+        replaceR(tx, SECP256K1N.subtract(BigInteger.ONE));
+
+        assertTrue(tx.hasAcceptableSignatureComponents());
+        assertTrue(tx.acceptTransactionSignature(REGTEST_CHAIN_ID));
+    }
+
+    @Test
+    void acceptsChainId_ownChainId_isAccepted() {
+        Transaction tx = signedTransaction(REGTEST_CHAIN_ID);
+
+        assertTrue(tx.acceptsChainId(REGTEST_CHAIN_ID));
+        assertTrue(tx.acceptTransactionSignature(REGTEST_CHAIN_ID));
+    }
+
+    @Test
+    void acceptsChainId_noChainId_isAccepted() {
+        Transaction tx = signedTransaction((byte) 0);
+
+        assertTrue(tx.acceptsChainId(REGTEST_CHAIN_ID));
+        assertTrue(tx.acceptTransactionSignature(REGTEST_CHAIN_ID));
+    }
+
+    @Test
+    void acceptsChainId_otherChainId_isRejected() {
+        Transaction tx = signedTransaction(TESTNET_CHAIN_ID);
+
+        assertTrue(tx.hasAcceptableSignatureComponents());
+        assertFalse(tx.acceptsChainId(REGTEST_CHAIN_ID));
+        assertFalse(tx.acceptTransactionSignature(REGTEST_CHAIN_ID));
+    }
+
+    private static Transaction signedRegtestTransaction() {
+        return signedTransaction(REGTEST_CHAIN_ID);
+    }
+
+    private static Transaction signedTransaction(byte chainId) {
+        return new TransactionBuilder()
+                .sender(new AccountBuilder().name("sender").build())
+                .receiver(new AccountBuilder().name("receiver").build())
+                .chainId(chainId)
+                .build();
+    }
+
+    private static void replaceR(Transaction tx, BigInteger r) {
+        ECDSASignature signature = tx.getSignature();
+        tx.setSignature(new ECDSASignature(r, signature.getS(), signature.getV()));
+    }
+
+    private static void replaceS(Transaction tx, BigInteger s) {
+        ECDSASignature signature = tx.getSignature();
+        tx.setSignature(new ECDSASignature(signature.getR(), s, signature.getV()));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            ZeroSignatureComponentTransactions.ZERO_R_HEX,
+            ZeroSignatureComponentTransactions.ZERO_S_HEX,
+            ZeroSignatureComponentTransactions.ZERO_R_AND_S_HEX})
+    void decode_zeroSignatureComponent_isRejectedAndReencodesAsReceived(String wireHex) {
+        byte[] wire = Hex.decode(wireHex);
+
+        Transaction tx = new ImmutableTransaction(wire);
+
+        assertFalse(tx.hasAcceptableSignatureComponents());
+        assertFalse(tx.acceptTransactionSignature(REGTEST_CHAIN_ID));
+        assertEquals(REGTEST_CHAIN_ID, tx.getChainId());
+        assertArrayEquals(wire, tx.getEncoded());
+        assertEquals(new Keccak256(HashUtil.keccak256(wire)), tx.getHash());
+    }
+
+    @Test
+    void decode_emptyR_decodesRAsZero() {
+        Transaction tx = new ImmutableTransaction(ZeroSignatureComponentTransactions.zeroR());
+
+        assertEquals(BigInteger.ZERO, tx.getSignature().getR());
+        assertEquals(BigInteger.ONE, tx.getSignature().getS());
+    }
+
+    @Test
+    void decode_emptyS_decodesSAsZero() {
+        Transaction tx = new ImmutableTransaction(ZeroSignatureComponentTransactions.zeroS());
+
+        assertEquals(BigInteger.ONE, tx.getSignature().getR());
+        assertEquals(BigInteger.ZERO, tx.getSignature().getS());
+    }
+
+    @Test
+    void decode_emptyV_isUnsigned() {
+        // nonce 1, gas price 1 gwei, gas limit 21000, to 0x...1234, value 1, empty data, then empty v, r and s
+        byte[] wire = Hex.decode("e301843b9aca00825208940000000000000000000000000000000000001234018080" + "8080");
+
+        Transaction tx = new ImmutableTransaction(wire);
+
+        assertNull(tx.getSignature());
+        assertEquals(0, tx.getChainId());
+        assertArrayEquals(wire, tx.getEncoded());
+    }
+
+    @Test
+    void decode_eip155ExampleTransaction_isAcceptedWithPublishedSignature() {
+        // Signed example transaction published in EIP-155, chain id 1, private key 0x4646...46
+        byte[] wire = Hex.decode("f86c098504a817c800825208943535353535353535353535353535353535353535880de0b6b3a7640000"
+                + "8025a028ef61340bd939bc2195fe537567866003e1a15d3c71ff63e1590620aa636276"
+                + "a067cbe9d8997f761aecb703304b3800ccf555c9f3dc64214b297fb1966a3b6d83");
+
+        Transaction tx = new ImmutableTransaction(wire);
+
+        assertEquals(1, tx.getChainId());
+        assertEquals(new BigInteger("28ef61340bd939bc2195fe537567866003e1a15d3c71ff63e1590620aa636276", 16),
+                tx.getSignature().getR());
+        assertEquals(new BigInteger("67cbe9d8997f761aecb703304b3800ccf555c9f3dc64214b297fb1966a3b6d83", 16),
+                tx.getSignature().getS());
+        assertTrue(tx.acceptTransactionSignature((byte) 1));
+        assertEquals(new RskAddress("9d8a62f656a8d1615c1294fd71e9cfb3e4855a4f"), tx.getSender());
+        assertArrayEquals(wire, tx.getEncoded());
+    }
 
     @Test /* sign transaction  https://tools.ietf.org/html/rfc6979 */
     void test1() {

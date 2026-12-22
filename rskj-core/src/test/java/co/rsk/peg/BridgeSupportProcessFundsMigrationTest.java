@@ -1,10 +1,15 @@
 package co.rsk.peg;
 
 import static co.rsk.RskTestUtils.createRepository;
-import static co.rsk.peg.BridgeSupportTestUtil.assertLogReleaseRequested;
+import static co.rsk.peg.BridgeEventsTestUtils.assertLogReleaseRequested;
 import static co.rsk.peg.BridgeSupportTestUtil.assertPegoutWasAddedToPegoutsWaitingForConfirmations;
 import static co.rsk.peg.BridgeSupportTestUtil.assertReleaseWasSettled;
+import static co.rsk.peg.BridgeSupportTestUtil.assertReleaseWasSettledForLovell;
+import static co.rsk.peg.BridgeSupportTestUtil.assertReleaseWasSettledForReed;
+import static co.rsk.peg.BridgeSupportTestUtil.assertReleaseWasSettledForVetiver;
+import static co.rsk.peg.BridgeSupportTestUtil.buildPMTAndRecreateChainForTransactionRegistration;
 import static co.rsk.peg.BridgeSupportTestUtil.buildUpdateCollectionsTransaction;
+import static co.rsk.peg.BridgeSupportTestUtil.setBtcChainHead;
 import static co.rsk.peg.BridgeSupportTestUtil.setUpFlyoverUtxoInStorage;
 import static co.rsk.peg.BridgeSupportTestUtil.setUpFlyoverUtxosInStorage;
 import static co.rsk.peg.ReleaseTransactionAssertions.*;
@@ -22,9 +27,12 @@ import co.rsk.bitcoinj.core.*;
 import co.rsk.bitcoinj.script.Script;
 import co.rsk.blockchain.utils.BlockGenerator;
 import co.rsk.crypto.Keccak256;
+import co.rsk.peg.bitcoin.BitcoinTestUtils;
 import co.rsk.peg.bitcoin.FlyoverRedeemScriptBuilderImpl;
 import co.rsk.peg.constants.BridgeConstants;
+import co.rsk.peg.btcLockSender.BtcLockSenderProvider;
 import co.rsk.peg.constants.BridgeMainNetConstants;
+import co.rsk.peg.constants.BridgeTestNetConstants;
 import co.rsk.peg.federation.Federation;
 import co.rsk.peg.federation.FederationStorageProviderImpl;
 import co.rsk.peg.federation.FederationSupport;
@@ -38,6 +46,7 @@ import co.rsk.peg.feeperkb.FeePerKbStorageProviderImpl;
 import co.rsk.peg.feeperkb.FeePerKbSupport;
 import co.rsk.peg.feeperkb.FeePerKbSupportImpl;
 import co.rsk.peg.feeperkb.constants.FeePerKbConstants;
+import co.rsk.peg.pegininstructions.PeginInstructionsProvider;
 import co.rsk.peg.storage.InMemoryStorage;
 import co.rsk.peg.storage.StorageAccessor;
 import co.rsk.peg.utils.BridgeEventLogger;
@@ -72,6 +81,7 @@ class BridgeSupportProcessFundsMigrationTest {
     private static final int ABOVE_MAX_INPUTS_PER_PEGOUT_TX_LEGACY = MAX_INPUTS_PER_PEGOUT_TX_LEGACY + 1;
     private static final Coin MULTIPLE_OUTPUTS_THRESHOLD_BTC_VALUE = BridgeUtils.getMultipleOutputsThresholdBtcValue(BRIDGE_CONSTANTS);
     private static final Coin LARGE_MULTIPLE_OUTPUTS_THRESHOLD_BTC_VALUE = BridgeUtils.getLargeMultipleOutputsThresholdBtcValue(BRIDGE_CONSTANTS);
+    private static final int NO_MIGRATION_TXS_COUNT = 0;
     private static final int ONE_MIGRATION_TX_COUNT = 1;
     private static final int TWO_MIGRATION_TXS_COUNT = 2;
     private static final Coin FEE_PER_KB = Coin.valueOf(8_000L);
@@ -88,11 +98,13 @@ class BridgeSupportProcessFundsMigrationTest {
     private BridgeSupport bridgeSupport;
     private FeePerKbSupport feePerKbSupport;
     private Repository repository;
+    private BtcBlockStoreWithCache.Factory btcBlockStoreFactory;
     private List<LogInfo> logs;
 
     @BeforeEach
     void setUp() {
         repository = createRepository();
+        btcBlockStoreFactory = new RepositoryBtcBlockStoreWithCache.Factory(NETWORK_PARAMETERS, 100, 100);
         bridgeStorageProvider = new BridgeStorageProvider(repository, NETWORK_PARAMETERS, ALL_ACTIVATIONS);
         bridgeStorageAccessor = new InMemoryStorage();
         federationStorageProvider = new FederationStorageProviderImpl(bridgeStorageAccessor);
@@ -102,6 +114,10 @@ class BridgeSupportProcessFundsMigrationTest {
         FeePerKbConstants feePerKbConstants = BRIDGE_CONSTANTS.getFeePerKbConstants();
         feePerKbSupport = new FeePerKbSupportImpl(feePerKbConstants, feePerKbStorageProvider);
         setUpFeePerKb(FEE_PER_KB);
+    }
+
+    private void setUpFeePerKb(Coin feePerKb) {
+        bridgeStorageAccessor.saveToRepository(FeePerKbStorageIndexKey.FEE_PER_KB.getKey(), feePerKb, BridgeSerializationUtils::serializeCoin);
     }
 
     @Nested
@@ -292,12 +308,11 @@ class BridgeSupportProcessFundsMigrationTest {
             bridgeStorageProvider.save();
 
             // Assert
-            assertLastMigrationTxAddedWithOneOutputWasBuiltAsExpected(
+            assertLastMigrationTxAddedWithOneOutputWasBuiltAsExpectedForVETIVER(
                 retiringFederation,
                 retiringUtxos,
                 ONE_MIGRATION_TX_COUNT,
-                MAX_INPUTS_PER_PEGOUT_TX_LEGACY,
-                VETIVER_ACTIVATIONS
+                MAX_INPUTS_PER_PEGOUT_TX_LEGACY
             );
             assertRetiringFederationStillPresent();
 
@@ -312,14 +327,72 @@ class BridgeSupportProcessFundsMigrationTest {
             bridgeStorageProvider.save();
 
             // Assert
-            assertLastMigrationTxAddedWithOneOutputWasBuiltAsExpected(
+            assertLastMigrationTxAddedWithOneOutputWasBuiltAsExpectedForVETIVER(
                 retiringFederation,
                 retiringUtxos,
                 TWO_MIGRATION_TXS_COUNT,
-                remainingUtxos,
-                VETIVER_ACTIVATIONS
+                remainingUtxos
             );
             assertRetiringFederationStillPresent();
+            assertNoRemainingRetiringUtxos();
+        }
+
+        @Test
+        void updateCollections_pastMigrationAge_preRSKIP455_withOneSpendableRetiringUtxo_shouldCreateMigrationTxAndClearRetiringFed() throws IOException {
+            // Arrange
+            List<UTXO> retiringUtxos = List.of(
+                UTXOBuilder.builder()
+                    .withValue(Coin.COIN)
+                    .withScriptPubKey(retiringFederation.getP2SHScript())
+                    .build()
+            );
+
+            long executionBlockNumber = pastMigrationBlockNumber(VETIVER_ACTIVATIONS);
+            setUpBridgeAndFederationSupportForExecutionBlockForVETIVER(executionBlockNumber);
+            setUpActiveAndRetiringFederations(activeFederation, retiringFederation, retiringUtxos);
+
+            // Act
+            bridgeSupport.updateCollections(updateCollectionsTransaction);
+            bridgeStorageProvider.save();
+
+            // Assert
+            assertLastMigrationTxAddedWithOneOutputWasBuiltAsExpectedForVETIVER(
+                retiringFederation,
+                retiringUtxos,
+                ONE_MIGRATION_TX_COUNT,
+                retiringUtxos.size()
+            );
+            assertRetiringFederationCleared();
+            assertNoRemainingRetiringUtxos();
+        }
+
+        @Test
+        void updateCollections_pastMigrationAge_preRSKIP455_withManySpendableRetiringUtxos_shouldCreateMigrationTxAndClearRetiringFed() throws IOException {
+            // Arrange
+            int numberOfUtxos = 2;
+            List<UTXO> retiringUtxos = UTXOBuilder.builder()
+                .withValue(Coin.COIN)
+                .withScriptPubKey(retiringFederation.getP2SHScript())
+                .buildMany(numberOfUtxos, i -> createHash(i + 1));
+            retiringUtxos.add(flyoverUtxo);
+
+            long executionBlockNumber = pastMigrationBlockNumber(VETIVER_ACTIVATIONS);
+            setUpBridgeAndFederationSupportForExecutionBlockForVETIVER(executionBlockNumber);
+            setUpFlyoverUtxoInStorage(flyoverUtxo, flyoverOutputScript, retiringFederation, bridgeStorageProvider, FLYOVER_DERIVATION_HASH);
+            setUpActiveAndRetiringFederations(activeFederation, retiringFederation, retiringUtxos);
+
+            // Act
+            bridgeSupport.updateCollections(updateCollectionsTransaction);
+            bridgeStorageProvider.save();
+
+            // Assert
+            assertLastMigrationTxAddedWithOneOutputWasBuiltAsExpectedForVETIVER(
+                retiringFederation,
+                retiringUtxos,
+                ONE_MIGRATION_TX_COUNT,
+                retiringUtxos.size()
+            );
+            assertRetiringFederationCleared();
             assertNoRemainingRetiringUtxos();
         }
 
@@ -348,12 +421,11 @@ class BridgeSupportProcessFundsMigrationTest {
             bridgeStorageProvider.save();
 
             // Assert
-            assertLastMigrationTxAddedWithOneOutputWasBuiltAsExpected(
+            assertLastMigrationTxAddedWithOneOutputWasBuiltAsExpectedForVETIVER(
                 retiringFederation,
                 retiringUtxos,
                 ONE_MIGRATION_TX_COUNT,
-                MAX_INPUTS_PER_PEGOUT_TX_LEGACY,
-                VETIVER_ACTIVATIONS
+                MAX_INPUTS_PER_PEGOUT_TX_LEGACY
             );
             assertRetiringFederationCleared();
 
@@ -388,6 +460,29 @@ class BridgeSupportProcessFundsMigrationTest {
 
             long executionBlockNumber = pastMigrationBlockNumber(VETIVER_ACTIVATIONS);
             setUpBridgeAndFederationSupportForExecutionBlockForVETIVER(executionBlockNumber);
+            setUpActiveAndRetiringFederations(activeFederation, retiringFederation, retiringUtxos);
+
+            // Act
+            bridgeSupport.updateCollections(updateCollectionsTransaction);
+
+            // Assert
+            assertNoMigrationTxCreated();
+            assertRetiringFederationCleared();
+            assertRetiringUtxosCount(retiringUtxos.size());
+        }
+
+        @Test
+        void updateCollections_pastMigrationAge_postRSKIP455_withMinNonDustRetiringUtxo_shouldClearRetiringFedWithoutMigrationTx() throws IOException {
+            // Arrange
+            List<UTXO> retiringUtxos = List.of(
+                UTXOBuilder.builder()
+                    .withValue(MIN_NON_DUST_VALUE_FOR_P2SH_OUTPUT_SCRIPT)
+                    .withScriptPubKey(retiringFederation.getP2SHScript())
+                    .build()
+            );
+
+            long executionBlockNumber = pastMigrationBlockNumber();
+            setUpBridgeAndFederationSupportForExecutionBlock(executionBlockNumber);
             setUpActiveAndRetiringFederations(activeFederation, retiringFederation, retiringUtxos);
 
             // Act
@@ -480,8 +575,7 @@ class BridgeSupportProcessFundsMigrationTest {
                     retiringFederation,
                     retiringUtxos,
                     ONE_MIGRATION_TX_COUNT,
-                    retiringUtxos.size(),
-                    ALL_ACTIVATIONS
+                    retiringUtxos.size()
                 );
                 assertRetiringFederationStillPresent();
                 assertNoRemainingRetiringUtxos();
@@ -508,8 +602,7 @@ class BridgeSupportProcessFundsMigrationTest {
                     retiringFederation,
                     retiringUtxos,
                     ONE_MIGRATION_TX_COUNT,
-                    retiringUtxos.size(),
-                    ALL_ACTIVATIONS
+                    retiringUtxos.size()
                 );
                 assertRetiringFederationStillPresent();
                 assertNoRemainingRetiringUtxos();
@@ -536,8 +629,7 @@ class BridgeSupportProcessFundsMigrationTest {
                     retiringFederation,
                     retiringUtxos,
                     ONE_MIGRATION_TX_COUNT,
-                    retiringUtxos.size(),
-                    ALL_ACTIVATIONS
+                    retiringUtxos.size()
                 );
                 assertRetiringFederationStillPresent();
                 assertNoRemainingRetiringUtxos();
@@ -564,8 +656,7 @@ class BridgeSupportProcessFundsMigrationTest {
                     retiringFederation,
                     retiringUtxos,
                     ONE_MIGRATION_TX_COUNT,
-                    MAX_INPUTS_PER_PEGOUT_TX,
-                    ALL_ACTIVATIONS
+                    MAX_INPUTS_PER_PEGOUT_TX
                 );
                 assertRetiringFederationStillPresent();
 
@@ -584,8 +675,7 @@ class BridgeSupportProcessFundsMigrationTest {
                     retiringFederation,
                     retiringUtxos,
                     TWO_MIGRATION_TXS_COUNT,
-                    remainingUtxos,
-                    ALL_ACTIVATIONS
+                    remainingUtxos
                 );
                 assertRetiringFederationStillPresent();
                 assertNoRemainingRetiringUtxos();
@@ -613,8 +703,7 @@ class BridgeSupportProcessFundsMigrationTest {
                     retiringFederation,
                     retiringUtxos,
                     ONE_MIGRATION_TX_COUNT,
-                    MAX_INPUTS_PER_PEGOUT_TX,
-                    ALL_ACTIVATIONS
+                    MAX_INPUTS_PER_PEGOUT_TX
                 );
                 assertRetiringFederationStillPresent();
                 int numberOfRetiringUtxos = retiringUtxos.size();
@@ -633,8 +722,7 @@ class BridgeSupportProcessFundsMigrationTest {
                     retiringFederation,
                     retiringUtxos,
                     TWO_MIGRATION_TXS_COUNT,
-                    MAX_INPUTS_PER_PEGOUT_TX,
-                    ALL_ACTIVATIONS
+                    MAX_INPUTS_PER_PEGOUT_TX
                 );
                 assertRetiringFederationStillPresent();
                 remainingUtxosCount -= MAX_INPUTS_PER_PEGOUT_TX;
@@ -652,8 +740,7 @@ class BridgeSupportProcessFundsMigrationTest {
                     retiringFederation,
                     retiringUtxos,
                     THREE_MIGRATION_TXS_COUNT,
-                    remainingUtxosCount,
-                    ALL_ACTIVATIONS
+                    remainingUtxosCount
                 );
                 assertRetiringFederationStillPresent();
                 assertNoRemainingRetiringUtxos();
@@ -688,8 +775,7 @@ class BridgeSupportProcessFundsMigrationTest {
                     retiringFederation,
                     retiringUtxos,
                     ONE_MIGRATION_TX_COUNT,
-                    retiringUtxos.size(),
-                    ALL_ACTIVATIONS
+                    retiringUtxos.size()
                 );
                 assertRetiringFederationStillPresent();
                 assertNoRemainingRetiringUtxos();
@@ -724,8 +810,7 @@ class BridgeSupportProcessFundsMigrationTest {
                     retiringFederation,
                     retiringUtxos,
                     ONE_MIGRATION_TX_COUNT,
-                    MAX_INPUTS_PER_PEGOUT_TX,
-                    ALL_ACTIVATIONS
+                    MAX_INPUTS_PER_PEGOUT_TX
                 );
                 assertRetiringFederationStillPresent();
 
@@ -744,8 +829,7 @@ class BridgeSupportProcessFundsMigrationTest {
                     retiringFederation,
                     retiringUtxos,
                     TWO_MIGRATION_TXS_COUNT,
-                    remainingUtxosCount,
-                    ALL_ACTIVATIONS
+                    remainingUtxosCount
                 );
                 assertRetiringFederationStillPresent();
                 assertNoRemainingRetiringUtxos();
@@ -980,8 +1064,7 @@ class BridgeSupportProcessFundsMigrationTest {
                     retiringFederation,
                     retiringUtxos,
                     TWO_MIGRATION_TXS_COUNT,
-                    remainingUtxos,
-                    ALL_ACTIVATIONS
+                    remainingUtxos
                 );
                 assertRetiringFederationStillPresent();
                 assertNoRemainingRetiringUtxos();
@@ -1058,8 +1141,7 @@ class BridgeSupportProcessFundsMigrationTest {
                     retiringFederation,
                     retiringUtxos,
                     THREE_MIGRATION_TXS_COUNT,
-                    remainingUtxos,
-                    ALL_ACTIVATIONS
+                    remainingUtxos
                 );
                 assertRetiringFederationStillPresent();
                 assertNoRemainingRetiringUtxos();
@@ -1190,8 +1272,7 @@ class BridgeSupportProcessFundsMigrationTest {
                     retiringFederation,
                     retiringUtxos,
                     TWO_MIGRATION_TXS_COUNT,
-                    remainingUtxosCount,
-                    ALL_ACTIVATIONS
+                    remainingUtxosCount
                 );
                 assertRetiringFederationStillPresent();
                 assertNoRemainingRetiringUtxos();
@@ -1437,8 +1518,7 @@ class BridgeSupportProcessFundsMigrationTest {
                     retiringFederation,
                     retiringUtxos,
                     TWO_MIGRATION_TXS_COUNT,
-                    remainingUtxos,
-                    ALL_ACTIVATIONS
+                    remainingUtxos
                 );
                 assertRetiringFederationStillPresent();
                 assertNoRemainingRetiringUtxos();
@@ -1506,8 +1586,7 @@ class BridgeSupportProcessFundsMigrationTest {
                     retiringFederation,
                     retiringUtxos,
                     THREE_MIGRATION_TXS_COUNT,
-                    remainingUtxos,
-                    ALL_ACTIVATIONS
+                    remainingUtxos
                 );
                 assertRetiringFederationStillPresent();
                 assertNoRemainingRetiringUtxos();
@@ -1593,8 +1672,7 @@ class BridgeSupportProcessFundsMigrationTest {
                     retiringFederation,
                     retiringUtxos,
                     TWO_MIGRATION_TXS_COUNT,
-                    remainingUtxosCount,
-                    ALL_ACTIVATIONS
+                    remainingUtxosCount
                 );
                 assertRetiringFederationStillPresent();
                 assertNoRemainingRetiringUtxos();
@@ -1613,12 +1691,11 @@ class BridgeSupportProcessFundsMigrationTest {
             Federation retiringFederation,
             List<UTXO> retiringFederationUtxos,
             int expectedMigrationTxCount,
-            int expectedInputCount,
-            ActivationConfig.ForBlock activations
+            int expectedInputCount
         ) throws IOException {
-            assertMigrationTxCount(expectedMigrationTxCount, activations);
+            assertMigrationTxCount(expectedMigrationTxCount, ALL_ACTIVATIONS);
 
-            PegoutsWaitingForConfirmations.Entry migrationEntry = getLastMigrationEntryAdded(activations);
+            PegoutsWaitingForConfirmations.Entry migrationEntry = getLastMigrationEntryAdded(ALL_ACTIVATIONS);
             BtcTransaction migrationTransaction = migrationEntry.getBtcTransaction();
             List<Coin> outpointValues = extractOutpointValues(migrationTransaction);
             List<UTXO> selectedUtxos = getSelectedUtxos(migrationTransaction, retiringFederationUtxos);
@@ -1627,13 +1704,14 @@ class BridgeSupportProcessFundsMigrationTest {
             assertReleaseWasSettled(
                 repository,
                 bridgeStorageProvider,
+                federationStorageProvider,
+                federationSupport,
                 logs,
                 migrationEntry.getPegoutCreationRskBlockNumber(),
                 migrationEntry.getPegoutCreationRskTxHash(),
                 migrationTransaction,
                 outpointValues,
-                totalAmountMigrated,
-                activations
+                totalAmountMigrated
             );
 
             assertBtcTxVersionIs2(migrationTransaction);
@@ -1645,7 +1723,45 @@ class BridgeSupportProcessFundsMigrationTest {
                 expectedInputCount
             );
             assertMigrationTxWithOneOutput(migrationTransaction, selectedUtxos);
-            assertMigrationReleaseTxSizeIsBelowStandardSizeAllowed(retiringFederation, migrationTransaction, activations);
+            assertMigrationReleaseTxSizeIsBelowStandardSizeAllowed(retiringFederation, migrationTransaction, ALL_ACTIVATIONS);
+        }
+
+        private void assertLastMigrationTxAddedWithOneOutputWasBuiltAsExpectedForVETIVER(
+            Federation retiringFederation,
+            List<UTXO> retiringFederationUtxos,
+            int expectedMigrationTxCount,
+            int expectedInputCount
+        ) throws IOException {
+            assertMigrationTxCount(expectedMigrationTxCount, VETIVER_ACTIVATIONS);
+
+            PegoutsWaitingForConfirmations.Entry migrationEntry = getLastMigrationEntryAdded(VETIVER_ACTIVATIONS);
+            BtcTransaction migrationTransaction = migrationEntry.getBtcTransaction();
+            List<Coin> outpointValues = extractOutpointValues(migrationTransaction);
+            List<UTXO> selectedUtxos = getSelectedUtxos(migrationTransaction, retiringFederationUtxos);
+            Coin totalAmountMigrated = getTotalValue(selectedUtxos);
+
+            assertReleaseWasSettledForVetiver(
+                repository,
+                bridgeStorageProvider,
+                federationSupport,
+                logs,
+                migrationEntry.getPegoutCreationRskBlockNumber(),
+                migrationEntry.getPegoutCreationRskTxHash(),
+                migrationTransaction,
+                outpointValues,
+                totalAmountMigrated
+            );
+
+            assertBtcTxVersionIs2(migrationTransaction);
+            assertReleaseTxInputsP2shP2wshErp(
+                migrationTransaction,
+                retiringFederation.getRedeemScript(),
+                retiringFederationUtxos,
+                selectedUtxos,
+                expectedInputCount
+            );
+            assertMigrationTxWithOneOutput(migrationTransaction, selectedUtxos);
+            assertMigrationReleaseTxSizeIsBelowStandardSizeAllowed(retiringFederation, migrationTransaction, VETIVER_ACTIVATIONS);
         }
 
         private void assertLastMigrationTxAddedWithMultipleOutputsWasBuiltAsExpected(
@@ -1666,13 +1782,14 @@ class BridgeSupportProcessFundsMigrationTest {
             assertReleaseWasSettled(
                 repository,
                 bridgeStorageProvider,
+                federationStorageProvider,
+                federationSupport,
                 logs,
                 migrationEntry.getPegoutCreationRskBlockNumber(),
                 migrationEntry.getPegoutCreationRskTxHash(),
                 migrationTransaction,
                 outpointValues,
-                totalAmountMigrated,
-                ALL_ACTIVATIONS
+                totalAmountMigrated
             );
 
             assertBtcTxVersionIs2(migrationTransaction);
@@ -1709,6 +1826,10 @@ class BridgeSupportProcessFundsMigrationTest {
 
     @Nested
     class P2shErpFederationTest {
+        // From Reed on, new federations are segwit. This means that for lovell activations, only legacy feds exist,
+        // and that a legacy retiring fed and a segwit active one happens just in reed.
+        private static final ActivationConfig.ForBlock LOVELL_ACTIVATIONS = ActivationConfigsForTest.lovell700().forBlock(0L);
+        private static final ActivationConfig.ForBlock REED_ACTIVATIONS = ActivationConfigsForTest.reed800().forBlock(0L);
 
         private final Federation retiringFederation = P2shErpFederationBuilder.builder().build();
         private final Federation activeFederation = P2shErpFederationBuilder.builder()
@@ -1727,90 +1848,6 @@ class BridgeSupportProcessFundsMigrationTest {
             .build();
 
         @Test
-        void updateCollections_withNewFederationAgeBeforeMigrationBegins_shouldNotCreateMigrationTx() throws IOException {
-            // Arrange
-            List<UTXO> retiringUtxos = List.of(
-                UTXOBuilder.builder()
-                .withValue(Coin.COIN)
-                .withScriptPubKey(retiringFederation.getP2SHScript())
-                .build()
-            );
-
-            long executionBlockNumber = blockNumberBeforeMigrationBegins();
-            setUpBridgeAndFederationSupportForExecutionBlock(executionBlockNumber);
-            setUpActiveAndRetiringFederations(activeFederation, retiringFederation, retiringUtxos);
-
-            // Act
-            bridgeSupport.updateCollections(updateCollectionsTransaction);
-
-            // Assert
-            assertNoMigrationTxCreated();
-            assertRetiringFederationStillPresent();
-            assertRetiringUtxosCount(retiringUtxos.size());
-        }
-
-        @Test
-        void updateCollections_duringMigration_withOneSpendableRetiringUtxo_shouldCreateMigrationTx() throws IOException {
-            // Arrange
-            List<UTXO> retiringUtxos = List.of(
-                UTXOBuilder.builder()
-                .withValue(Coin.COIN)
-                .withScriptPubKey(retiringFederation.getP2SHScript())
-                .build()
-            );
-
-            long executionBlockNumber = duringMigrationBlockNumber();
-            setUpBridgeAndFederationSupportForExecutionBlock(executionBlockNumber);
-            setUpActiveAndRetiringFederations(activeFederation, retiringFederation, retiringUtxos);
-
-            // Act
-            bridgeSupport.updateCollections(updateCollectionsTransaction);
-            bridgeStorageProvider.save();
-
-            // Assert
-            assertMigrationTransactionsBetweenP2shErpFedsWereBuiltAsExpected(
-                retiringFederation,
-                retiringUtxos,
-                ONE_MIGRATION_TX_COUNT,
-                retiringUtxos.size(),
-                ALL_ACTIVATIONS
-            );
-            assertRetiringFederationStillPresent();
-            assertNoRemainingRetiringUtxos();
-        }
-
-        @Test
-        void updateCollections_duringMigration_withMultipleSpendableRetiringUtxos_shouldCreateMigrationTx() throws IOException {
-            // Arrange
-            int numberOfUtxos = 2;
-            List<UTXO> retiringUtxos = UTXOBuilder.builder()
-                .withValue(Coin.COIN)
-                .withScriptPubKey(retiringFederation.getP2SHScript())
-                .buildMany(numberOfUtxos, i -> createHash(i + 1));
-            retiringUtxos.add(flyoverUtxo);
-
-            long executionBlockNumber = duringMigrationBlockNumber();
-            setUpBridgeAndFederationSupportForExecutionBlock(executionBlockNumber);
-            setUpFlyoverUtxoInStorage(flyoverUtxo, flyoverOutputScript, retiringFederation, bridgeStorageProvider, FLYOVER_DERIVATION_HASH);
-            setUpActiveAndRetiringFederations(activeFederation, retiringFederation, retiringUtxos);
-
-            // Act
-            bridgeSupport.updateCollections(updateCollectionsTransaction);
-            bridgeStorageProvider.save();
-
-            // Assert
-            assertMigrationTransactionsBetweenP2shErpFedsWereBuiltAsExpected(
-                retiringFederation,
-                retiringUtxos,
-                ONE_MIGRATION_TX_COUNT,
-                retiringUtxos.size(),
-                ALL_ACTIVATIONS
-            );
-            assertRetiringFederationStillPresent();
-            assertNoRemainingRetiringUtxos();
-        }
-
-        @Test
         void updateCollections_duringMigration_preRSKIP455_withManyMinNonDustRetiringUtxos_whenMigrationBuildFails_shouldThrowIllegalStateException() throws IOException {
             // Arrange
             int numberOfUtxos = 5;
@@ -1819,58 +1856,13 @@ class BridgeSupportProcessFundsMigrationTest {
                 .withScriptPubKey(retiringFederation.getP2SHScript())
                 .buildMany(numberOfUtxos, i -> createHash(i + 1));
 
-            long executionBlockNumber = duringMigrationBlockNumber(VETIVER_ACTIVATIONS);
-            setUpBridgeAndFederationSupportForExecutionBlockForVETIVER(executionBlockNumber);
+            long executionBlockNumber = duringMigrationBlockNumber(LOVELL_ACTIVATIONS);
+            setUpBridgeAndFederationSupportForExecutionBlockForLOVELL(executionBlockNumber);
             setUpActiveAndRetiringFederations(activeFederation, retiringFederation, retiringUtxos);
 
             // Act & Assert
             assertThrows(IllegalStateException.class,
                 () -> bridgeSupport.updateCollections(updateCollectionsTransaction));
-            assertNoMigrationTxCreated();
-            assertRetiringFederationStillPresent();
-            assertRetiringUtxosCount(retiringUtxos.size());
-        }
-
-        @Test
-        void updateCollections_duringMigration_postRSKIP455_withManyMinNonDustRetiringUtxos_whenMigrationBuildFails_shouldNotCreateMigrationTx() throws IOException {
-            // Arrange
-            int numberOfUtxos = 5;
-            List<UTXO> retiringUtxos = UTXOBuilder.builder()
-                .withValue(MIN_NON_DUST_VALUE_FOR_P2SH_OUTPUT_SCRIPT)
-                .withScriptPubKey(retiringFederation.getP2SHScript())
-                .buildMany(numberOfUtxos, i -> createHash(i + 1));
-
-            long executionBlockNumber = duringMigrationBlockNumber();
-            setUpBridgeAndFederationSupportForExecutionBlock(executionBlockNumber);
-            setUpActiveAndRetiringFederations(activeFederation, retiringFederation, retiringUtxos);
-
-            // Act
-            bridgeSupport.updateCollections(updateCollectionsTransaction);
-
-            // Assert
-            assertNoMigrationTxCreated();
-            assertRetiringFederationStillPresent();
-            assertRetiringUtxosCount(retiringUtxos.size());
-        }
-
-        @Test
-        void updateCollections_duringMigration_withBalanceBelowThreshold_shouldNotCreateMigrationTx() throws IOException {
-            // Arrange
-            List<UTXO> retiringUtxos = List.of(
-                UTXOBuilder.builder()
-                .withValue(FUNDS_BELOW_MIGRATION_CREATION_THRESHOLD)
-                .withScriptPubKey(retiringFederation.getP2SHScript())
-                .build()
-            );
-
-            long executionBlockNumber = duringMigrationBlockNumber();
-            setUpBridgeAndFederationSupportForExecutionBlock(executionBlockNumber);
-            setUpActiveAndRetiringFederations(activeFederation, retiringFederation, retiringUtxos);
-
-            // Act
-            bridgeSupport.updateCollections(updateCollectionsTransaction);
-
-            // Assert
             assertNoMigrationTxCreated();
             assertRetiringFederationStillPresent();
             assertRetiringUtxosCount(retiringUtxos.size());
@@ -1885,8 +1877,8 @@ class BridgeSupportProcessFundsMigrationTest {
                 .buildMany(MAX_INPUTS_PER_PEGOUT_TX_LEGACY, i -> createHash(i + 1));
             retiringUtxos.add(flyoverUtxo);
 
-            long executionBlockNumber = duringMigrationBlockNumber(VETIVER_ACTIVATIONS);
-            setUpBridgeAndFederationSupportForExecutionBlockForVETIVER(executionBlockNumber);
+            long executionBlockNumber = duringMigrationBlockNumber(LOVELL_ACTIVATIONS);
+            setUpBridgeAndFederationSupportForExecutionBlockForLOVELL(executionBlockNumber);
             setUpFlyoverUtxoInStorage(flyoverUtxo, flyoverOutputScript, retiringFederation, bridgeStorageProvider, FLYOVER_DERIVATION_HASH);
             setUpActiveAndRetiringFederations(activeFederation, retiringFederation, retiringUtxos);
 
@@ -1895,12 +1887,11 @@ class BridgeSupportProcessFundsMigrationTest {
             bridgeStorageProvider.save();
 
             // Assert
-            assertMigrationTransactionsBetweenP2shErpFedsWereBuiltAsExpected(
+            assertMigrationTransactionsBetweenP2shErpFedsWereBuiltAsExpectedForLOVELL(
                 retiringFederation,
                 retiringUtxos,
                 ONE_MIGRATION_TX_COUNT,
-                MAX_INPUTS_PER_PEGOUT_TX_LEGACY,
-                VETIVER_ACTIVATIONS
+                MAX_INPUTS_PER_PEGOUT_TX_LEGACY
             );
             assertRetiringFederationStillPresent();
 
@@ -1909,25 +1900,24 @@ class BridgeSupportProcessFundsMigrationTest {
 
             // Act
             long secondExecutionBlockNumber = executionBlockNumber + 1;
-            setUpBridgeAndFederationSupportForExecutionBlock(secondExecutionBlockNumber, VETIVER_ACTIVATIONS);
+            setUpBridgeAndFederationSupportForExecutionBlock(secondExecutionBlockNumber, LOVELL_ACTIVATIONS);
             updateCollectionsTransaction = buildUpdateCollectionsTransaction(1);
             bridgeSupport.updateCollections(updateCollectionsTransaction);
             bridgeStorageProvider.save();
 
             // Assert
-            assertMigrationTransactionsBetweenP2shErpFedsWereBuiltAsExpected(
+            assertMigrationTransactionsBetweenP2shErpFedsWereBuiltAsExpectedForLOVELL(
                 retiringFederation,
                 retiringUtxos,
                 TWO_MIGRATION_TXS_COUNT,
-                retiringUtxos.size(),
-                VETIVER_ACTIVATIONS
+                retiringUtxos.size()
             );
             assertRetiringFederationStillPresent();
             assertNoRemainingRetiringUtxos();
         }
 
         @Test
-        void updateCollections_pastMigrationAge_withOneSpendableRetiringUtxo_shouldCreateMigrationTxAndClearRetiringFedOnceAllFundsAreMigrated() throws IOException {
+        void updateCollections_pastMigrationAge_preRSKIP455_withOneSpendableRetiringUtxo_shouldCreateMigrationTxAndClearRetiringFed() throws IOException {
             // Arrange
             List<UTXO> retiringUtxos = List.of(
                 UTXOBuilder.builder()
@@ -1936,36 +1926,27 @@ class BridgeSupportProcessFundsMigrationTest {
                 .build()
             );
 
-            long executionBlockNumber = pastMigrationBlockNumber();
-            setUpBridgeAndFederationSupportForExecutionBlock(executionBlockNumber);
+            long executionBlockNumber = pastMigrationBlockNumber(LOVELL_ACTIVATIONS);
+            setUpBridgeAndFederationSupportForExecutionBlockForLOVELL(executionBlockNumber);
             setUpActiveAndRetiringFederations(activeFederation, retiringFederation, retiringUtxos);
 
-            // Act - first call: migrates all UTXOs
+            // Act
             bridgeSupport.updateCollections(updateCollectionsTransaction);
             bridgeStorageProvider.save();
 
-            // Assert - first call
-            assertMigrationTransactionsBetweenP2shErpFedsWereBuiltAsExpected(
+            // Assert
+            assertMigrationTransactionsBetweenP2shErpFedsWereBuiltAsExpectedForLOVELL(
                 retiringFederation,
                 retiringUtxos,
                 ONE_MIGRATION_TX_COUNT,
-                retiringUtxos.size(),
-                ALL_ACTIVATIONS
+                retiringUtxos.size()
             );
-            assertRetiringFederationStillPresent();
-            assertNoRemainingRetiringUtxos();
-
-            // Act - second call: no funds left to migrate
-            setUpBridgeAndFederationSupportForExecutionBlock(executionBlockNumber + 1);
-            bridgeSupport.updateCollections(buildUpdateCollectionsTransaction(1));
-
-            // Assert - second call
-            assertMigrationTxCount(ONE_MIGRATION_TX_COUNT, ALL_ACTIVATIONS);
             assertRetiringFederationCleared();
+            assertNoRemainingRetiringUtxos();
         }
 
         @Test
-        void updateCollections_pastMigrationAge_withManySpendableRetiringUtxos_shouldCreateMigrationTxAndClearRetiringFedOnceAllFundsAreMigrated() throws IOException {
+        void updateCollections_pastMigrationAge_preRSKIP455_withManySpendableRetiringUtxos_shouldCreateMigrationTxAndClearRetiringFed() throws IOException {
             // Arrange
             int numberOfUtxos = 2;
             List<UTXO> retiringUtxos = UTXOBuilder.builder()
@@ -1974,33 +1955,24 @@ class BridgeSupportProcessFundsMigrationTest {
                 .buildMany(numberOfUtxos, i -> createHash(i + 1));
             retiringUtxos.add(flyoverUtxo);
 
-            long executionBlockNumber = pastMigrationBlockNumber();
-            setUpBridgeAndFederationSupportForExecutionBlock(executionBlockNumber);
+            long executionBlockNumber = pastMigrationBlockNumber(LOVELL_ACTIVATIONS);
+            setUpBridgeAndFederationSupportForExecutionBlockForLOVELL(executionBlockNumber);
             setUpFlyoverUtxoInStorage(flyoverUtxo, flyoverOutputScript, retiringFederation, bridgeStorageProvider, FLYOVER_DERIVATION_HASH);
             setUpActiveAndRetiringFederations(activeFederation, retiringFederation, retiringUtxos);
 
-            // Act - first call: migrates all UTXOs
+            // Act
             bridgeSupport.updateCollections(updateCollectionsTransaction);
             bridgeStorageProvider.save();
 
-            // Assert - first call
-            assertMigrationTransactionsBetweenP2shErpFedsWereBuiltAsExpected(
+            // Assert
+            assertMigrationTransactionsBetweenP2shErpFedsWereBuiltAsExpectedForLOVELL(
                 retiringFederation,
                 retiringUtxos,
                 ONE_MIGRATION_TX_COUNT,
-                retiringUtxos.size(),
-                ALL_ACTIVATIONS
+                retiringUtxos.size()
             );
-            assertRetiringFederationStillPresent();
-            assertNoRemainingRetiringUtxos();
-
-            // Act - second call: no funds left to migrate
-            setUpBridgeAndFederationSupportForExecutionBlock(executionBlockNumber + 1);
-            bridgeSupport.updateCollections(buildUpdateCollectionsTransaction(1));
-
-            // Assert - second call
-            assertMigrationTxCount(ONE_MIGRATION_TX_COUNT, ALL_ACTIVATIONS);
             assertRetiringFederationCleared();
+            assertNoRemainingRetiringUtxos();
         }
 
         @Test
@@ -2012,8 +1984,8 @@ class BridgeSupportProcessFundsMigrationTest {
                 .buildMany(MAX_INPUTS_PER_PEGOUT_TX_LEGACY, i -> createHash(i + 1));
             retiringUtxos.add(flyoverUtxo);
 
-            long executionBlockNumber = pastMigrationBlockNumber(VETIVER_ACTIVATIONS);
-            setUpBridgeAndFederationSupportForExecutionBlockForVETIVER(executionBlockNumber);
+            long executionBlockNumber = pastMigrationBlockNumber(LOVELL_ACTIVATIONS);
+            setUpBridgeAndFederationSupportForExecutionBlockForLOVELL(executionBlockNumber);
             setUpFlyoverUtxoInStorage(flyoverUtxo, flyoverOutputScript, retiringFederation, bridgeStorageProvider, FLYOVER_DERIVATION_HASH);
             setUpActiveAndRetiringFederations(activeFederation, retiringFederation, retiringUtxos);
 
@@ -2022,12 +1994,11 @@ class BridgeSupportProcessFundsMigrationTest {
             bridgeStorageProvider.save();
 
             // Assert
-            assertMigrationTransactionsBetweenP2shErpFedsWereBuiltAsExpected(
+            assertMigrationTransactionsBetweenP2shErpFedsWereBuiltAsExpectedForLOVELL(
                 retiringFederation,
                 retiringUtxos,
                 ONE_MIGRATION_TX_COUNT,
-                MAX_INPUTS_PER_PEGOUT_TX_LEGACY,
-                VETIVER_ACTIVATIONS
+                MAX_INPUTS_PER_PEGOUT_TX_LEGACY
             );
             assertRetiringFederationCleared();
 
@@ -2035,107 +2006,37 @@ class BridgeSupportProcessFundsMigrationTest {
             assertRetiringUtxosCount(expectedRemainingUtxos);
         }
 
-        @Test
-        void updateCollections_pastMigrationAge_withZeroBalance_shouldClearRetiringFedWithoutMigrationTx() throws IOException {
-            // Arrange
-            long executionBlockNumber = pastMigrationBlockNumber();
-            setUpBridgeAndFederationSupportForExecutionBlock(executionBlockNumber);
-            setUpActiveAndRetiringFederations(activeFederation, retiringFederation, List.of());
-
-            // Act
-            bridgeSupport.updateCollections(updateCollectionsTransaction);
-
-            // Assert
-            assertNoMigrationTxCreated();
-            assertRetiringFederationCleared();
-            assertNoRemainingRetiringUtxos();
+        private void setUpBridgeAndFederationSupportForExecutionBlockForLOVELL(long executionBlockNumber) {
+            bridgeStorageProvider = new BridgeStorageProvider(repository, NETWORK_PARAMETERS, LOVELL_ACTIVATIONS);
+            setUpBridgeAndFederationSupportForExecutionBlock(executionBlockNumber, LOVELL_ACTIVATIONS);
         }
 
-        @Test
-        void updateCollections_pastMigrationAge_withMinNonDustRetiringUtxo_shouldClearRetiringFedWithoutMigrationTx() throws IOException {
-            // Arrange
-            List<UTXO> retiringUtxos = List.of(
-                UTXOBuilder.builder()
-                .withValue(MIN_NON_DUST_VALUE_FOR_P2SH_OUTPUT_SCRIPT)
-                .withScriptPubKey(retiringFederation.getP2SHScript())
-                .build()
-            );
-
-            long executionBlockNumber = pastMigrationBlockNumber();
-            setUpBridgeAndFederationSupportForExecutionBlock(executionBlockNumber);
-            setUpActiveAndRetiringFederations(activeFederation, retiringFederation, retiringUtxos);
-
-            // Act
-            bridgeSupport.updateCollections(updateCollectionsTransaction);
-
-            // Assert
-            assertNoMigrationTxCreated();
-            assertRetiringFederationCleared();
-            assertRetiringUtxosCount(retiringUtxos.size());
+        private void setUpBridgeAndFederationSupportForExecutionBlockForREED(long executionBlockNumber) {
+            bridgeStorageProvider = new BridgeStorageProvider(repository, NETWORK_PARAMETERS, REED_ACTIVATIONS);
+            setUpBridgeAndFederationSupportForExecutionBlock(executionBlockNumber, REED_ACTIVATIONS);
         }
 
-        @Test
-        void updateCollections_pastMigrationAge_withManyMinNonDustRetiringUtxo_shouldClearRetiringFedWithoutMigrationTx() throws IOException {
-            // Arrange
-            int numberOfUtxos = 5;
-            List<UTXO> retiringUtxos = UTXOBuilder.builder()
-                .withValue(MIN_NON_DUST_VALUE_FOR_P2SH_OUTPUT_SCRIPT)
-                .withScriptPubKey(retiringFederation.getP2SHScript())
-                .buildMany(numberOfUtxos, i -> createHash(i + 1));
-
-            long executionBlockNumber = pastMigrationBlockNumber();
-            setUpBridgeAndFederationSupportForExecutionBlock(executionBlockNumber);
-            setUpActiveAndRetiringFederations(activeFederation, retiringFederation, retiringUtxos);
-
-            // Act
-            bridgeSupport.updateCollections(updateCollectionsTransaction);
-
-            // Assert
-            assertNoMigrationTxCreated();
-            assertRetiringFederationCleared();
-            assertRetiringUtxosCount(retiringUtxos.size());
+        private static int getExpectedInputCountInTxForLOVELL(int remainingExpectedInputs) {
+            int maxInputsPerPegoutTx = BRIDGE_CONSTANTS.getMaxInputsPerMigrationTransaction(LOVELL_ACTIVATIONS);
+            return Math.min(maxInputsPerPegoutTx, remainingExpectedInputs);
         }
 
-        @Test
-        void updateCollections_pastMigrationAge_withHighFees_shouldClearRetiringFedWithoutMigrationTx() throws IOException {
-            // Arrange
-            setUpHighFeePerKb();
-            List<UTXO> retiringUtxos = List.of(
-                UTXOBuilder.builder()
-                .withValue(Coin.COIN)
-                .withScriptPubKey(retiringFederation.getP2SHScript())
-                .build()
-            );
-            long executionBlockNumber = pastMigrationBlockNumber();
-            setUpBridgeAndFederationSupportForExecutionBlock(executionBlockNumber);
-            setUpActiveAndRetiringFederations(activeFederation, retiringFederation, retiringUtxos);
-
-            // Act
-            bridgeSupport.updateCollections(updateCollectionsTransaction);
-
-            // Assert
-            assertNoMigrationTxCreated();
-            assertRetiringFederationCleared();
-            assertRetiringUtxosCount(retiringUtxos.size());
-        }
-
-        private void assertMigrationTransactionsBetweenP2shErpFedsWereBuiltAsExpected(
+        private void assertMigrationTransactionsBetweenP2shErpFedsWereBuiltAsExpectedForLOVELL(
             Federation retiringFederation,
             List<UTXO> retiringFederationUtxos,
             int expectedMigrationTxCount,
-            int expectedTotalInputCount,
-            ActivationConfig.ForBlock activations
+            int expectedTotalInputCount
         ) throws IOException {
-            assertMigrationTxCount(expectedMigrationTxCount, activations);
+            assertMigrationTxCount(expectedMigrationTxCount, LOVELL_ACTIVATIONS);
 
-            List<PegoutsWaitingForConfirmations.Entry> migrationEntries = getMigrationEntriesSortedByCreationAndInputsCount(activations);
+            List<PegoutsWaitingForConfirmations.Entry> migrationEntries = getMigrationEntriesSortedByCreationAndInputsCount(LOVELL_ACTIVATIONS);
             List<UTXO> migratedUtxos = new ArrayList<>();
             int remainingExpectedInputs = expectedTotalInputCount;
             for (PegoutsWaitingForConfirmations.Entry migrationEntry : migrationEntries) {
                 BtcTransaction migrationTransaction = migrationEntry.getBtcTransaction();
                 assertBtcTxVersionIs2(migrationTransaction);
 
-                int expectedInputCountInTx = getExpectedInputCountInTx(remainingExpectedInputs, activations);
+                int expectedInputCountInTx = getExpectedInputCountInTxForLOVELL(remainingExpectedInputs);
                 List<UTXO> selectedUtxosInTx = getSelectedUtxos(migrationTransaction, retiringFederationUtxos);
                 assertReleaseTxInputsP2shErp(
                     migrationTransaction,
@@ -2146,16 +2047,15 @@ class BridgeSupportProcessFundsMigrationTest {
                 );
 
                 List<Coin> outpointValues = extractOutpointValues(migrationTransaction);
-                assertReleaseWasSettled(
-                    repository,
+                assertReleaseWasSettledForLovell(
                     bridgeStorageProvider,
+                    federationSupport,
                     logs,
                     migrationEntry.getPegoutCreationRskBlockNumber(),
                     migrationEntry.getPegoutCreationRskTxHash(),
                     migrationTransaction,
                     outpointValues,
-                    getTotalValue(selectedUtxosInTx),
-                    activations
+                    getTotalValue(selectedUtxosInTx)
                 );
 
                 migratedUtxos.addAll(selectedUtxosInTx);
@@ -2164,6 +2064,54 @@ class BridgeSupportProcessFundsMigrationTest {
             }
             assertAllExpectedInputsWereIncluded(remainingExpectedInputs);
             assertExpectedUtxosWereMigrated(migratedUtxos, retiringFederationUtxos, expectedTotalInputCount);
+        }
+
+        @Test
+        void updateCollections_duringMigration_fromP2shErpRetiringFedToP2shP2wshErpActiveFed_shouldCreateMigrationTxToSegwitFed() throws IOException {
+            // Arrange
+            Federation segwitActiveFederation = P2shP2wshErpFederationBuilder.builder()
+                .withCreationBlockNumber(ACTIVE_FEDERATION_CREATION_BLOCK)
+                .withMembersBtcPublicKeys(getActiveMemberKeys(20))
+                .build();
+            List<UTXO> retiringUtxos = List.of(
+                UTXOBuilder.builder()
+                    .withValue(Coin.COIN)
+                    .withScriptPubKey(retiringFederation.getP2SHScript())
+                    .build()
+            );
+
+            long executionBlockNumber = duringMigrationBlockNumber(REED_ACTIVATIONS);
+            setUpBridgeAndFederationSupportForExecutionBlockForREED(executionBlockNumber);
+            setUpActiveAndRetiringFederations(segwitActiveFederation, retiringFederation, retiringUtxos);
+
+            // Act
+            bridgeSupport.updateCollections(updateCollectionsTransaction);
+            bridgeStorageProvider.save();
+
+            // Assert
+            assertMigrationTxCount(ONE_MIGRATION_TX_COUNT, REED_ACTIVATIONS);
+            PegoutsWaitingForConfirmations.Entry migrationEntry = getLastMigrationEntryAdded(REED_ACTIVATIONS);
+            BtcTransaction migrationTransaction = migrationEntry.getBtcTransaction();
+            assertReleaseTxInputsP2shErp(
+                migrationTransaction,
+                retiringUtxos.size(),
+                retiringFederation.getRedeemScript(),
+                retiringUtxos,
+                retiringUtxos
+            );
+            List<Coin> outpointValues = extractOutpointValues(migrationTransaction);
+            assertReleaseWasSettledForReed(
+                repository,
+                bridgeStorageProvider,
+                federationSupport,
+                logs,
+                migrationEntry.getPegoutCreationRskBlockNumber(),
+                migrationEntry.getPegoutCreationRskTxHash(),
+                migrationTransaction,
+                outpointValues,
+                getTotalValue(retiringUtxos)
+            );
+            assertMigrationTxWithOneOutput(migrationTransaction, retiringUtxos);
         }
     }
 
@@ -2176,166 +2124,6 @@ class BridgeSupportProcessFundsMigrationTest {
             .withCreationBlockNumber(ACTIVE_FEDERATION_CREATION_BLOCK)
             .withMembersBtcPublicKeys(getActiveMemberKeys(9))
             .build();
-        private final Script flyoverRedeemScript = FlyoverRedeemScriptBuilderImpl.builder().of(
-            FLYOVER_DERIVATION_HASH,
-            retiringFederation.getRedeemScript()
-        );
-        private final Script flyoverOutputScript = PegUtils.getFlyoverFederationOutputScript(flyoverRedeemScript, retiringFederation.getFormatVersion());
-        private final UTXO flyoverUtxo = UTXOBuilder.builder()
-            .withValue(Coin.COIN)
-            .withScriptPubKey(flyoverOutputScript)
-            .withTransactionHash(BTC_TX_HASH_FLYOVER_UTXO)
-            .build();
-
-        @Test
-        void updateCollections_withNewFederationAgeBeforeMigrationBegins_shouldNotCreateMigrationTx() throws IOException {
-            // Arrange
-            List<UTXO> retiringUtxos = List.of(
-                UTXOBuilder.builder()
-                .withValue(Coin.COIN)
-                .withScriptPubKey(retiringFederation.getP2SHScript())
-                .build()
-            );
-
-            long executionBlockNumber = blockNumberBeforeMigrationBegins();
-            setUpBridgeAndFederationSupportForExecutionBlock(executionBlockNumber);
-            setUpActiveAndRetiringFederations(activeFederation, retiringFederation, retiringUtxos);
-
-            // Act
-            bridgeSupport.updateCollections(updateCollectionsTransaction);
-
-            // Assert
-            assertNoMigrationTxCreated();
-            assertRetiringFederationStillPresent();
-            assertRetiringUtxosCount(retiringUtxos.size());
-        }
-
-        @Test
-        void updateCollections_duringMigration_withOneSpendableRetiringUtxo_shouldCreateMigrationTx() throws IOException {
-            // Arrange
-            List<UTXO> retiringUtxos = List.of(
-                UTXOBuilder.builder()
-                .withValue(Coin.COIN)
-                .withScriptPubKey(retiringFederation.getP2SHScript())
-                .build()
-            );
-
-            long executionBlockNumber = duringMigrationBlockNumber();
-            setUpBridgeAndFederationSupportForExecutionBlock(executionBlockNumber);
-            setUpActiveAndRetiringFederations(activeFederation, retiringFederation, retiringUtxos);
-
-            // Act
-            bridgeSupport.updateCollections(updateCollectionsTransaction);
-            bridgeStorageProvider.save();
-
-            // Assert
-            assertMigrationTransactionsBetweenStandardMultisigFedsWereBuiltAsExpected(
-                retiringFederation,
-                retiringUtxos,
-                ONE_MIGRATION_TX_COUNT,
-                retiringUtxos.size(),
-                ALL_ACTIVATIONS
-            );
-            assertRetiringFederationStillPresent();
-            assertNoRemainingRetiringUtxos();
-        }
-
-        @Test
-        void updateCollections_duringMigration_withMultipleSpendableRetiringUtxos_shouldCreateMigrationTx() throws IOException {
-            // Arrange
-            int numberOfUtxos = 2;
-            List<UTXO> retiringUtxos = UTXOBuilder.builder()
-                .withValue(Coin.COIN)
-                .withScriptPubKey(retiringFederation.getP2SHScript())
-                .buildMany(numberOfUtxos, i -> createHash(i + 1));
-            retiringUtxos.add(flyoverUtxo);
-
-            long executionBlockNumber = duringMigrationBlockNumber();
-            setUpBridgeAndFederationSupportForExecutionBlock(executionBlockNumber);
-            setUpFlyoverUtxoInStorage(flyoverUtxo, flyoverOutputScript, retiringFederation, bridgeStorageProvider, FLYOVER_DERIVATION_HASH);
-            setUpActiveAndRetiringFederations(activeFederation, retiringFederation, retiringUtxos);
-
-            // Act
-            bridgeSupport.updateCollections(updateCollectionsTransaction);
-            bridgeStorageProvider.save();
-
-            // Assert
-            assertMigrationTransactionsBetweenStandardMultisigFedsWereBuiltAsExpected(
-                retiringFederation,
-                retiringUtxos,
-                ONE_MIGRATION_TX_COUNT,
-                retiringUtxos.size(),
-                ALL_ACTIVATIONS
-            );
-            assertRetiringFederationStillPresent();
-            assertNoRemainingRetiringUtxos();
-        }
-
-        @Test
-        void updateCollections_duringMigration_preRSKIP455_withManyMinNonDustRetiringUtxos_whenMigrationBuildFails_shouldThrowIllegalStateException() throws IOException {
-            // Arrange
-            int numberOfUtxos = 5;
-            List<UTXO> retiringUtxos = UTXOBuilder.builder()
-                .withValue(MIN_NON_DUST_VALUE_FOR_P2SH_OUTPUT_SCRIPT)
-                .withScriptPubKey(retiringFederation.getP2SHScript())
-                .buildMany(numberOfUtxos, i -> createHash(i + 1));
-
-            long executionBlockNumber = duringMigrationBlockNumber(VETIVER_ACTIVATIONS);
-            setUpBridgeAndFederationSupportForExecutionBlockForVETIVER(executionBlockNumber);
-            setUpActiveAndRetiringFederations(activeFederation, retiringFederation, retiringUtxos);
-
-            // Act & Assert
-            assertThrows(IllegalStateException.class,
-                () -> bridgeSupport.updateCollections(updateCollectionsTransaction));
-            assertNoMigrationTxCreated();
-            assertRetiringFederationStillPresent();
-            assertRetiringUtxosCount(retiringUtxos.size());
-        }
-
-        @Test
-        void updateCollections_duringMigration_postRSKIP455_withManyMinNonDustRetiringUtxos_whenMigrationBuildFails_shouldNotCreateMigrationTx() throws IOException {
-            // Arrange
-            int numberOfUtxos = 5;
-            List<UTXO> retiringUtxos = UTXOBuilder.builder()
-                .withValue(MIN_NON_DUST_VALUE_FOR_P2SH_OUTPUT_SCRIPT)
-                .withScriptPubKey(retiringFederation.getP2SHScript())
-                .buildMany(numberOfUtxos, i -> createHash(i + 1));
-
-            long executionBlockNumber = duringMigrationBlockNumber();
-            setUpBridgeAndFederationSupportForExecutionBlock(executionBlockNumber);
-            setUpActiveAndRetiringFederations(activeFederation, retiringFederation, retiringUtxos);
-
-            // Act
-            bridgeSupport.updateCollections(updateCollectionsTransaction);
-
-            // Assert
-            assertNoMigrationTxCreated();
-            assertRetiringFederationStillPresent();
-            assertRetiringUtxosCount(retiringUtxos.size());
-        }
-
-        @Test
-        void updateCollections_duringMigration_withBalanceBelowThreshold_shouldNotCreateMigrationTx() throws IOException {
-            // Arrange
-            List<UTXO> retiringUtxos = List.of(
-                UTXOBuilder.builder()
-                .withValue(FUNDS_BELOW_MIGRATION_CREATION_THRESHOLD)
-                .withScriptPubKey(retiringFederation.getP2SHScript())
-                .build()
-            );
-
-            long executionBlockNumber = duringMigrationBlockNumber();
-            setUpBridgeAndFederationSupportForExecutionBlock(executionBlockNumber);
-            setUpActiveAndRetiringFederations(activeFederation, retiringFederation, retiringUtxos);
-
-            // Act
-            bridgeSupport.updateCollections(updateCollectionsTransaction);
-
-            // Assert
-            assertNoMigrationTxCreated();
-            assertRetiringFederationStillPresent();
-            assertRetiringUtxosCount(retiringUtxos.size());
-        }
 
         @Test
         void updateCollections_duringMigration_preRSKIP294_withMoreUtxosThanMaxInputs_shouldUseAllRetiringUtxos() throws IOException {
@@ -2363,133 +2151,6 @@ class BridgeSupportProcessFundsMigrationTest {
         }
 
         @Test
-        void updateCollections_duringMigration_preRSKIP455_withMoreUtxosThanMaxInputs_shouldCreateAMigrationTxEachTime() throws IOException {
-            // Arrange
-            List<UTXO> retiringUtxos = UTXOBuilder.builder()
-                .withValue(Coin.COIN)
-                .withScriptPubKey(retiringFederation.getP2SHScript())
-                .buildMany(MAX_INPUTS_PER_PEGOUT_TX_LEGACY, i -> createHash(i + 1));
-            retiringUtxos.add(flyoverUtxo);
-
-            long executionBlockNumber = duringMigrationBlockNumber(VETIVER_ACTIVATIONS);
-            setUpBridgeAndFederationSupportForExecutionBlockForVETIVER(executionBlockNumber);
-            setUpFlyoverUtxoInStorage(flyoverUtxo, flyoverOutputScript, retiringFederation, bridgeStorageProvider, FLYOVER_DERIVATION_HASH);
-            setUpActiveAndRetiringFederations(activeFederation, retiringFederation, retiringUtxos);
-
-            // Act
-            bridgeSupport.updateCollections(updateCollectionsTransaction);
-            bridgeStorageProvider.save();
-
-            // Assert
-            assertMigrationTransactionsBetweenStandardMultisigFedsWereBuiltAsExpected(
-                retiringFederation,
-                retiringUtxos,
-                ONE_MIGRATION_TX_COUNT,
-                MAX_INPUTS_PER_PEGOUT_TX_LEGACY,
-                VETIVER_ACTIVATIONS
-            );
-            assertRetiringFederationStillPresent();
-
-            int remainingUtxos = retiringUtxos.size() - MAX_INPUTS_PER_PEGOUT_TX_LEGACY;
-            assertRetiringUtxosCount(remainingUtxos);
-
-            // Act
-            long secondExecutionBlockNumber = executionBlockNumber + 1;
-            setUpBridgeAndFederationSupportForExecutionBlock(secondExecutionBlockNumber, VETIVER_ACTIVATIONS);
-            updateCollectionsTransaction = buildUpdateCollectionsTransaction(1);
-            bridgeSupport.updateCollections(updateCollectionsTransaction);
-            bridgeStorageProvider.save();
-
-            // Assert
-            assertMigrationTransactionsBetweenStandardMultisigFedsWereBuiltAsExpected(
-                retiringFederation,
-                retiringUtxos,
-                TWO_MIGRATION_TXS_COUNT,
-                retiringUtxos.size(),
-                VETIVER_ACTIVATIONS
-            );
-            assertRetiringFederationStillPresent();
-            assertNoRemainingRetiringUtxos();
-        }
-
-        @Test
-        void updateCollections_pastMigrationAge_withOneSpendableRetiringUtxo_shouldCreateMigrationTxAndClearRetiringFedOnceAllFundsAreMigrated() throws IOException {
-            // Arrange
-            List<UTXO> retiringUtxos = List.of(
-                UTXOBuilder.builder()
-                .withValue(Coin.COIN)
-                .withScriptPubKey(retiringFederation.getP2SHScript())
-                .build()
-            );
-
-            long executionBlockNumber = pastMigrationBlockNumber();
-            setUpBridgeAndFederationSupportForExecutionBlock(executionBlockNumber);
-            setUpActiveAndRetiringFederations(activeFederation, retiringFederation, retiringUtxos);
-
-            // Act - first call: migrates all UTXOs
-            bridgeSupport.updateCollections(updateCollectionsTransaction);
-            bridgeStorageProvider.save();
-
-            // Assert - first call
-            assertMigrationTransactionsBetweenStandardMultisigFedsWereBuiltAsExpected(
-                retiringFederation,
-                retiringUtxos,
-                ONE_MIGRATION_TX_COUNT,
-                retiringUtxos.size(),
-                ALL_ACTIVATIONS
-            );
-            assertRetiringFederationStillPresent();
-            assertNoRemainingRetiringUtxos();
-
-            // Act - second call: no funds left to migrate
-            setUpBridgeAndFederationSupportForExecutionBlock(executionBlockNumber + 1);
-            bridgeSupport.updateCollections(buildUpdateCollectionsTransaction(1));
-
-            // Assert - second call
-            assertMigrationTxCount(ONE_MIGRATION_TX_COUNT, ALL_ACTIVATIONS);
-            assertRetiringFederationCleared();
-        }
-
-        @Test
-        void updateCollections_pastMigrationAge_withManySpendableRetiringUtxos_shouldCreateMigrationTxAndClearRetiringFedOnceAllFundsAreMigrated() throws IOException {
-            // Arrange
-            int numberOfUtxos = 2;
-            List<UTXO> retiringUtxos = UTXOBuilder.builder()
-                .withValue(Coin.COIN)
-                .withScriptPubKey(retiringFederation.getP2SHScript())
-                .buildMany(numberOfUtxos, i -> createHash(i + 1));
-            retiringUtxos.add(flyoverUtxo);
-
-            long executionBlockNumber = pastMigrationBlockNumber();
-            setUpBridgeAndFederationSupportForExecutionBlock(executionBlockNumber);
-            setUpFlyoverUtxoInStorage(flyoverUtxo, flyoverOutputScript, retiringFederation, bridgeStorageProvider, FLYOVER_DERIVATION_HASH);
-            setUpActiveAndRetiringFederations(activeFederation, retiringFederation, retiringUtxos);
-
-            // Act - first call: migrates all UTXOs
-            bridgeSupport.updateCollections(updateCollectionsTransaction);
-            bridgeStorageProvider.save();
-
-            // Assert - first call
-            assertMigrationTransactionsBetweenStandardMultisigFedsWereBuiltAsExpected(
-                retiringFederation,
-                retiringUtxos,
-                ONE_MIGRATION_TX_COUNT,
-                retiringUtxos.size(),
-                ALL_ACTIVATIONS
-            );
-            assertRetiringFederationStillPresent();
-            assertNoRemainingRetiringUtxos();
-
-            // Act - second call: no funds left to migrate
-            setUpBridgeAndFederationSupportForExecutionBlock(executionBlockNumber + 1);
-            bridgeSupport.updateCollections(buildUpdateCollectionsTransaction(1));
-
-            // Assert - second call
-            assertMigrationTxCount(ONE_MIGRATION_TX_COUNT, ALL_ACTIVATIONS);
-            assertRetiringFederationCleared();
-        }
-
-        @Test
         void updateCollections_pastMigrationAge_preRSKIP294_withMoreUtxosThanMaxInputs_shouldUseAllRetiringUtxos() throws IOException {
             // Arrange
             List<UTXO> retiringUtxos = UTXOBuilder.builder()
@@ -2514,173 +2175,9 @@ class BridgeSupportProcessFundsMigrationTest {
             assertNoRemainingRetiringUtxos();
         }
 
-        @Test
-        void updateCollections_pastMigrationAge_preRSKIP455_withMoreUtxosThanMaxInputs_shouldCreateLastMigrationTxWithMaxInputsAndClearRetiringFedEvenIfUtxosRemain() throws IOException {
-            // Arrange
-            List<UTXO> retiringUtxos = UTXOBuilder.builder()
-                .withValue(Coin.COIN)
-                .withScriptPubKey(retiringFederation.getP2SHScript())
-                .buildMany(MAX_INPUTS_PER_PEGOUT_TX_LEGACY, i -> createHash(i + 1));
-            retiringUtxos.add(flyoverUtxo);
-
-            long executionBlockNumber = pastMigrationBlockNumber(VETIVER_ACTIVATIONS);
-            setUpBridgeAndFederationSupportForExecutionBlockForVETIVER(executionBlockNumber);
-            setUpFlyoverUtxoInStorage(flyoverUtxo, flyoverOutputScript, retiringFederation, bridgeStorageProvider, FLYOVER_DERIVATION_HASH);
-            setUpActiveAndRetiringFederations(activeFederation, retiringFederation, retiringUtxos);
-
-            // Act
-            bridgeSupport.updateCollections(updateCollectionsTransaction);
-            bridgeStorageProvider.save();
-
-            // Assert
-            assertMigrationTransactionsBetweenStandardMultisigFedsWereBuiltAsExpected(
-                retiringFederation,
-                retiringUtxos,
-                ONE_MIGRATION_TX_COUNT,
-                MAX_INPUTS_PER_PEGOUT_TX_LEGACY,
-                VETIVER_ACTIVATIONS
-            );
-            assertRetiringFederationCleared();
-
-            int expectedRemainingUtxos = retiringUtxos.size() - MAX_INPUTS_PER_PEGOUT_TX_LEGACY;
-            assertRetiringUtxosCount(expectedRemainingUtxos);
-        }
-
-        @Test
-        void updateCollections_pastMigrationAge_withZeroBalance_shouldClearRetiringFedWithoutMigrationTx() throws IOException {
-            // Arrange
-            long executionBlockNumber = pastMigrationBlockNumber();
-            setUpBridgeAndFederationSupportForExecutionBlock(executionBlockNumber);
-            setUpActiveAndRetiringFederations(activeFederation, retiringFederation, List.of());
-
-            // Act
-            bridgeSupport.updateCollections(updateCollectionsTransaction);
-
-            // Assert
-            assertNoMigrationTxCreated();
-            assertRetiringFederationCleared();
-            assertNoRemainingRetiringUtxos();
-        }
-
-        @Test
-        void updateCollections_pastMigrationAge_withMinNonDustRetiringUtxo_shouldClearRetiringFedWithoutMigrationTx() throws IOException {
-            // Arrange
-            List<UTXO> retiringUtxos = List.of(
-                UTXOBuilder.builder()
-                .withValue(MIN_NON_DUST_VALUE_FOR_P2SH_OUTPUT_SCRIPT)
-                .withScriptPubKey(retiringFederation.getP2SHScript())
-                .build()
-            );
-
-            long executionBlockNumber = pastMigrationBlockNumber();
-            setUpBridgeAndFederationSupportForExecutionBlock(executionBlockNumber);
-            setUpActiveAndRetiringFederations(activeFederation, retiringFederation, retiringUtxos);
-
-            // Act
-            bridgeSupport.updateCollections(updateCollectionsTransaction);
-
-            // Assert
-            assertNoMigrationTxCreated();
-            assertRetiringFederationCleared();
-            assertRetiringUtxosCount(retiringUtxos.size());
-        }
-
-        @Test
-        void updateCollections_pastMigrationAge_withManyMinNonDustRetiringUtxo_shouldClearRetiringFedWithoutMigrationTx() throws IOException {
-            // Arrange
-            int numberOfUtxos = 5;
-            List<UTXO> retiringUtxos = UTXOBuilder.builder()
-                .withValue(MIN_NON_DUST_VALUE_FOR_P2SH_OUTPUT_SCRIPT)
-                .withScriptPubKey(retiringFederation.getP2SHScript())
-                .buildMany(numberOfUtxos, i -> createHash(i + 1));
-
-            long executionBlockNumber = pastMigrationBlockNumber();
-            setUpBridgeAndFederationSupportForExecutionBlock(executionBlockNumber);
-            setUpActiveAndRetiringFederations(activeFederation, retiringFederation, retiringUtxos);
-
-            // Act
-            bridgeSupport.updateCollections(updateCollectionsTransaction);
-
-            // Assert
-            assertNoMigrationTxCreated();
-            assertRetiringFederationCleared();
-            assertRetiringUtxosCount(retiringUtxos.size());
-        }
-
-        @Test
-        void updateCollections_pastMigrationAge_withHighFees_shouldClearRetiringFedWithoutMigrationTx() throws IOException {
-            // Arrange
-            setUpHighFeePerKb();
-            List<UTXO> retiringUtxos = List.of(
-                UTXOBuilder.builder()
-                .withValue(Coin.COIN)
-                .withScriptPubKey(retiringFederation.getP2SHScript())
-                .build()
-            );
-
-            long executionBlockNumber = pastMigrationBlockNumber();
-            setUpBridgeAndFederationSupportForExecutionBlock(executionBlockNumber);
-            setUpActiveAndRetiringFederations(activeFederation, retiringFederation, retiringUtxos);
-
-            // Act
-            bridgeSupport.updateCollections(updateCollectionsTransaction);
-
-            // Assert
-            assertNoMigrationTxCreated();
-            assertRetiringFederationCleared();
-            assertRetiringUtxosCount(retiringUtxos.size());
-        }
-
         private void setUpBridgeAndFederationSupportForExecutionBlockForIRIS(long executionBlockNumber) {
             bridgeStorageProvider = new BridgeStorageProvider(repository, NETWORK_PARAMETERS, IRIS_ACTIVATIONS);
             setUpBridgeAndFederationSupportForExecutionBlock(executionBlockNumber, IRIS_ACTIVATIONS);
-        }
-
-        private void assertMigrationTransactionsBetweenStandardMultisigFedsWereBuiltAsExpected(
-            Federation retiringFederation,
-            List<UTXO> retiringFederationUtxos,
-            int expectedMigrationTxCount,
-            int expectedTotalInputCount,
-            ActivationConfig.ForBlock activations
-        ) throws IOException {
-            assertMigrationTxCount(expectedMigrationTxCount, activations);
-
-            List<PegoutsWaitingForConfirmations.Entry> migrationEntries = getMigrationEntriesSortedByCreationAndInputsCount(activations);
-            List<UTXO> migratedUtxos = new ArrayList<>();
-            int remainingExpectedInputs = expectedTotalInputCount;
-            for (PegoutsWaitingForConfirmations.Entry migrationEntry : migrationEntries) {
-                BtcTransaction migrationTransaction = migrationEntry.getBtcTransaction();
-                assertBtcTxVersionIs2(migrationTransaction);
-
-                int expectedInputCountInTx = getExpectedInputCountInTx(remainingExpectedInputs, activations);
-                List<UTXO> selectedUtxosInTx = getSelectedUtxos(migrationTransaction, retiringFederationUtxos);
-                assertReleaseTxInputsStandardMultisig(
-                    migrationTransaction,
-                    expectedInputCountInTx,
-                    retiringFederation.getRedeemScript(),
-                    retiringFederationUtxos,
-                    selectedUtxosInTx
-                );
-
-                List<Coin> outpointValues = extractOutpointValues(migrationTransaction);
-                assertReleaseWasSettled(
-                    repository,
-                    bridgeStorageProvider,
-                    logs,
-                    migrationEntry.getPegoutCreationRskBlockNumber(),
-                    migrationEntry.getPegoutCreationRskTxHash(),
-                    migrationTransaction,
-                    outpointValues,
-                    getTotalValue(selectedUtxosInTx),
-                    activations
-                );
-
-                migratedUtxos.addAll(selectedUtxosInTx);
-                assertMigrationTxWithOneOutput(migrationTransaction, selectedUtxosInTx);
-                remainingExpectedInputs -= expectedInputCountInTx;
-            }
-            assertAllExpectedInputsWereIncluded(remainingExpectedInputs);
-            assertExpectedUtxosWereMigrated(migratedUtxos, retiringFederationUtxos, expectedTotalInputCount);
         }
 
         private void assertMigrationTransactionBetweenStandardMultisigFedsWasBuiltAsExpectedForIRIS(
@@ -2732,13 +2229,267 @@ class BridgeSupportProcessFundsMigrationTest {
         }
     }
 
-    private static void assertAllExpectedInputsWereIncluded(int remainingExpectedInputs) {
-        assertEquals(0, remainingExpectedInputs);
+    @Nested
+    class MigrationWithCoinbaseUtxo {
+        private static final int COINBASE_MATURITY_IN_BTC_BLOCKS = 100;
+        private static final int BTC_TX_HEIGHT = BRIDGE_CONSTANTS.getBtcHeightWhenPegoutTxIndexActivates()
+            + BRIDGE_CONSTANTS.getPegoutTxIndexGracePeriodInBtcBlocks();
+        // on testnet a coinbase is registered with fewer confirmations than it needs to mature
+        private static final BridgeConstants TESTNET_BRIDGE_CONSTANTS = BridgeTestNetConstants.getInstance();
+        private static final FederationConstants TESTNET_FEDERATION_CONSTANTS = TESTNET_BRIDGE_CONSTANTS.getFederationConstants();
+        private static final NetworkParameters TESTNET_NETWORK_PARAMETERS = TESTNET_BRIDGE_CONSTANTS.getBtcParams();
+        private static final int TESTNET_BTC_TX_HEIGHT = TESTNET_BRIDGE_CONSTANTS.getBtcHeightWhenPegoutTxIndexActivates()
+            + TESTNET_BRIDGE_CONSTANTS.getPegoutTxIndexGracePeriodInBtcBlocks();
+
+        private final List<BtcECKey> retiringFederationKeys = BitcoinTestUtils.getBtcEcKeys(9, "retiring");
+        private final List<BtcECKey> activeFederationKeys = BitcoinTestUtils.getBtcEcKeys(9, "active");
+        private final Federation retiringFederation = P2shP2wshErpFederationBuilder.builder()
+            .withMembersBtcPublicKeys(retiringFederationKeys)
+            .build();
+        private final Federation activeFederation = P2shP2wshErpFederationBuilder.builder()
+            .withMembersBtcPublicKeys(activeFederationKeys)
+            .withCreationBlockNumber(ACTIVE_FEDERATION_CREATION_BLOCK)
+            .build();
+        private final Federation testnetRetiringFederation = P2shP2wshErpFederationBuilder.builder()
+            .withNetworkParameters(TESTNET_NETWORK_PARAMETERS)
+            .withMembersBtcPublicKeys(retiringFederationKeys)
+            .build();
+        private final Federation testnetActiveFederation = P2shP2wshErpFederationBuilder.builder()
+            .withNetworkParameters(TESTNET_NETWORK_PARAMETERS)
+            .withMembersBtcPublicKeys(activeFederationKeys)
+            .withCreationBlockNumber(ACTIVE_FEDERATION_CREATION_BLOCK)
+            .build();
+        private final BtcECKey senderKey = BitcoinTestUtils.getBtcEcKeyFromSeed("coinbaseSender");
+        private final Coin valueToRetiringFed = Coin.COIN;
+        // the retiring federation starts without UTXOs, the coinbase one is added when registering it
+        private final List<UTXO> retiringFederationUtxos = List.of();
+
+        private BtcBlockStoreWithCache btcBlockStore;
+        private BtcTransaction coinbaseTx;
+
+        // on mainnet a coinbase is always registered with the confirmations it needs to mature
+        @Test
+        void updateCollections_duringMigration_preRSKIP643_withCoinbaseUtxo_shouldNotMigrateIt() throws Exception {
+            // arrange
+            setUpActiveAndRetiringFederations(activeFederation, retiringFederation, retiringFederationUtxos);
+            setUpBridgeAndFederationSupportForExecutionBlockForVETIVER(duringMigrationBlockNumber(VETIVER_ACTIVATIONS));
+            btcBlockStore = btcBlockStoreFactory.newInstance(repository, BRIDGE_CONSTANTS, bridgeStorageProvider, VETIVER_ACTIVATIONS);
+            coinbaseTx = BitcoinTestUtils.createCoinbaseTransactionWithP2pkhSender(NETWORK_PARAMETERS, BTC_TX_HEIGHT, senderKey);
+            coinbaseTx.addOutput(valueToRetiringFed, retiringFederation.getAddress());
+            registerCoinbasePegin(BRIDGE_CONSTANTS, BTC_TX_HEIGHT);
+
+            // act
+            bridgeSupport.updateCollections(updateCollectionsTransaction);
+
+            // assert
+            assertMigrationTxCount(NO_MIGRATION_TXS_COUNT, VETIVER_ACTIVATIONS);
+            assertRetiringFederationStillPresent();
+            assertRetiringUtxosCount(1);
+        }
+
+        @Test
+        void updateCollections_pastMigrationAge_preRSKIP643_withOnlyCoinbaseUtxo_shouldClearRetiringFed() throws Exception {
+            // arrange
+            setUpActiveAndRetiringFederations(activeFederation, retiringFederation, retiringFederationUtxos);
+            setUpBridgeAndFederationSupportForExecutionBlockForVETIVER(duringMigrationBlockNumber(VETIVER_ACTIVATIONS));
+            btcBlockStore = btcBlockStoreFactory.newInstance(repository, BRIDGE_CONSTANTS, bridgeStorageProvider, VETIVER_ACTIVATIONS);
+            coinbaseTx = BitcoinTestUtils.createCoinbaseTransactionWithP2pkhSender(NETWORK_PARAMETERS, BTC_TX_HEIGHT, senderKey);
+            coinbaseTx.addOutput(valueToRetiringFed, retiringFederation.getAddress());
+            registerCoinbasePegin(BRIDGE_CONSTANTS, BTC_TX_HEIGHT);
+
+            // before RSKIP643 a coinbase UTXO is never spendable, so the retiring wallet balance leaves it out,
+            // the federation looks empty and is cleared together with that UTXO
+            setUpBridgeAndFederationSupportForExecutionBlock(pastMigrationBlockNumber(VETIVER_ACTIVATIONS), VETIVER_ACTIVATIONS);
+
+            // act
+            bridgeSupport.updateCollections(updateCollectionsTransaction);
+
+            // assert
+            assertMigrationTxCount(NO_MIGRATION_TXS_COUNT, VETIVER_ACTIVATIONS);
+            assertRetiringFederationCleared();
+        }
+
+        @Test
+        void updateCollections_duringMigration_withCoinbaseUtxo_shouldMigrateIt() throws Exception {
+            // arrange
+            setUpActiveAndRetiringFederations(activeFederation, retiringFederation, retiringFederationUtxos);
+            btcBlockStore = btcBlockStoreFactory.newInstance(repository, BRIDGE_CONSTANTS, bridgeStorageProvider, ALL_ACTIVATIONS);
+            setUpBridgeAndFederationSupportForExecutionBlock(duringMigrationBlockNumber());
+            coinbaseTx = BitcoinTestUtils.createCoinbaseTransactionWithP2pkhSender(NETWORK_PARAMETERS, BTC_TX_HEIGHT, senderKey);
+            coinbaseTx.addOutput(valueToRetiringFed, retiringFederation.getAddress());
+            registerCoinbasePegin(BRIDGE_CONSTANTS, BTC_TX_HEIGHT);
+
+            // act
+            bridgeSupport.updateCollections(updateCollectionsTransaction);
+
+            // assert
+            assertMigrationTxSpendsOnlyCoinbaseUtxo();
+            assertNoRemainingRetiringUtxos();
+        }
+
+        @Test
+        void updateCollections_pastMigrationAge_withCoinbaseUtxo_shouldMigrateItWithoutClearingRetiringFed() throws Exception {
+            // arrange
+            setUpActiveAndRetiringFederations(activeFederation, retiringFederation, retiringFederationUtxos);
+            btcBlockStore = btcBlockStoreFactory.newInstance(repository, BRIDGE_CONSTANTS, bridgeStorageProvider, ALL_ACTIVATIONS);
+            setUpBridgeAndFederationSupportForExecutionBlock(duringMigrationBlockNumber());
+            coinbaseTx = BitcoinTestUtils.createCoinbaseTransactionWithP2pkhSender(NETWORK_PARAMETERS, BTC_TX_HEIGHT, senderKey);
+            coinbaseTx.addOutput(valueToRetiringFed, retiringFederation.getAddress());
+            registerCoinbasePegin(BRIDGE_CONSTANTS, BTC_TX_HEIGHT);
+
+            setUpBridgeAndFederationSupportForExecutionBlock(pastMigrationBlockNumber());
+
+            // act
+            bridgeSupport.updateCollections(updateCollectionsTransaction);
+
+            // assert
+            assertMigrationTxSpendsOnlyCoinbaseUtxo();
+            assertNoRemainingRetiringUtxos();
+            assertRetiringFederationStillPresent();
+        }
+
+        @Test
+        void updateCollections_duringMigration_onTestnet_withImmatureCoinbaseUtxo_shouldNotMigrateIt() throws Exception {
+            // arrange
+            bridgeStorageProvider = new BridgeStorageProvider(repository, TESTNET_NETWORK_PARAMETERS, ALL_ACTIVATIONS);
+            setUpActiveAndRetiringFederations(testnetActiveFederation, testnetRetiringFederation, retiringFederationUtxos);
+            btcBlockStoreFactory = new RepositoryBtcBlockStoreWithCache.Factory(TESTNET_NETWORK_PARAMETERS, 100, 100);
+            btcBlockStore = btcBlockStoreFactory.newInstance(repository, TESTNET_BRIDGE_CONSTANTS, bridgeStorageProvider, ALL_ACTIVATIONS);
+            setUpBridgeAndFederationSupportForExecutionBlock(
+                TESTNET_BRIDGE_CONSTANTS,
+                duringMigrationBlockNumber(TESTNET_FEDERATION_CONSTANTS, ALL_ACTIVATIONS),
+                ALL_ACTIVATIONS
+            );
+            coinbaseTx = BitcoinTestUtils.createCoinbaseTransactionWithP2pkhSender(TESTNET_NETWORK_PARAMETERS, TESTNET_BTC_TX_HEIGHT, senderKey);
+            coinbaseTx.addOutput(valueToRetiringFed, testnetRetiringFederation.getAddress());
+            registerCoinbasePegin(TESTNET_BRIDGE_CONSTANTS, TESTNET_BTC_TX_HEIGHT);
+
+            // act
+            bridgeSupport.updateCollections(updateCollectionsTransaction);
+
+            // assert
+            assertNoMigrationTxCreated();
+            assertRetiringFederationStillPresent();
+            assertRetiringUtxosCount(1);
+        }
+
+        @Test
+        void updateCollections_duringMigration_onTestnet_withCoinbaseUtxoThatMatured_shouldMigrateIt() throws Exception {
+            // arrange
+            bridgeStorageProvider = new BridgeStorageProvider(repository, TESTNET_NETWORK_PARAMETERS, ALL_ACTIVATIONS);
+            setUpActiveAndRetiringFederations(testnetActiveFederation, testnetRetiringFederation, retiringFederationUtxos);
+            btcBlockStoreFactory = new RepositoryBtcBlockStoreWithCache.Factory(TESTNET_NETWORK_PARAMETERS, 100, 100);
+            btcBlockStore = btcBlockStoreFactory.newInstance(repository, TESTNET_BRIDGE_CONSTANTS, bridgeStorageProvider, ALL_ACTIVATIONS);
+            setUpBridgeAndFederationSupportForExecutionBlock(
+                TESTNET_BRIDGE_CONSTANTS,
+                duringMigrationBlockNumber(TESTNET_FEDERATION_CONSTANTS, ALL_ACTIVATIONS),
+                ALL_ACTIVATIONS
+            );
+            coinbaseTx = BitcoinTestUtils.createCoinbaseTransactionWithP2pkhSender(TESTNET_NETWORK_PARAMETERS, TESTNET_BTC_TX_HEIGHT, senderKey);
+            coinbaseTx.addOutput(valueToRetiringFed, testnetRetiringFederation.getAddress());
+            registerCoinbasePegin(TESTNET_BRIDGE_CONSTANTS, TESTNET_BTC_TX_HEIGHT);
+            setBtcChainHead(btcBlockStore, TESTNET_BTC_TX_HEIGHT + COINBASE_MATURITY_IN_BTC_BLOCKS - 1, TESTNET_NETWORK_PARAMETERS);
+
+            // act
+            bridgeSupport.updateCollections(updateCollectionsTransaction);
+
+            // assert
+            assertMigrationTxSpendsOnlyCoinbaseUtxo();
+            assertNoRemainingRetiringUtxos();
+        }
+
+        @Test
+        void updateCollections_pastMigrationAge_onTestnet_withOnlyImmatureCoinbaseUtxo_shouldClearRetiringFed() throws Exception {
+            // arrange
+            bridgeStorageProvider = new BridgeStorageProvider(repository, TESTNET_NETWORK_PARAMETERS, ALL_ACTIVATIONS);
+            setUpActiveAndRetiringFederations(testnetActiveFederation, testnetRetiringFederation, retiringFederationUtxos);
+            btcBlockStoreFactory = new RepositoryBtcBlockStoreWithCache.Factory(TESTNET_NETWORK_PARAMETERS, 100, 100);
+            btcBlockStore = btcBlockStoreFactory.newInstance(repository, TESTNET_BRIDGE_CONSTANTS, bridgeStorageProvider, ALL_ACTIVATIONS);
+            setUpBridgeAndFederationSupportForExecutionBlock(
+                TESTNET_BRIDGE_CONSTANTS,
+                duringMigrationBlockNumber(TESTNET_FEDERATION_CONSTANTS, ALL_ACTIVATIONS),
+                ALL_ACTIVATIONS
+            );
+            coinbaseTx = BitcoinTestUtils.createCoinbaseTransactionWithP2pkhSender(TESTNET_NETWORK_PARAMETERS, TESTNET_BTC_TX_HEIGHT, senderKey);
+            coinbaseTx.addOutput(valueToRetiringFed, testnetRetiringFederation.getAddress());
+            registerCoinbasePegin(TESTNET_BRIDGE_CONSTANTS, TESTNET_BTC_TX_HEIGHT);
+
+            // the retiring wallet balance leaves out the immature coinbase UTXO, so the federation
+            // looks empty and is cleared together with that UTXO
+            setUpBridgeAndFederationSupportForExecutionBlock(
+                TESTNET_BRIDGE_CONSTANTS,
+                pastMigrationBlockNumber(TESTNET_FEDERATION_CONSTANTS, ALL_ACTIVATIONS),
+                ALL_ACTIVATIONS
+            );
+
+            // act
+            bridgeSupport.updateCollections(updateCollectionsTransaction);
+
+            // assert
+            assertNoMigrationTxCreated();
+            assertRetiringFederationCleared();
+        }
+
+        @Test
+        void updateCollections_pastMigrationAge_onTestnet_withCoinbaseUtxoThatMatured_shouldMigrateItWithoutClearingRetiringFed() throws Exception {
+            // arrange
+            bridgeStorageProvider = new BridgeStorageProvider(repository, TESTNET_NETWORK_PARAMETERS, ALL_ACTIVATIONS);
+            setUpActiveAndRetiringFederations(testnetActiveFederation, testnetRetiringFederation, retiringFederationUtxos);
+            btcBlockStoreFactory = new RepositoryBtcBlockStoreWithCache.Factory(TESTNET_NETWORK_PARAMETERS, 100, 100);
+            btcBlockStore = btcBlockStoreFactory.newInstance(repository, TESTNET_BRIDGE_CONSTANTS, bridgeStorageProvider, ALL_ACTIVATIONS);
+            setUpBridgeAndFederationSupportForExecutionBlock(
+                TESTNET_BRIDGE_CONSTANTS,
+                duringMigrationBlockNumber(TESTNET_FEDERATION_CONSTANTS, ALL_ACTIVATIONS),
+                ALL_ACTIVATIONS
+            );
+            coinbaseTx = BitcoinTestUtils.createCoinbaseTransactionWithP2pkhSender(TESTNET_NETWORK_PARAMETERS, TESTNET_BTC_TX_HEIGHT, senderKey);
+            coinbaseTx.addOutput(valueToRetiringFed, testnetRetiringFederation.getAddress());
+            registerCoinbasePegin(TESTNET_BRIDGE_CONSTANTS, TESTNET_BTC_TX_HEIGHT);
+            setBtcChainHead(btcBlockStore, TESTNET_BTC_TX_HEIGHT + COINBASE_MATURITY_IN_BTC_BLOCKS - 1, TESTNET_NETWORK_PARAMETERS);
+
+            setUpBridgeAndFederationSupportForExecutionBlock(
+                TESTNET_BRIDGE_CONSTANTS,
+                pastMigrationBlockNumber(TESTNET_FEDERATION_CONSTANTS, ALL_ACTIVATIONS),
+                ALL_ACTIVATIONS
+            );
+
+            // act
+            bridgeSupport.updateCollections(updateCollectionsTransaction);
+
+            // assert
+            assertMigrationTxSpendsOnlyCoinbaseUtxo();
+            assertNoRemainingRetiringUtxos();
+            assertRetiringFederationStillPresent();
+        }
+
+        private void assertMigrationTxSpendsOnlyCoinbaseUtxo() throws IOException {
+            assertMigrationTxCount(ONE_MIGRATION_TX_COUNT, ALL_ACTIVATIONS);
+            BtcTransaction migrationTx = getLastMigrationEntryAdded(ALL_ACTIVATIONS).getBtcTransaction();
+            assertEquals(1, migrationTx.getInputs().size());
+            assertEquals(coinbaseTx.getHash(), migrationTx.getInput(0).getOutpoint().getHash());
+        }
+
+        private void registerCoinbasePegin(BridgeConstants bridgeConstants, int btcTxHeight) throws Exception {
+            PartialMerkleTree pmtWithCoinbase = buildPMTAndRecreateChainForTransactionRegistration(
+                bridgeStorageProvider,
+                bridgeConstants,
+                btcTxHeight,
+                coinbaseTx,
+                btcBlockStore
+            );
+
+            bridgeSupport.registerBtcTransaction(
+                buildUpdateCollectionsTransaction(),
+                coinbaseTx.bitcoinSerialize(),
+                btcTxHeight,
+                pmtWithCoinbase.bitcoinSerialize()
+            );
+            bridgeSupport.save();
+        }
     }
 
-    private static int getExpectedInputCountInTx(int remainingExpectedInputs, ActivationConfig.ForBlock activations) {
-        int maxInputsPerPegoutTx = BRIDGE_CONSTANTS.getMaxInputsPerMigrationTransaction(activations);
-        return Math.min(maxInputsPerPegoutTx, remainingExpectedInputs);
+    private static void assertAllExpectedInputsWereIncluded(int remainingExpectedInputs) {
+        assertEquals(0, remainingExpectedInputs);
     }
 
     private List<PegoutsWaitingForConfirmations.Entry> getMigrationEntriesSortedByCreationAndInputsCount(ActivationConfig.ForBlock activations) throws IOException {
@@ -2751,8 +2502,7 @@ class BridgeSupportProcessFundsMigrationTest {
                     entry -> entry.getBtcTransaction().getInputs().size(),
                     Comparator.reverseOrder()
                 )
-            )
-            .toList();
+            ).toList();
     }
 
     private PegoutsWaitingForConfirmations.Entry getLastMigrationEntryAdded(ActivationConfig.ForBlock activations) throws IOException {
@@ -2799,30 +2549,38 @@ class BridgeSupportProcessFundsMigrationTest {
     }
 
     private void setUpBridgeAndFederationSupportForExecutionBlock(long executionBlockNumber, ActivationConfig.ForBlock activations) {
+        setUpBridgeAndFederationSupportForExecutionBlock(BRIDGE_CONSTANTS, executionBlockNumber, activations);
+    }
+
+    private void setUpBridgeAndFederationSupportForExecutionBlock(
+        BridgeConstants bridgeConstants,
+        long executionBlockNumber,
+        ActivationConfig.ForBlock activations
+    ) {
         org.ethereum.core.Block executionBlock = new BlockGenerator().createBlock(executionBlockNumber, 1);
 
         federationSupport = FederationSupportBuilder.builder()
-            .withFederationConstants(FEDERATION_CONSTANTS)
+            .withFederationConstants(bridgeConstants.getFederationConstants())
             .withFederationStorageProvider(federationStorageProvider)
             .withRskExecutionBlock(executionBlock)
             .withActivations(activations)
             .build();
 
-        BridgeEventLogger bridgeEventLogger = new BridgeEventLoggerImpl(BRIDGE_CONSTANTS, activations, logs);
+        BridgeEventLogger bridgeEventLogger = new BridgeEventLoggerImpl(bridgeConstants, activations, logs);
 
         bridgeSupport = BridgeSupportBuilder.builder()
-            .withBridgeConstants(BRIDGE_CONSTANTS)
+            .withBridgeConstants(bridgeConstants)
             .withProvider(bridgeStorageProvider)
+            .withRepository(repository)
             .withExecutionBlock(executionBlock)
             .withActivations(activations)
             .withFederationSupport(federationSupport)
             .withFeePerKbSupport(feePerKbSupport)
             .withEventLogger(bridgeEventLogger)
+            .withBtcBlockStoreFactory(btcBlockStoreFactory)
+            .withBtcLockSenderProvider(new BtcLockSenderProvider())
+            .withPeginInstructionsProvider(new PeginInstructionsProvider())
             .build();
-    }
-
-    private void setUpFeePerKb(Coin feePerKb) {
-        bridgeStorageAccessor.saveToRepository(FeePerKbStorageIndexKey.FEE_PER_KB.getKey(), feePerKb, BridgeSerializationUtils::serializeCoin);
     }
 
     private void setUpActiveFederation(Federation activeFederation) {
@@ -2848,10 +2606,14 @@ class BridgeSupportProcessFundsMigrationTest {
     }
 
     private long blockNumberBeforeMigrationBegins(ActivationConfig.ForBlock activations) {
-        long activationAge = FEDERATION_CONSTANTS.getFederationActivationAge(activations);
+        return blockNumberBeforeMigrationBegins(FEDERATION_CONSTANTS, activations);
+    }
+
+    private long blockNumberBeforeMigrationBegins(FederationConstants federationConstants, ActivationConfig.ForBlock activations) {
+        long activationAge = federationConstants.getFederationActivationAge(activations);
         return ACTIVE_FEDERATION_CREATION_BLOCK +
             activationAge +
-            FEDERATION_CONSTANTS.getFundsMigrationAgeSinceActivationBegin();
+            federationConstants.getFundsMigrationAgeSinceActivationBegin();
     }
 
     private long duringMigrationBlockNumber() {
@@ -2859,7 +2621,11 @@ class BridgeSupportProcessFundsMigrationTest {
     }
 
     private long duringMigrationBlockNumber(ActivationConfig.ForBlock activations) {
-        return blockNumberBeforeMigrationBegins(activations) + 1;
+        return duringMigrationBlockNumber(FEDERATION_CONSTANTS, activations);
+    }
+
+    private long duringMigrationBlockNumber(FederationConstants federationConstants, ActivationConfig.ForBlock activations) {
+        return blockNumberBeforeMigrationBegins(federationConstants, activations) + 1;
     }
 
     private long pastMigrationBlockNumber() {
@@ -2867,9 +2633,13 @@ class BridgeSupportProcessFundsMigrationTest {
     }
 
     private long pastMigrationBlockNumber(ActivationConfig.ForBlock activations) {
-        long migrationPeriodDuration = FEDERATION_CONSTANTS.getFundsMigrationAgeSinceActivationEnd(activations) -
-            FEDERATION_CONSTANTS.getFundsMigrationAgeSinceActivationBegin();
-        return blockNumberBeforeMigrationBegins(activations) + migrationPeriodDuration;
+        return pastMigrationBlockNumber(FEDERATION_CONSTANTS, activations);
+    }
+
+    private long pastMigrationBlockNumber(FederationConstants federationConstants, ActivationConfig.ForBlock activations) {
+        long migrationPeriodDuration = federationConstants.getFundsMigrationAgeSinceActivationEnd(activations) -
+            federationConstants.getFundsMigrationAgeSinceActivationBegin();
+        return blockNumberBeforeMigrationBegins(federationConstants, activations) + migrationPeriodDuration;
     }
 
     private List<UTXO> getSelectedUtxos(BtcTransaction migrationTransaction, List<UTXO> federationUtxos) {

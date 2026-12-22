@@ -166,37 +166,38 @@ public class TransactionExecutor {
      * set readyToExecute = true
      */
     private boolean init() {
+        // Anything added between here and the local-call early return below also runs during block execution and
+        // is consensus-critical.
         basicTxCost = tx.transactionCost(constants, activations, signatureCache);
 
-        if (localCall) {
-            return true;
-        }
-
-        if (tx.isTypedTransactionNotAllowed(activations)) {
-            logger.warn("Transaction type {} is not supported before its activation, tx {}", tx.getTypePrefix(), tx.getHash());
-            execError("transaction type " + tx.getTypePrefix() + " is not supported before its activation");
+        if (!localCall && !transactionTypeIsValid()) {
             return false;
         }
-        if(tx.isType4()){
-            if(tx.isContractCreation()){
-                logger.warn("Transaction type {} can not execute a contract, tx {}", tx.getTypePrefix(), tx.getHash());
-                execError("transaction type " + tx.getTypePrefix() + " can not execute a contract");
-                return false;
-            }
-            if (!isSenderCodeValid()) {
-                return false;
+
+        if (!tx.isType4() && tx.isInitCodeSizeInvalidForTx(activations)) {
+
+            String errorMessage = String.format("Initcode size for contract is invalid, it exceed the max limit size: initcode size = %d | maxAllowed = %d |  tx = %s", getLength(tx.getData()), Constants.getMaxInitCodeSize(), tx.getHash());
+
+            if (localCall) {
+                logger.debug(errorMessage);
+            } else {
+                logger.warn(errorMessage);
             }
 
-        }else{
-            if (tx.isInitCodeSizeInvalidForTx(activations)) {
-                String errorMessage = String.format("Initcode size for contract is invalid, it exceed the max limit size: initcode size = %d | maxAllowed = %d |  tx = %s", getLength(tx.getData()), Constants.getMaxInitCodeSize(), tx.getHash());
-                logger.warn(errorMessage);
-                execError(errorMessage);
-                return false;
-            }
+            execError(errorMessage);
+
+            return false;
         }
 
         long txGasLimit = GasCost.toGas(tx.getGasLimit());
+
+        if (localCall) {
+            // A local call skips the gas-limit, nonce, balance, address and signature checks below, but it must still
+            // cover its intrinsic cost: otherwise execution subtracts that cost from less gas and fails with an
+            // unexpected exception.
+            return coversIntrinsicCost(txGasLimit);
+        }
+
         long gasLimit = (activations.isActive(RSKIP351) && activations.isActive(RSKIP144)) ? sublistGasLimit : GasCost.toGas(executionBlock.getGasLimit());
 
         if (!gasIsValid(txGasLimit, gasLimit)) {
@@ -231,10 +232,35 @@ public class TransactionExecutor {
         return transactionAddressesAreValid();
     }
 
+    private boolean transactionTypeIsValid() {
+        if (tx.isTypedTransactionNotAllowed(activations)) {
+            logger.warn("Transaction type {} is not supported before its activation, tx {}", tx.getTypePrefix(), tx.getHash());
+            execError("transaction type " + tx.getTypePrefix() + " is not supported before its activation");
+            return false;
+        }
+        if (!tx.isType4()) {
+            return true;
+        }
+        if (tx.isContractCreation()) {
+            logger.warn("Transaction type {} can not execute a contract, tx {}", tx.getTypePrefix(), tx.getHash());
+            execError("transaction type " + tx.getTypePrefix() + " can not execute a contract");
+            return false;
+        }
+        return isSenderCodeValid();
+    }
+
     private boolean isSenderCodeValid() {
         RskAddress sender = tx.getSender(signatureCache);
         byte[] code = track.getCode(sender);
         return isEmpty(code) || isDelegatedCode(code);
+    }
+
+    private boolean coversIntrinsicCost(long txGasLimit) {
+        if (txGasLimit < basicTxCost) {
+            execError(String.format("Not enough gas for transaction execution: tx needs: %s tx sent: %s", basicTxCost, txGasLimit));
+            return false;
+        }
+        return true;
     }
 
     private boolean transactionAddressesAreValid() {
@@ -298,12 +324,7 @@ public class TransactionExecutor {
             return false;
         }
 
-        if (txGasLimit < basicTxCost) {
-            execError(String.format("Not enough gas for transaction execution: tx needs: %s tx sent: %s", basicTxCost, txGasLimit));
-            return false;
-        }
-
-        return true;
+        return coversIntrinsicCost(txGasLimit);
     }
 
     private void execute() {
@@ -391,12 +412,21 @@ public class TransactionExecutor {
             long requiredGas = precompiledContract.getGasForData(tx.getData());
             long txGasLimit = GasCost.toGas(tx.getGasLimit());
             long gasUsed = GasCost.add(requiredGas, basicTxCost);
-            if (!localCall && !enoughGas(txGasLimit, requiredGas, gasUsed)) {
+            if (!enoughGas(txGasLimit, requiredGas, gasUsed)) {
                 // no refund no endowment
                 execError(String.format( "Out of Gas calling precompiled contract at block %d " +
                                 "for address 0x%s. required: %s, used: %s, left: %s ",
                         executionBlock.getNumber(), targetAddress.toString(), requiredGas, gasUsed, gasLeftover));
                 gasLeftover = 0;
+                if (localCall) {
+                    // A simulated call reports the failure through its result, as a failing precompiled contract does
+                    result.setException(new Program.OutOfGasException("%s", executionError));
+                } else if (activations.isActive(ConsensusRule.RSKIP692)) {
+                    // An exceptional halt consumes the gas limit. Nothing ran, so no refund is pending and the
+                    // receipt and fee do not change. Spending the gas limit here makes any refund that survives
+                    // a halt apply to the gas limit, as RSKIP692 requires.
+                    result.spendGas(txGasLimit);
+                }
                 profiler.stop(metric);
                 return;
             }
@@ -417,6 +447,17 @@ public class TransactionExecutor {
                     track.setupContract(targetAddress);
                 }
             } catch (VMException | RuntimeException e) {
+                if (!localCall && activations.isActive(ConsensusRule.RSKIP692)) {
+                    gasLeftover = 0;
+                    gasUsed = txGasLimit;
+                    // Discard what the precompiled contract did before failing. The nonce increase and the fee
+                    // were applied on track, so they are not rolled back.
+                    // A precompiled contract cannot add internal transactions to the result, and its
+                    // subtraces are only read on success, so there are none to reject.
+                    result.clearFieldsOnException();
+                    cacheTrack.rollback();
+                    execError(e);
+                }
                 result.setException(e);
             }
             result.spendGas(gasUsed);
@@ -469,7 +510,13 @@ public class TransactionExecutor {
 
     private void execError(Throwable err) {
         logger.error("execError: ", err);
-        executionError = err.getMessage();
+        String message = err.getMessage();
+        boolean hasMessage = message != null && !message.isEmpty();
+        // Before RSKIP692 the message is kept as is, so an exception with an empty message still leaves
+        // a successful receipt status, as it always did
+        executionError = hasMessage || !activations.isActive(ConsensusRule.RSKIP692)
+                ? message
+                : err.getClass().getName();
     }
 
     private void execError(String err) {
@@ -622,40 +669,36 @@ public class TransactionExecutor {
         //Transaction sender is stored in cache
         signatureCache.storeSender(tx);
 
-        // Should include only LogInfo's that was added during not rejected transactions
-        List<LogInfo> logsFromNonRejectedTransactions = result.logsFromNonRejectedTransactions();
+        refundGas();
 
-        TransactionExecutionSummary.Builder summaryBuilder = TransactionExecutionSummary.builderFor(tx)
-                .gasLeftover(BigInteger.valueOf(gasLeftover))
-                .logs(logsFromNonRejectedTransactions)
-                .result(result.getHReturn());
+        if (result.getException() != null) {
+            // A failed transaction rejects the internal transactions it created
+            result.rejectInternalTransactions();
+        }
 
-        long gasRefund = refundGas();
+        Coin refund = calculateRefund();
+        Coin fee = calculateFee();
 
-        TransactionExecutionSummary summary = buildTransactionExecutionSummary(summaryBuilder, gasRefund);
-
-        // Refund for gas leftover
+        // Refund unused/refunded gas to sender
         RskAddress txSender = tx.getSender(signatureCache);
-        track.addBalance(txSender, summary.getLeftover().add(summary.getRefund()));
-        logger.trace("Pay total refund to sender: [{}], refund val: [{}]", txSender, summary.getRefund());
-
-        // Transfer fees to miner
-        Coin summaryFee = summary.getFee();
+        track.addBalance(txSender, refund);
+        logger.trace("Pay total refund to sender: [{}], refund val: [{}]", txSender, refund);
 
         //TODO: REMOVE THIS WHEN THE LocalBLockTests starts working with REMASC
         if (!postponeFeePayment) {
             if (enableRemasc) {
                 logger.trace("Adding fee to remasc contract account");
-                track.addBalance(PrecompiledContracts.REMASC_ADDR, summaryFee);
+                track.addBalance(PrecompiledContracts.REMASC_ADDR, fee);
             } else {
-                track.addBalance(coinbase, summaryFee);
+                track.addBalance(coinbase, fee);
             }
         }
 
-        this.paidFees = summaryFee;
+        this.paidFees = fee;
 
         logger.trace("Processing result");
-        logs = logsFromNonRejectedTransactions;
+        // Should include only LogInfo's that was added during not rejected transactions
+        logs =  result.logsFromNonRejectedTransactions();
 
         result.getCodeChanges().forEach((key, value) -> track.saveCode(new RskAddress(key), value));
         // Traverse list of suicides
@@ -675,60 +718,47 @@ public class TransactionExecutor {
         }
 
         if(result.getException() != null) {
-            logger.warn("Local call produced an execution error: {}",
-                    executionError != null ? executionError : "unexpected");
+            logger.warn("Local call produced an execution error: {}", executionError != null ? executionError : "unexpected");
             return;
         }
 
         logger.trace("Finalize transaction gas estimation, txHash: {}, nonce:{},", tx.getHash(), toBI(tx.getNonce()));
 
-        // Should include only LogInfo's that was added during not rejected transactions
-        List<LogInfo> logsFromNonRejectedTransactions = result.logsFromNonRejectedTransactions();
-
-        TransactionExecutionSummary.Builder summaryBuilder = TransactionExecutionSummary.builderFor(tx)
-                .gasLeftover(BigInteger.valueOf(gasLeftover))
-                .logs(logsFromNonRejectedTransactions)
-                .result(result.getHReturn());
-
-        long gasRefund = refundGas();
-
+        refundGas();
         result.setGasUsed(getGasConsumed());
 
-        TransactionExecutionSummary summary = buildTransactionExecutionSummary(summaryBuilder, gasRefund);
-
         if (logger.isTraceEnabled()) {
-            logger.trace("Pay total refund to sender: [{}], refund val: [{}]", tx.getSender(signatureCache), summary.getRefund());
+            logger.trace("Pay total refund to sender: [{}], refund val: [{}]", tx.getSender(signatureCache), calculateRefund());
         }
 
-        // Transfer fees to miner
-        this.paidFees = summary.getFee();
+        this.paidFees = calculateFee();   // Transfer fees to miner
 
         logger.trace("Processing result for gas estimation");
 
-        logs = logsFromNonRejectedTransactions;
+        logs =  result.logsFromNonRejectedTransactions();
 
         logger.trace("tx listener for gas estimation done");
-
         logger.trace("tx finalization for gas estimation done");
     }
 
-    private TransactionExecutionSummary buildTransactionExecutionSummary(TransactionExecutionSummary.Builder summaryBuilder, long gasRefund) {
-        summaryBuilder
-                .gasUsed(toBI(result.getGasUsed()))
-                .gasRefund(toBI(gasRefund))
-                .deletedAccounts(result.getDeleteAccounts())
-                .internalTransactions(result.getInternalTransactions());
-
+    // A transaction that ends with an exception is charged its full gas limit and gets no refund, with or
+    // without RSKIP692
+    private Coin calculateFee() {
         if (result.getException() != null) {
-            summaryBuilder.markAsFailed();
+            return tx.getGasPrice().multiply(toBI(tx.getGasLimit()));
         }
-
-        logger.trace("Building transaction execution summary");
-
-        return summaryBuilder.build();
+        BigInteger chargedGas = toBI(tx.getGasLimit()).subtract(BigInteger.valueOf(gasLeftover));
+        return tx.getGasPrice().multiply(chargedGas);
     }
 
-    private long refundGas() {
+    private Coin calculateRefund() {
+        if (result.getException() != null) {
+            return Coin.ZERO;
+        }
+        return tx.getGasPrice().multiply(BigInteger.valueOf(gasLeftover));
+    }
+
+    private void refundGas() {
         // Accumulate refunds for suicides
         result.addFutureRefund(GasCost.multiply(result.getDeleteAccounts().size(), GasCost.SUICIDE_REFUND));
 
@@ -738,11 +768,7 @@ public class TransactionExecutor {
         result.addDeductedRefund(gasRefund);
         result.setGasUsedBeforeRefunds(result.getGasUsed());
 
-        gasLeftover = activations.isActive(ConsensusRule.RSKIP136) ?
-                GasCost.add(gasLeftover, gasRefund) :
-                gasLeftover + gasRefund;
-
-        return gasRefund;
+        gasLeftover = activations.isActive(ConsensusRule.RSKIP136) ? GasCost.add(gasLeftover, gasRefund) : gasLeftover + gasRefund;
     }
 
 
@@ -767,8 +793,21 @@ public class TransactionExecutor {
                 }
             }
 
+            // A failing direct call to a precompiled contract must not trace as a success, and its trace
+            // reports the error as the trace of a failing contract call does
+            if (precompiledContract != null && executionError != null && !executionError.isEmpty()) {
+                Exception error = result.getException() != null
+                        ? result.getException()
+                        : new Program.OutOfGasException("%s", executionError);
+                trace.error(error);
+            }
+
             programTraceProcessor.processProgramTrace(trace, tx.getHash());
         }
+    }
+
+    public String getExecutionError() {
+        return executionError;
     }
 
     public TransactionExecutor setLocalCall(boolean localCall) {

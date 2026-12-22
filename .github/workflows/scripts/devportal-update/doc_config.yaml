@@ -173,6 +173,23 @@ files:
     tags: [rsk, rskj, node, contribute, node operators, windows]
     description: "How to compile and run an RSKj node on Windows. Installing pre-requisites. Get source code. Ensure security chain. Get external dependencies. Compile and run. Configuring your IDE."
 
+  # Docs from 03-node-operators/03-json-rpc
+  - input: docs/03-node-operators/03-json-rpc/06-method-details-part-1.md
+    output: transformed/03-node-operators/03-json-rpc/06-method-details-part-1.md
+    title: JSON-RPC Method Reference (Part 1)
+    sidebar_label: Method Reference (A)
+    sidebar_position: 150
+    tags: [rsk, rskj, node, rpc, rpc api, node operators, rootstock]
+    description: "Parameter lists, examples, and return shapes for JSON-RPC methods supported by Rootstock nodes."
+
+  - input: docs/03-node-operators/03-json-rpc/07-method-details-part-2.md
+    output: transformed/03-node-operators/03-json-rpc/07-method-details-part-2.md
+    title: JSON-RPC Method Reference (Part 2)
+    sidebar_label: Method Reference (B)
+    sidebar_position: 151
+    tags: [rsk, rskj, node, rpc, rpc api, node operators, rootstock]
+    description: "Parameter lists, examples, and return shapes for JSON-RPC methods supported by Rootstock nodes."
+
   # Docs from 03-node-operators/09-troubleshooting/
   - input: docs/03-node-operators/09-troubleshooting/index.md
     output: transformed/03-node-operators/09-troubleshooting/index.md
