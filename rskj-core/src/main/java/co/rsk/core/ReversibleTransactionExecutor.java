@@ -186,14 +186,14 @@ public class ReversibleTransactionExecutor {
         }
 
         /**
-         * Caps a local call's gas limit at Long.MAX_VALUE, reading the limit as an unsigned number. Execution reads an
-         * 8-byte gas limit as a signed long, so a value of 2^63 or more would be rejected as negative gas.
+         * Reads a local call's gas limit as an unsigned number of any width and returns it in at most 8 bytes, capped at
+         * Long.MAX_VALUE. Execution reads an 8-byte gas limit as a signed long and any wider one as Long.MAX_VALUE, so
+         * without this an 8-byte value of 2^63 or more would be rejected as negative gas, and a zero-padded value could
+         * run with far more gas than it states.
          */
         private static byte[] capLocalCallGasLimit(byte[] gasLimit) {
-            if (new BigInteger(1, gasLimit).compareTo(BigInteger.valueOf(MAX_LOCAL_CALL_GAS_LIMIT)) > 0) {
-                return ByteUtil.longToBytes(MAX_LOCAL_CALL_GAS_LIMIT);
-            }
-            return gasLimit;
+            BigInteger cappedGasLimit = new BigInteger(1, gasLimit).min(BigInteger.valueOf(MAX_LOCAL_CALL_GAS_LIMIT));
+            return ByteUtil.longToBytesNoLeadZeroes(cappedGasLimit.longValue());
         }
 
         private static void applyAccessList(TransactionBuilder builder, TransactionType type, byte[] accessListBytes) {

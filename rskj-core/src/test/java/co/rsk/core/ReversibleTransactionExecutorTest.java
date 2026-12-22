@@ -44,6 +44,7 @@ import org.ethereum.crypto.HashUtil;
 import org.ethereum.rpc.CallArguments;
 import org.ethereum.util.ContractRunner;
 import org.ethereum.util.RskTestFactory;
+import org.ethereum.vm.GasCost;
 import org.ethereum.vm.PrecompiledContracts;
 import org.ethereum.vm.program.Program;
 import org.ethereum.vm.program.ProgramResult;
@@ -706,6 +707,17 @@ class ReversibleTransactionExecutorTest {
         assertNull(tx.getSignature());
         assertTrue(tx.hasAcceptableSignatureComponents());
         assertTrue(tx.acceptTransactionSignature((byte) 33));
+    }
+
+    @Test
+    void executedTransaction_zeroGasLimitWiderThanEightBytes_isReadAsZeroGas() {
+        Transaction tx = executeAndCaptureTransaction(new ReversibleTransactionExecutor.ReversibleTransactionParams(
+                Hex.decode("00"), Hex.decode("000000000000000000"), TestUtils.generateAddress("to").getBytes(), Hex.decode("00"),
+                new byte[0], TestUtils.generateAddress("from"),
+                null, (byte) 0, TransactionType.LEGACY, null, null, null
+        ));
+
+        assertEquals(0L, GasCost.toGas(tx.getGasLimit()));
     }
 
     private Transaction executeAndCaptureTransaction(ReversibleTransactionExecutor.ReversibleTransactionParams params) {
