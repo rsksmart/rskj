@@ -4,12 +4,12 @@
 
 Post a runtime defect only when you have all three: an input that reaches the changed code, the path from that input to the flagged line, and the wrong result. Otherwise do not post it, not even as a question.
 
-- **Start at an entry point:** block or transaction decoding, a JSON-RPC method, or config loading. A state that only a test can build does not count.
+- **Start at an entry point of a running node:** for example a peer message, block or transaction decoding, a JSON-RPC method, a CLI tool, or config loading. A state that only a test can build does not count.
 - **Read the callers and the rest of the diff** before you report a null, a mutable argument or a missing guard. Drop the finding if they prevent it.
 - **Compare consensus code with `master`:** run `git show origin/master:<path>`. If `master` treats the same bytes the same way, it is not a defect of this PR. Nodes must accept every block that released nodes accept. If you cannot read `master`, do not claim a compatibility break.
 - **Never suggest stricter decoding, or a different hash or encoding, without an RSKIP activation gate.**
 - **Do not comment on changed lines that are identical on `origin/master`.**
-- **Report an API break only if the symbol exists on `origin/master`.**
+- **Report an API break only if the symbol exists on `origin/master`**, or on the base branch when its name ends in `-rc`. Removing an API that exists only on a feature branch is not a break.
 - **Do not report compile errors.** CI compiles every PR.
 
 ## Repository summary
