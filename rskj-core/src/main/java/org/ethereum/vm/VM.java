@@ -27,6 +27,7 @@ import co.rsk.crypto.Keccak256;
 import co.rsk.rpc.netty.ExecTimeoutContext;
 import org.bouncycastle.util.BigIntegers;
 import org.ethereum.config.blockchain.upgrades.ActivationConfig;
+import org.ethereum.core.DelegationCodeResolver;
 import org.ethereum.core.Repository;
 import org.ethereum.cost.InitcodeCostCalculator;
 import org.ethereum.crypto.HashUtil;
@@ -1635,7 +1636,7 @@ public class VM {
         DataWord outDataSize = program.stackPop();
 
         if (computeGas) {
-            gasCost = computeCallGas(codeAddress, value, inDataOffs, inDataSize, outDataOffs, outDataSize);
+            gasCost = computeCallGas(activations, codeAddress, value, inDataOffs, inDataSize, outDataOffs, outDataSize);
         }
 
         // gasCost doesn't include the calleeGas at this point
@@ -1722,21 +1723,27 @@ public class VM {
         return minimumTransferGas;
     }
 
-    private long computeCallGas(DataWord codeAddress,
+    private long computeCallGas(ActivationConfig.ForBlock activations,
+                                DataWord codeAddress,
                                 DataWord value,
                                 DataWord inDataOffs,
                                 DataWord inDataSize,
                                 DataWord outDataOffs,
                                 DataWord outDataSize) {
         long callGas = GasCost.CALL;
+        RskAddress targetAddress = new RskAddress(codeAddress);
 
         //check to see if account does not exist and is not a precompiled contract
-        if (op == OpCode.CALL && !program.getStorage().isExist(new RskAddress(codeAddress))) {
+        if (op == OpCode.CALL && !program.getStorage().isExist(targetAddress)) {
             callGas = GasCost.add(callGas, GasCost.NEW_ACCT_CALL);
         }
         // RSKIP103: we don't need to check static call nor delegate call since value will always be zero
         if (!value.isZero()) {
             callGas = GasCost.add(callGas, GasCost.VT_CALL);
+        }
+
+        if (DelegationCodeResolver.followsDelegation(program.getStorage(), targetAddress, activations)) {
+            callGas = GasCost.add(callGas, GasCost.DELEGATION_RESOLUTION_COST);
         }
 
         long inSizeLong = Program.limitToMaxLong(inDataSize);

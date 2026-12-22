@@ -137,7 +137,7 @@ class Rskip545DelegatedOpcodeTest {
     }
 
     private byte[] resolveExecutionCode() {
-        return DelegationCodeResolver.getExecutionCode(repository, AUTHORITY, address -> false, activations);
+        return  DelegationCodeResolver.resolveExecutionCode(repository, AUTHORITY, address -> false, activations).getCode();
     }
 
     @Test
@@ -152,7 +152,7 @@ class Rskip545DelegatedOpcodeTest {
 
         invoke.setGas(50_000L);
 
-        byte[] resolved = DelegationCodeResolver.getExecutionCode(repository, lookalike, address -> false, activations);
+        byte[] resolved = DelegationCodeResolver.resolveExecutionCode(repository, lookalike, address -> false, activations).getCode();
         assertArrayEquals(indicator, resolved, "indicator-shaped code without the flag must run as code, not be followed");
 
         invoke.setOwnerAddress(lookalike);

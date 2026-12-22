@@ -31,6 +31,8 @@ import co.rsk.trie.TrieStore;
 import co.rsk.trie.TrieStoreImpl;
 import org.bouncycastle.util.encoders.Hex;
 import org.ethereum.config.blockchain.upgrades.ActivationConfig;
+import org.ethereum.config.blockchain.upgrades.ActivationConfigsForTest;
+import org.ethereum.config.blockchain.upgrades.ConsensusRule;
 import org.ethereum.core.BlockFactory;
 import org.ethereum.core.BlockTxSignatureCache;
 import org.ethereum.core.DelegationCodeResolver;
@@ -52,6 +54,8 @@ import org.mockito.MockedStatic;
 import org.ethereum.db.MutableRepository;
 import org.ethereum.vm.DataWord;
 import org.ethereum.vm.GasCost;
+import org.ethereum.vm.trace.ProgramTraceProcessor;
+import org.ethereum.vm.trace.SummarizedProgramTrace;
 import org.ethereum.vm.PrecompiledContracts;
 import org.ethereum.vm.exception.VMException;
 import org.ethereum.vm.program.invoke.ProgramInvoke;
@@ -97,6 +101,9 @@ class Type4TransactionExecutorWithRealRepositoryTests extends Type4TransactionEx
     private static final byte[] DELEGATION_CONTEXT_PROBE = Hex.decode("60426000553060015500");
     private static final long DELEGATION_REPLACEMENT_REFUND =
             GasCost.PER_EMPTY_ACCOUNT_COST - GasCost.PER_AUTH_BASE_COST;
+    // Adds one to slot 0, so a frame that runs it leaves a trace and a frame that does not leaves none.
+    private final byte[] SLOT_ZERO_COUNTER = Hex.decode("60005460010160005500");
+    private final String RESOLUTION_HALT = "Not enough gas to resolve the delegated destination";
 
     // -------------------------------------------------------------------------
     // Invalid authorization handling
@@ -941,6 +948,174 @@ class Type4TransactionExecutorWithRealRepositoryTests extends Type4TransactionEx
     }
 
     @Test
+    void legacyTransferToDelegatedDestination_cannotPayTheResolutionOutOfTheIntrinsicCostAlone() {
+        MutableRepository repository = createRepository();
+
+        fundSender(repository, ZERO_NONCE, 1_000_000);
+        saveCode(repository, receiver, DelegationCodeResolver.createDelegatedCode(delegatedAddress));
+        mockExecutionBlockForRealVm();
+
+        // Exactly the intrinsic cost: enough to be included, nothing left for the resolution
+        long gasLimit = GasCost.TRANSACTION;
+        Transaction legacyTx = legacyTransfer(gasLimit, 2);
+
+        TransactionExecutor executor = newRealVmExecutor(legacyTx, repository);
+
+        assertTrue(executor.executeTransaction());
+        assertNotNull(executor.getResult().getException(), "the resolution comes out of the gas left after the intrinsic cost");
+        assertTrue(executor.getExecutionError().startsWith(RESOLUTION_HALT), () -> "the executor must halt on the resolution, not anywhere else: " + executor.getExecutionError());
+        String traceError = traceOf(executor, legacyTx).getError();
+        assertTrue(traceError != null && traceError.contains(RESOLUTION_HALT), () -> "a halt must be traced as one, not as a plain transfer: " + traceError);
+        assertEquals(gasLimit, new BigInteger(1, executor.getReceipt().getGasUsed()).longValueExact(), "running out of gas consumes the limit");
+        assertEquals(Coin.ZERO, repository.getBalance(receiver), "a transaction that halts out of gas transfers no value");
+    }
+
+    @Test
+    void beforeActivation_aFlaggedIndicatorDestinationRunsItsOwnCode() {
+        activationConfig = ActivationConfigsForTest.allBut(ConsensusRule.RSKIP545);
+        when(config.getActivationConfig()).thenReturn(activationConfig);
+        MutableRepository repository = createRepository();
+
+        fundSender(repository, ZERO_NONCE, 1_000_000);
+        // flag and indicator, as a genesis alloc can set them before RSKIP-545
+        saveCode(repository, receiver, DelegationCodeResolver.createDelegatedCode(delegatedAddress));
+        mockExecutionBlockForRealVm();
+
+        Transaction legacyTx = legacyTransfer(GasCost.TRANSACTION, 2);
+        TransactionExecutor executor = newRealVmExecutor(legacyTx, repository);
+
+        assertTrue(executor.executeTransaction());
+        // gas cannot tell the two apart: the 0xEF halt consumes the limit too
+        assertTrue(executor.getExecutionError().contains("opcode[ef]"),
+                () -> "before RSKIP-545 the indicator runs as code and nothing is resolved: " + executor.getExecutionError());
+    }
+
+
+    @Test
+    void delegatedDestinationWithCode_haltsOnTheResolutionBeforeRunningTheDelegate() {
+        MutableRepository repository = createRepository();
+
+        fundSender(repository, ZERO_NONCE, 1_000_000);
+        saveCode(repository, delegatedAddress, SLOT_ZERO_COUNTER);
+        saveCode(repository, receiver, DelegationCodeResolver.createDelegatedCode(delegatedAddress));
+        mockExecutionBlockForRealVm();
+
+        // Enough for the intrinsic cost, not for the resolution that comes right after it
+        long gasLimit = GasCost.TRANSACTION + 300L;
+        Transaction legacyTx = legacyTransfer(gasLimit, 2);
+
+        TransactionExecutor executor = newRealVmExecutor(legacyTx, repository);
+
+        assertTrue(executor.executeTransaction());
+        assertNotNull(executor.getResult().getException(), "the resolution is charged before the delegate's code runs");
+        assertTrue(executor.getExecutionError().startsWith(RESOLUTION_HALT), () -> "the executor must halt on the resolution, not inside the delegate: " + executor.getExecutionError());
+        String traceError = traceOf(executor, legacyTx).getError();
+        assertTrue(traceError != null && traceError.contains(RESOLUTION_HALT), () -> "a halt must be traced as one, not as a plain transfer: " + traceError);
+        assertEquals(gasLimit, new BigInteger(1, executor.getReceipt().getGasUsed()).longValueExact(), "halting out of gas consumes the limit");
+        assertNull(repository.getStorageValue(receiver, DataWord.ZERO), "the delegate's code must not have run: the slot was never written");
+        assertEquals(Coin.ZERO, repository.getBalance(receiver), "a transaction that halts out of gas transfers no value, delegate code or not");
+    }
+
+    @Test
+    void type4HaltingOnTheResolution_keepsItsAuthorizationRefund() {
+        MutableRepository repository = createRepository();
+
+        // An authority that already carries a delegation is not empty, so authorizing it again is refunded
+        prepareAuthority(repository, authorityAddress, ONE_NONCE,
+                DelegationCodeResolver.createDelegatedCode(createRandomAddress()));
+        fundSender(repository, ZERO_NONCE, 1_000_000);
+        saveCode(repository, delegatedAddress, SLOT_ZERO_COUNTER);
+        saveCode(repository, receiver, DelegationCodeResolver.createDelegatedCode(delegatedAddress));
+        mockExecutionBlockForRealVm();
+
+        SetCodeAuthorization authorization = createValidAuthorizationTuple(
+                createRandomAddress(), ONE_NONCE, constants.getChainId(), authorityKey);
+
+        // One authorization is charged PER_EMPTY_ACCOUNT_COST on top of the plain intrinsic cost
+        long intrinsic = GasCost.TRANSACTION + GasCost.PER_EMPTY_ACCOUNT_COST;
+        long gasLimit = intrinsic + 300L;
+
+        Transaction tx = createSignedType4Transaction(
+                senderKey, constants.getChainId(), ZERO_NONCE, gasLimit, 1, 1,
+                receiver, 0, EMPTY_BYTE_ARRAY, authorization);
+
+        TransactionExecutor executor = newRealVmExecutor(tx, repository);
+
+        assertTrue(executor.executeTransaction());
+        assertNotNull(executor.getResult().getException(), "the resolution cannot be paid, so the transaction halts");
+        assertTrue(executor.getExecutionError().startsWith(RESOLUTION_HALT),
+                () -> "the executor must halt on the resolution, not inside the delegate: " + executor.getExecutionError());
+        String traceError = traceOf(executor, tx).getError();
+        assertTrue(traceError != null && traceError.contains(RESOLUTION_HALT),
+                () -> "a halt must be traced as one, not as a plain transfer: " + traceError);
+        assertNull(repository.getStorageValue(receiver, DataWord.ZERO),
+                "the delegate's code must not have run: the slot was never written");
+        assertEquals(BigInteger.TWO, repository.getNonce(authorityAddress),
+                "the authorization list is applied whatever the execution does");
+        assertEquals(DELEGATION_REPLACEMENT_REFUND, executor.getResult().getDeductedRefund(),
+                "the authorization refund must survive the halt");
+        assertEquals(gasLimit - DELEGATION_REPLACEMENT_REFUND,
+                new BigInteger(1, executor.getReceipt().getGasUsed()).longValueExact(),
+                "the halt consumes the limit, less the authorization refund that survives it");
+    }
+
+
+    @Test
+    void delegationResolutionIsChargedForDelegatedDestinationAndDelegatedCallTarget() {
+        MutableRepository repository = createRepository();
+        RskAddress delegatedCallTarget = createRandomAddress();
+        RskAddress missingDelegate = createRandomAddress();
+
+        // PUSH1 0 x5 (outSize, outOffs, inSize, inOffs, value), PUSH20 delegatedCallTarget, PUSH2 0xffff, CALL, STOP
+        byte[] callDelegatedTarget = Hex.decode("6000600060006000600073" + delegatedCallTarget.toHexString() + "61fffff100");
+        long delegateExecutionGas = 5 * GasCost.FASTESTSTEP + GasCost.FASTESTSTEP + GasCost.FASTESTSTEP + GasCost.CALL;
+
+        prepareAuthority(repository, authorityAddress, ZERO_NONCE, EMPTY_CODE);
+        fundSender(repository, ZERO_NONCE, 1_000_000);
+        saveCode(repository, receiver, DelegationCodeResolver.createDelegatedCode(delegatedAddress));
+        saveCode(repository, delegatedAddress, callDelegatedTarget);
+        saveCode(repository, delegatedCallTarget, DelegationCodeResolver.createDelegatedCode(missingDelegate));
+        mockExecutionBlockForRealVm();
+
+        SetCodeAuthorization authorization = createValidAuthorizationTuple(
+                createRandomAddress(), ZERO_NONCE, constants.getChainId(), authorityKey);
+
+        Transaction tx = createSignedType4Transaction(
+                senderKey, constants.getChainId(), ZERO_NONCE, 600_000, 1, 1,
+                receiver, 0, EMPTY_BYTE_ARRAY, authorization);
+
+        TransactionExecutor executor = newRealVmExecutor(tx, repository);
+
+        assertTrue(executor.executeTransaction());
+        assertNull(executor.getResult().getException(), "both resolutions are paid, so nothing halts");
+
+        long expectedGasUsed = intrinsicGasCost(tx)
+                + 700      // the delegated destination
+                + delegateExecutionGas
+                + 700;     // the delegated target of the inner CALL
+        assertSenderNonceAndFinalBalance(repository, ONE_NONCE, 1_000_000 - expectedGasUsed);
+    }
+
+    private static SummarizedProgramTrace traceOf(TransactionExecutor executor, Transaction tx) {
+        ProgramTraceProcessor traceProcessor = new ProgramTraceProcessor();
+        executor.extractTrace(traceProcessor);
+        return (SummarizedProgramTrace) traceProcessor.getProgramTrace(tx.getHash());
+    }
+
+    private Transaction legacyTransfer(long gasLimit, long value) {
+        Transaction tx = Transaction.builder()
+                .nonce(ZERO_NONCE)
+                .gasLimit(BigInteger.valueOf(gasLimit))
+                .gasPrice(Coin.valueOf(1))
+                .receiveAddress(receiver)
+                .value(Coin.valueOf(value))
+                .data(EMPTY_DATA)
+                .build();
+        tx.sign(senderKey.getPrivKeyBytes());
+        return tx;
+    }
+
+    @Test
     void invalidTupleNonce_onFundedAuthority_isNotRefunded() {
         assertInvalidTupleOnFundedAuthorityIsNotRefunded(createValidAuthorizationTuple(
                 delegatedAddress, ONE_NONCE, constants.getChainId(), authorityKey));
@@ -1465,7 +1640,8 @@ class Type4TransactionExecutorWithRealRepositoryTests extends Type4TransactionEx
                 any(SignatureCache.class)
         );
 
-        assertSenderNonceAndFinalBalance(repository, ONE_NONCE, 1_000_000 - 46_000 - 2);
+
+        assertSenderNonceAndFinalBalance(repository, ONE_NONCE, 1_000_000 - 46_000 - GasCost.DELEGATION_RESOLUTION_COST - 2);
         assertAuthorityDelegatedTo(repository, authorityAddress, delegate);
         assertValueTransferredToReceiver(repository, authorityAddress, 2);
         assertTransactionCostCharged(tx, GasCost.PER_EMPTY_ACCOUNT_COST);
@@ -1530,7 +1706,7 @@ class Type4TransactionExecutorWithRealRepositoryTests extends Type4TransactionEx
 
         assertEquals(EMPTY_BYTE_ARRAY, txExecutor.getResult().getHReturn());
 
-        assertSenderNonceAndFinalBalance(repository, ONE_NONCE, 1_000_000 - 46_000 - 2);
+        assertSenderNonceAndFinalBalance(repository, ONE_NONCE, 1_000_000 - 46_000 - GasCost.DELEGATION_RESOLUTION_COST - 2);
         assertAuthorityDelegatedTo(repository, authorityAddress, authorization.getAddress());
         assertValueTransferredToReceiver(repository, receiver, 2);
         assertTransactionCostCharged(tx, GasCost.PER_EMPTY_ACCOUNT_COST);
@@ -1644,7 +1820,7 @@ class Type4TransactionExecutorWithRealRepositoryTests extends Type4TransactionEx
                 any(SignatureCache.class)
         );
 
-        assertSenderNonceAndFinalBalance(repository, ONE_NONCE, 1_000_000 - 46_000 - 2);
+        assertSenderNonceAndFinalBalance(repository, ONE_NONCE, 1_000_000 - 46_000 - GasCost.DELEGATION_RESOLUTION_COST - 2);
         assertAuthorityDelegatedTo(repository, authorityAddress, authorization.getAddress());
         assertValueTransferredToReceiver(repository, receiver, 2);
         assertTransactionCostCharged(tx, GasCost.PER_EMPTY_ACCOUNT_COST);

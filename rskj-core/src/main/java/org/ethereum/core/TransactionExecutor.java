@@ -100,6 +100,7 @@ public class TransactionExecutor {
 
     private long gasLeftover = 0;
     private long basicTxCost = 0;
+    private long delegationResolutionCost = 0;
     private List<LogInfo> logs = null;
     private final Set<DataWord> deletedAccounts;
     private final SignatureCache signatureCache;
@@ -463,11 +464,27 @@ public class TransactionExecutor {
             result.spendGas(gasUsed);
             profiler.stop(metric);
         } else {
-            byte[] code = DelegationCodeResolver.getExecutionCode(track, targetAddress, this::isPrecompile, this.activations);
+
+            DelegationCodeResolver.ExecutionCode executionCode = DelegationCodeResolver.resolveExecutionCode(track, targetAddress, this::isPrecompile, this.activations);
+
+            delegationResolutionCost = executionCode.isDelegationFollowed() ? GasCost.DELEGATION_RESOLUTION_COST : 0;
+
+            long txGasLimit = GasCost.toGas(tx.getGasLimit());
+            long gasUsed = GasCost.add(basicTxCost, delegationResolutionCost);
+
+            if (txGasLimit < gasUsed) {
+                execError(String.format("Not enough gas to resolve the delegated destination: tx needs: %s tx sent: %s", gasUsed, txGasLimit));
+                gasLeftover = 0;
+                result.spendGas(txGasLimit);
+                result.setException(new Program.OutOfGasException("%s", executionError));
+                return;
+            }
+
+            byte[] code = executionCode.getCode();
             // Code is never null; empty array means no executable code
             if (isEmpty(code)) {
-                gasLeftover = GasCost.subtract(GasCost.toGas(tx.getGasLimit()), basicTxCost);
-                result.spendGas(basicTxCost);
+                gasLeftover = GasCost.subtract(txGasLimit, gasUsed);
+                result.spendGas(gasUsed);
             } else {
                 createProgram(code, cacheTrack);
             }
@@ -534,8 +551,8 @@ public class TransactionExecutor {
         try {
 
             // Charge basic cost of the transaction
-            program.spendGas(tx.transactionCost(constants, activations, signatureCache), "TRANSACTION COST");
-
+            program.spendGas(basicTxCost, "TRANSACTION COST");
+            program.spendGas(delegationResolutionCost, "DELEGATION RESOLUTION");
             vm.play(program);
 
             // This line checks whether the invoked smart contract calls a Precompiled contract.
@@ -792,12 +809,10 @@ public class TransactionExecutor {
                 }
             }
 
-            // A failing direct call to a precompiled contract must not trace as a success, and its trace
-            // reports the error as the trace of a failing contract call does
-            if (precompiledContract != null && !executionError.isEmpty()) {
-                Exception error = result.getException() != null
-                        ? result.getException()
-                        : new Program.OutOfGasException("%s", executionError);
+            // A failed transaction must not trace as a success. These failed with no program: a precompiled
+            // contract out of gas or throwing (RSKIP-692), and a delegation resolution that could not be paid.
+            if (!executionError.isEmpty()) {
+                Exception error = result.getException() != null ? result.getException() : new Program.OutOfGasException("%s", executionError);
                 trace.error(error);
             }
 
