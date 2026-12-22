@@ -522,6 +522,7 @@ class TransactionExecutorTest {
         when(repository.startTracking()).thenReturn(cacheTrack);
         mockRepositoryForAnAccountWithBalance(sender, 1_000_000L);
         // STOP: the program never runs an opcode, it fails on its first gas check
+        when(repository.isExist(receiver)).thenReturn(true);
         when(repository.getCode(receiver)).thenReturn(new byte[]{0x00});
         when(executionBlock.getGasLimit()).thenReturn(BigInteger.valueOf(6_800_000L).toByteArray());
 
