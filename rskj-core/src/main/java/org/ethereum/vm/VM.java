@@ -27,6 +27,7 @@ import co.rsk.crypto.Keccak256;
 import co.rsk.rpc.netty.ExecTimeoutContext;
 import org.bouncycastle.util.BigIntegers;
 import org.ethereum.config.blockchain.upgrades.ActivationConfig;
+import org.ethereum.core.DelegationCodeResolver;
 import org.ethereum.core.Repository;
 import org.ethereum.cost.InitcodeCostCalculator;
 import org.ethereum.crypto.HashUtil;
@@ -56,7 +57,6 @@ import static org.ethereum.config.blockchain.upgrades.ConsensusRule.RSKIP398;
 import static org.ethereum.config.blockchain.upgrades.ConsensusRule.RSKIP412;
 import static org.ethereum.config.blockchain.upgrades.ConsensusRule.RSKIP445;
 import static org.ethereum.config.blockchain.upgrades.ConsensusRule.RSKIP446;
-import static org.ethereum.config.blockchain.upgrades.ConsensusRule.RSKIP545;
 import static org.ethereum.config.blockchain.upgrades.ConsensusRule.RSKIP90;
 import static org.ethereum.config.blockchain.upgrades.ConsensusRule.RSKIP91;
 import static org.ethereum.util.ByteUtil.EMPTY_BYTE_ARRAY;
@@ -1742,7 +1742,7 @@ public class VM {
             callGas = GasCost.add(callGas, GasCost.VT_CALL);
         }
 
-        if (activations.isActive(RSKIP545) && program.getStorage().isActiveDelegatedEOA(targetAddress)) {
+        if (DelegationCodeResolver.followsDelegation(program.getStorage(), targetAddress, activations)) {
             callGas = GasCost.add(callGas, GasCost.DELEGATION_RESOLUTION_COST);
         }
 

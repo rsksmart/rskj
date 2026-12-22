@@ -77,8 +77,8 @@ class Rskip545ExecutorDelegationResolutionBlockTest {
         TransactionReceipt delegatedReceipt = receipt(world, connect(world, toDelegated), toDelegated);
 
         assertTrue(delegatedReceipt.isSuccessful(), "the delegate resolves to empty code, which runs and succeeds");
-        assertEquals(INTRINSIC + GasCost.DELEGATION_RESOLUTION_COST,
-                ByteUtil.byteArrayToLong(delegatedReceipt.getGasUsed()), "the destination's delegation is charged, unlike in EIP-7702");
+        assertEquals(21_700L,
+                ByteUtil.byteArrayToLong(delegatedReceipt.getGasUsed()), "RSKIP-545: a transfer to a delegated EOA costs 21,000 + 700");
     }
 
 

@@ -31,6 +31,8 @@ import co.rsk.trie.TrieStore;
 import co.rsk.trie.TrieStoreImpl;
 import org.bouncycastle.util.encoders.Hex;
 import org.ethereum.config.blockchain.upgrades.ActivationConfig;
+import org.ethereum.config.blockchain.upgrades.ActivationConfigsForTest;
+import org.ethereum.config.blockchain.upgrades.ConsensusRule;
 import org.ethereum.core.BlockFactory;
 import org.ethereum.core.BlockTxSignatureCache;
 import org.ethereum.core.DelegationCodeResolver;
@@ -968,6 +970,26 @@ class Type4TransactionExecutorWithRealRepositoryTests extends Type4TransactionEx
         assertEquals(Coin.ZERO, repository.getBalance(receiver), "a transaction that halts out of gas transfers no value");
     }
 
+    @Test
+    void beforeActivation_aFlaggedIndicatorDestinationRunsItsOwnCode() {
+        activationConfig = ActivationConfigsForTest.allBut(ConsensusRule.RSKIP545);
+        when(config.getActivationConfig()).thenReturn(activationConfig);
+        MutableRepository repository = createRepository();
+
+        fundSender(repository, ZERO_NONCE, 1_000_000);
+        // flag and indicator, as a genesis alloc can set them before RSKIP-545
+        saveCode(repository, receiver, DelegationCodeResolver.createDelegatedCode(delegatedAddress));
+        mockExecutionBlockForRealVm();
+
+        Transaction legacyTx = legacyTransfer(GasCost.TRANSACTION, 2);
+        TransactionExecutor executor = newRealVmExecutor(legacyTx, repository);
+
+        assertTrue(executor.executeTransaction());
+        // gas cannot tell the two apart: the 0xEF halt consumes the limit too
+        assertTrue(executor.getExecutionError().contains("opcode[ef]"),
+                () -> "before RSKIP-545 the indicator runs as code and nothing is resolved: " + executor.getExecutionError());
+    }
+
 
     @Test
     void delegatedDestinationWithCode_haltsOnTheResolutionBeforeRunningTheDelegate() {
@@ -1068,9 +1090,9 @@ class Type4TransactionExecutorWithRealRepositoryTests extends Type4TransactionEx
         assertNull(executor.getResult().getException(), "both resolutions are paid, so nothing halts");
 
         long expectedGasUsed = intrinsicGasCost(tx)
-                + GasCost.DELEGATION_RESOLUTION_COST      // the delegated destination
+                + 700      // the delegated destination
                 + delegateExecutionGas
-                + GasCost.DELEGATION_RESOLUTION_COST;     // the delegated target of the inner CALL
+                + 700;     // the delegated target of the inner CALL
         assertSenderNonceAndFinalBalance(repository, ONE_NONCE, 1_000_000 - expectedGasUsed);
     }
 

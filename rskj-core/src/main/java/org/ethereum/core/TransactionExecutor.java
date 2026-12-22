@@ -467,7 +467,7 @@ public class TransactionExecutor {
 
             DelegationCodeResolver.ExecutionCode executionCode = DelegationCodeResolver.resolveExecutionCode(track, targetAddress, this::isPrecompile, this.activations);
 
-            delegationResolutionCost = executionCode.delegationFollowed() ? GasCost.DELEGATION_RESOLUTION_COST : 0;
+            delegationResolutionCost = executionCode.isDelegationFollowed() ? GasCost.DELEGATION_RESOLUTION_COST : 0;
 
             long txGasLimit = GasCost.toGas(tx.getGasLimit());
             long gasUsed = GasCost.add(basicTxCost, delegationResolutionCost);
@@ -809,8 +809,8 @@ public class TransactionExecutor {
                 }
             }
 
-            // A failed transaction must not trace as a success. Two of them get here, both having failed
-            // before any program existed: a precompiled contract out of gas, and an unpayable resolution.
+            // A failed transaction must not trace as a success. These failed with no program: a precompiled
+            // contract out of gas or throwing (RSKIP-692), and a delegation resolution that could not be paid.
             if (!executionError.isEmpty()) {
                 Exception error = result.getException() != null ? result.getException() : new Program.OutOfGasException("%s", executionError);
                 trace.error(error);

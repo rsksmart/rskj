@@ -22,6 +22,7 @@ import co.rsk.core.RskAddress;
 import co.rsk.db.MutableTrieImpl;
 import co.rsk.trie.Trie;
 import co.rsk.vm.BytecodeCompiler;
+import org.bouncycastle.util.encoders.Hex;
 import org.ethereum.config.blockchain.upgrades.ActivationConfig;
 import org.ethereum.config.blockchain.upgrades.ActivationConfigsForTest;
 import org.ethereum.config.blockchain.upgrades.ConsensusRule;
@@ -46,6 +47,7 @@ import static org.ethereum.TestUtils.generateAddress;
 import static org.ethereum.core.DelegationCodeResolver.createDelegatedCode;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class Rskip545VMDelegationResolutionGasTest {
@@ -56,6 +58,8 @@ class Rskip545VMDelegationResolutionGasTest {
 
     private static final long PLENTY_OF_GAS = 1_000_000;
     private static final long PLAIN_CALL_GAS = 7 * GasCost.FASTESTSTEP + GasCost.CALL;
+    // The figure RSKIP-545 states, written out so that a change to the constant fails here
+    private static final long RESOLUTION_COST = 700;
 
     private MutableRepository repository;
 
@@ -84,7 +88,7 @@ class Rskip545VMDelegationResolutionGasTest {
         long plain = call(opcode, PLAIN_CONTRACT, active, PLENTY_OF_GAS).getResult().getGasUsed();
         long delegated = call(opcode, DELEGATED_TO_CONTRACT, active, PLENTY_OF_GAS).getResult().getGasUsed();
 
-        assertEquals(GasCost.DELEGATION_RESOLUTION_COST, delegated - plain, opcode + " resolves the delegation on its code address, like every call opcode");
+        assertEquals(RESOLUTION_COST, delegated - plain, opcode + " resolves the delegation on its code address, like every call opcode");
     }
 
     @ParameterizedTest(name = "a delegate that is {0} is charged all the same")
@@ -98,7 +102,7 @@ class Rskip545VMDelegationResolutionGasTest {
         long plain = call("CALL", PLAIN_EOA, active, PLENTY_OF_GAS).getResult().getGasUsed();
         long delegated = call("CALL", authority, active, PLENTY_OF_GAS).getResult().getGasUsed();
 
-        assertEquals(GasCost.DELEGATION_RESOLUTION_COST, delegated - plain, "a delegation resolving to empty code still read a second account");
+        assertEquals(RESOLUTION_COST, delegated - plain, "a delegation resolving to empty code still read a second account");
     }
 
     static Stream<Arguments> delegatesResolvingToEmptyCode() {
@@ -122,6 +126,18 @@ class Rskip545VMDelegationResolutionGasTest {
     }
 
     @Test
+    void notChargedForALookalikeWithoutTheAuthorityFlag() {
+        final RskAddress LOOKALIKE = generateAddress("lookalike");
+        createContract(LOOKALIKE, createDelegatedCode(PLAIN_CONTRACT));
+
+        assertTrue(repository.isRegularContract(LOOKALIKE), "fixture must model a pre-Vetiver contract whose code only looks like an indicator");
+
+        ActivationConfig.ForBlock active = ActivationConfigsForTest.all().forBlock(0);
+
+        assertEquals(PLAIN_CALL_GAS, call("CALL", LOOKALIKE, active, PLENTY_OF_GAS).getResult().getGasUsed(), "without the authority flag nothing is followed, so nothing is charged");
+    }
+
+    @Test
     void notChargedBeforeActivation() {
         ActivationConfig.ForBlock inactive = ActivationConfigsForTest.allBut(ConsensusRule.RSKIP545).forBlock(0);
         long plain = call("CALL", PLAIN_CONTRACT, inactive, PLENTY_OF_GAS).getResult().getGasUsed();
@@ -140,8 +156,47 @@ class Rskip545VMDelegationResolutionGasTest {
         assertInstanceOf(Program.OutOfGasException.class, delegated.getResult().getException(), "the caller halts before the callee frame exists, it does not starve the callee");
     }
 
+    @Test
+    void theResolutionIsChargedBeforeTheGasToForwardIsComputed() {
+        ActivationConfig.ForBlock active = ActivationConfigsForTest.all().forBlock(0);
+        // asks to forward far more gas than the caller holds, as CALL(gas(), ...) does
+        String forwardAll = "PUSH1 0x00 PUSH1 0x00 PUSH1 0x00 PUSH1 0x00 PUSH1 0x00 "
+                + "PUSH20 0X" + DELEGATED_TO_CONTRACT.toHexString() + " PUSH4 0xFFFFFFFF CALL STOP";
+
+        Program program = run(forwardAll, active, PLENTY_OF_GAS);
+
+        assertEquals(1_421L, program.getResult().getGasUsed(), "seven pushes at 3, the CALL at 700 and the resolution at 700; charging after the forwarded gas would halt the caller");
+    }
+
+    @Test
+    void theSpecsCodeReadingCallPaysTheResolutionOverTheSameCallToTheDelegate() {
+        ActivationConfig.ForBlock active = ActivationConfigsForTest.all().forBlock(0);
+        // RSKIP-545 "Code reading on a delegated account": A is delegated to D, whose code returns its own CODESIZE
+        final RskAddress D = generateAddress("specDelegate");
+        final RskAddress A = generateAddress("specAuthority");
+        createContract(D, Hex.decode("3860005260206000f3"));
+        delegate(A, D);
+
+        Program toDelegate = run(callForwarding100000To(D), active, PLENTY_OF_GAS);
+        Program toDelegated = run(callForwarding100000To(A), active, PLENTY_OF_GAS);
+
+        assertNull(toDelegate.getResult().getException(), "the call to D runs D's code");
+        assertNull(toDelegated.getResult().getException(), "the call to A runs D's code too");
+        assertEquals(RESOLUTION_COST, toDelegated.getResult().getGasUsed() - toDelegate.getResult().getGasUsed(), "the same code runs either way, so the call to A costs the resolution more");
+    }
+
+    // CALL(100000, target) with no value and empty input and output areas
+    private static String callForwarding100000To(RskAddress target) {
+        return "PUSH1 0x00 PUSH1 0x00 PUSH1 0x00 PUSH1 0x00 PUSH1 0x00 "
+                + "PUSH20 0X" + target.toHexString() + " PUSH3 0x0186A0 CALL STOP";
+    }
+
     //these delegations resolve to empty code: the marker is paid for, not the outcome
     private Program call(String opcode, RskAddress target, ActivationConfig.ForBlock activations, long gas) {
+        return run(bytecode(opcode, target), activations, gas);
+    }
+
+    private Program run(String code, ActivationConfig.ForBlock activations, long gas) {
         var OWNER = generateAddress("owner");
         var config = new TestSystemProperties();
         var vmConfig = config.getVmConfig();
@@ -157,7 +212,7 @@ class Rskip545VMDelegationResolutionGasTest {
 
         var tx = Transaction.builder().nonce(BigInteger.ZERO).gasPrice(BigInteger.ONE).gasLimit(BigInteger.valueOf(1_000_000)).receiveAddress(OWNER).value(BigInteger.ZERO).build();
 
-        Program program = new Program(vmConfig, precompiles, blockFactory, activations, compiler.compile(bytecode(opcode, target)), invoke, tx, new HashSet<>(), signatureCache);
+        Program program = new Program(vmConfig, precompiles, blockFactory, activations, compiler.compile(code), invoke, tx, new HashSet<>(), signatureCache);
         new VM(vmConfig, precompiles).play(program);
 
         return program;
