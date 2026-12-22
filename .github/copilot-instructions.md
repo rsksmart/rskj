@@ -1,6 +1,16 @@
 # Copilot custom instructions for RSKj
 
-Trust these instructions. If a step is missing here or appears wrong, fall back to a focused repo search; do not perform a broad exploration before consulting this document.
+## Before you post a finding
+
+Post a runtime defect only when you have all three: an input that reaches the changed code, the path from that input to the flagged line, and the wrong result. Otherwise do not post it, not even as a question.
+
+- **Start at an entry point:** block or transaction decoding, a JSON-RPC method, or config loading. A state that only a test can build does not count.
+- **Read the callers and the rest of the diff** before you report a null, a mutable argument or a missing guard. Drop the finding if they prevent it.
+- **Compare consensus code with `master`:** run `git show origin/master:<path>`. If `master` treats the same bytes the same way, it is not a defect of this PR. Nodes must accept every block that released nodes accept. If you cannot read `master`, do not claim a compatibility break.
+- **Never suggest stricter decoding, or a different hash or encoding, without an RSKIP activation gate.**
+- **Do not comment on changed lines that are identical on `origin/master`.**
+- **Report an API break only if the symbol exists on `origin/master`.**
+- **Do not report compile errors.** CI compiles every PR.
 
 ## Repository summary
 
@@ -22,9 +32,7 @@ Review-ability is the top priority. Use these heuristics to flag PRs and to auth
 - **Anti-flakiness.** This repository has a known flakiness backlog the team is actively reducing. Flag new or changed tests that use `Thread.sleep` for synchronization, real-clock timing dependencies, real network calls without stubs, parallel-execution ordering assumptions, fragile filesystem assumptions, or that are newly `@Disabled` / `@Ignore`d.
 - **Clean Code is a guideline, not a rule.** The codebase is large and partly legacy; do not demand rewrites in legacy modules. Apply Clean Code principles where reasonable.
 - **No unrelated reordering or renaming.** Diffs that reorder or rename unchanged code without a clear benefit hurt review-ability — flag them.
-- **Ground claims of breakage in observation.** Before asserting that code is broken, will fail at runtime, or produces invalid output, verify the claim against repo reality — the actual file format, an existing working usage of the same idiom, or the trigger/permission model. Prefer "this is unusual, please confirm X" over "this is broken". Distinguish *the underlying tool/library supports case X* from *this repo's inputs ever reach case X*.
-- **Review the change holistically.** Do not raise a finding that another part of the same diff already prevents (e.g. an early validation guard that makes a later branch unreachable). Read the whole changed unit before commenting on a line in isolation.
-- **PR template compliance.** PRs targeted at **master** or a branch ending with the **-rc** sufix must populate every section of `.github/pull_request_template.md`: **Description**, **Motivation and Context**, **How Has This Been Tested?**, **Types of changes**, **Checklist**. The checklist contains a deliberate "Requires Activation Code (Hard Fork)" question — flag PRs that touch consensus, validators, VM, peg, mining, or activation logic without answering it.
+- **PR template.** Check `.github/pull_request_template.md` only when the base branch is `master` or ends in `-rc`. There, flag an empty section, and flag an unanswered "Requires Activation Code (Hard Fork)" box on a PR that touches consensus, validators, VM, peg, mining, or activation logic. On any other base branch, do not comment on the template.
 
 Java style conventions are defined in `./CONTRIBUTING.md`. Key reviewer-facing rules: prefer constructor injection with `private final` fields and `Objects.requireNonNull` on parameters; prefer `Optional<T>` over `null` (annotate nullable returns with `@Nullable`); always brace control structures; treat `@VisibleForTesting` as a design smell and flag accordingly. Standard Java naming applies: lowercase packages, `UpperCamelCase` classes, `lowerCamelCase` members, `CONSTANT_CASE` for static final immutable constants.
 
@@ -46,7 +54,7 @@ Key rules:
 
 ## CI gates a reviewer must predict
 
-Every build job uses JDK 17 and the in-repo Gradle wrapper 8.6. Workflows live in `.github/workflows/`.
+In `build_and_test.yml` on `master`, the `smell-test` job uses JDK 21 and every other job that sets up Java uses JDK 17. All jobs use the in-repo Gradle wrapper 8.6. Workflows live in `.github/workflows/`.
 
 **PR-blocking** (run on `pull_request`):
 
@@ -108,15 +116,9 @@ The workflow and templates under `.github/reproducible-build/` exist to **mirror
 
 ## Sensitive areas (extra scrutiny)
 
-Changes touching the following require deeper review even when the diff is small. Treat unexplained behavioural changes here as potential defects until proven otherwise.
+Changes touching the following require deeper review even when the diff is small. Compare them with `master` and the cited RSKIP, then report only what meets "Before you post a finding".
 
 - `co.rsk.peg`, `co.rsk.mine`, `co.rsk.remasc`, `co.rsk.vm`, `co.rsk.trie`, `co.rsk.validators`, `co.rsk.pcc`, `co.rsk.core.bc`, `org.ethereum.core`, `org.ethereum.vm`.
 - The per-network activation heights in `config/*.conf` (`hardforkActivationHeights` / `consensusRules`), the `org.ethereum.config.blockchain.upgrades` loader, and any code gated by RSKIP activation flags.
 - Anything that changes consensus behaviour, persistence formats, JSON-RPC response shapes, wire-protocol messages, or block / transaction validation rules.
 - Any new or upgraded dependency (requires a companion `rsksmart/reproducible-builds` PR).
-
-## Trust these instructions
-
-This document is the canonical reference for working in this repository. Trust it. Search the repo only when a step is missing here or has been proven wrong by direct observation.
-
-One scoping caveat: the "trust, don't explore" bias optimizes authoring and CI prediction. For **review correctness specifically, the bias flips** — a claim that existing code is defective, will fail, or is non-idiomatic must be backed by direct observation (an actual failing case, the real file format, or a contradicting in-repo usage), never inferred from this document's silence on a topic.
