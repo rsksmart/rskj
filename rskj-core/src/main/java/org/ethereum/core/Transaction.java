@@ -92,6 +92,7 @@ public class Transaction {
     public static final byte CHAIN_ID_INC = 35;
     public static final byte LOWER_REAL_V = 27;
     private static final String ERR_INVALID_CHAIN_ID = "Invalid chainId: ";
+    private static final String ERR_INVALID_SIGNATURE = "Invalid transaction signature";
     private final TransactionTypePrefix typePrefix;
 
     protected RskAddress sender;
@@ -494,15 +495,30 @@ public class Transaction {
     }
 
     public boolean acceptTransactionSignature(byte currentChainId) {
-        if (signature == null || !signature.validateComponents() || signature.getS().compareTo(SECP256K1N_HALF) >= 0) {
-            return false;
-        }
+        return hasAcceptableSignatureComponents() && acceptsChainId(currentChainId);
+    }
 
+    /**
+     * Checks the chain id alone, ignoring the signature: the transaction carries {@code currentChainId}, or it
+     * is of a type that may omit the chain id and carries none. Use {@link #acceptTransactionSignature(byte)}
+     * for the full acceptance decision.
+     */
+    public boolean acceptsChainId(byte currentChainId) {
         if (typePrefix.type() == TransactionType.TYPE_1 || isStandardType2() || isType4()) {
             return this.chainId != 0 && this.chainId == currentChainId;
         }
 
         return this.getChainId() == 0 || this.getChainId() == currentChainId;
+    }
+
+    /**
+     * Checks the signature alone, ignoring the chain id: the signature is present, its components are in
+     * range and its s value is in the lower half of the curve order. Use
+     * {@link #acceptTransactionSignature(byte)} for the full acceptance decision.
+     */
+    public boolean hasAcceptableSignatureComponents() {
+        ECDSASignature signature = getSignature();
+        return signature != null && signature.validateComponents() && signature.getS().compareTo(SECP256K1N_HALF) < 0;
     }
 
     public void sign(byte[] privKeyBytes) throws MissingPrivateKeyException {
@@ -667,7 +683,10 @@ public class Transaction {
     }
 
     public  void checkInvalidChain(Constants constants, String chainId) {
-        if (!acceptTransactionSignature(constants.getChainId())) {
+        if (!hasAcceptableSignatureComponents()) {
+            throw RskJsonRpcRequestException.invalidParamError(ERR_INVALID_SIGNATURE);
+        }
+        if (!acceptsChainId(constants.getChainId())) {
             throw RskJsonRpcRequestException.invalidParamError(ERR_INVALID_CHAIN_ID + chainId);
         }
     }

@@ -121,6 +121,8 @@ class ReleaseTransactionBuilderTest {
     private static final int P2SH_P2WSH_ERP_UTXO_COUNT_JUST_UNDER_MAX_STANDARD_TX_SIZE_VETIVER = P2SH_P2WSH_ERP_UTXO_COUNT_OVER_MAX_TX_SIZE_VETIVER - 1;
     private static final int P2SH_P2WSH_ERP_UTXO_COUNT_OVER_MAX_TX_SIZE_WHEN_ONE_OUTPUT = 184;
     private static final int P2SH_P2WSH_ERP_UTXO_COUNT_JUST_UNDER_MAX_STANDARD_TX_SIZE_WHEN_ONE_OUTPUT = P2SH_P2WSH_ERP_UTXO_COUNT_OVER_MAX_TX_SIZE_WHEN_ONE_OUTPUT - 1;
+    private static final int P2SH_P2WSH_ERP_FLYOVER_UTXO_COUNT_OVER_MAX_TX_SIZE_WHEN_ONE_OUTPUT = 181;
+    private static final int P2SH_P2WSH_ERP_FLYOVER_UTXO_COUNT_JUST_UNDER_MAX_STANDARD_TX_SIZE_WHEN_ONE_OUTPUT = P2SH_P2WSH_ERP_FLYOVER_UTXO_COUNT_OVER_MAX_TX_SIZE_WHEN_ONE_OUTPUT - 1;
 
     private static final Keccak256 FLYOVER_DERIVATION_HASH = BRIDGE_MAINNET_CONSTANTS.getProposedFederationFlyoverPrefix();
     private static final Sha256Hash BTC_TX_HASH_FLYOVER_UTXO = createHash(10_000);
@@ -532,7 +534,7 @@ class ReleaseTransactionBuilderTest {
             Wallet thisWallet = BridgeUtils.getFederationSpendWallet(
                 BTC_MAINNET_CONTEXT,
                 activeFederation,
-                utxos,
+                new RskUTXOProvider(BTC_MAINNET_CONTEXT.getParams(), utxos, RskUTXOProvider.BTC_CHAIN_HEAD_HEIGHT_BEFORE_CARDAMOM),
                 true,
                 bridgeStorageProvider
             );
@@ -956,7 +958,7 @@ class ReleaseTransactionBuilderTest {
             Wallet spendWallet = BridgeUtils.getFederationSpendWallet(
                 BTC_MAINNET_CONTEXT,
                 nonStandardErpFederation,
-                utxos,
+                new RskUTXOProvider(BTC_MAINNET_CONTEXT.getParams(), utxos, RskUTXOProvider.BTC_CHAIN_HEAD_HEIGHT_BEFORE_CARDAMOM),
                 false,
                 mock(BridgeStorageProvider.class)
             );
@@ -985,7 +987,7 @@ class ReleaseTransactionBuilderTest {
             wallet = BridgeUtils.getFederationSpendWallet(
                 BTC_MAINNET_CONTEXT,
                 federation,
-                federationUTXOs,
+                new RskUTXOProvider(BTC_MAINNET_CONTEXT.getParams(), federationUTXOs, RskUTXOProvider.BTC_CHAIN_HEAD_HEIGHT_BEFORE_CARDAMOM),
                 true,
                 bridgeStorageProvider
             );
@@ -1692,7 +1694,7 @@ class ReleaseTransactionBuilderTest {
             wallet = BridgeUtils.getFederationSpendWallet(
                 BTC_MAINNET_CONTEXT,
                 federation,
-                utxos,
+                new RskUTXOProvider(BTC_MAINNET_CONTEXT.getParams(), utxos, RskUTXOProvider.BTC_CHAIN_HEAD_HEIGHT_BEFORE_CARDAMOM),
                 true,
                 bridgeStorageProvider
             );
@@ -2932,6 +2934,72 @@ class ReleaseTransactionBuilderTest {
                     BTC_MAINNET_PARAMS
                 );
             }
+
+            @Test
+            void buildMigrationTransaction_whenTxWithFlyoverUtxosExceedMaxTxSizeAllowed_shouldReturnExceedMaxTransactionSize() {
+                // Arrange
+                Script flyoverRedeemScript = FlyoverRedeemScriptBuilderImpl.builder().of(
+                    FLYOVER_DERIVATION_HASH,
+                    retiringFederationRedeemScript
+                );
+                Script flyoverOutputScript = PegUtils.getFlyoverFederationOutputScript(flyoverRedeemScript, retiringFederationFormatVersion);
+                retiringFederationUTXOs = UTXOBuilder.builder()
+                    .withScriptPubKey(flyoverOutputScript)
+                    .withValue(Coin.COIN)
+                    .buildMany(P2SH_P2WSH_ERP_FLYOVER_UTXO_COUNT_OVER_MAX_TX_SIZE_WHEN_ONE_OUTPUT, i -> createHash(i + 1));
+                setUpFlyoverUtxosInStorage(retiringFederationUTXOs, flyoverOutputScript, retiringFederation, bridgeStorageProvider);
+                ReleaseTransactionBuilder releaseTransactionBuilder = setupWalletAndCreateReleaseTransactionBuilder(retiringFederationUTXOs);
+                Coin migrationValue = wallet.getBalance();
+
+                // Act
+                BuildResult migrationTransactionResult = releaseTransactionBuilder.buildMigrationTransaction(
+                    List.of(migrationValue),
+                    newFederationAddress
+                );
+
+                // Assert
+                assertFailedBuildResult(EXCEED_MAX_TRANSACTION_SIZE, migrationTransactionResult);
+            }
+
+            @Test
+            void buildMigrationTransaction_whenTxWithFlyoverUtxosIsAlmostExceedingMaxTxSizeAllowed_shouldCreateMigrationTx() {
+                // Arrange
+                Script flyoverRedeemScript = FlyoverRedeemScriptBuilderImpl.builder().of(
+                    FLYOVER_DERIVATION_HASH,
+                    retiringFederationRedeemScript
+                );
+                Script flyoverOutputScript = PegUtils.getFlyoverFederationOutputScript(flyoverRedeemScript, retiringFederationFormatVersion);
+                retiringFederationUTXOs = UTXOBuilder.builder()
+                    .withScriptPubKey(flyoverOutputScript)
+                    .withValue(Coin.COIN)
+                    .buildMany(P2SH_P2WSH_ERP_FLYOVER_UTXO_COUNT_JUST_UNDER_MAX_STANDARD_TX_SIZE_WHEN_ONE_OUTPUT, i -> createHash(i + 1));
+                setUpFlyoverUtxosInStorage(retiringFederationUTXOs, flyoverOutputScript, retiringFederation, bridgeStorageProvider);
+                ReleaseTransactionBuilder releaseTransactionBuilder = setupWalletAndCreateReleaseTransactionBuilder(retiringFederationUTXOs);
+                Coin migrationValue = wallet.getBalance();
+
+                // Act
+                BuildResult migrationTransactionResult = releaseTransactionBuilder.buildMigrationTransaction(
+                    List.of(migrationValue),
+                    newFederationAddress
+                );
+
+                // Assert
+                assertSuccessBuildResult(migrationTransactionResult);
+                BtcTransaction migrationTransaction = migrationTransactionResult.btcTx();
+                assertBtcTxVersionIs2(migrationTransaction);
+
+                assertMigrationReleaseTxInputsP2shP2wshErp(
+                    migrationTransaction,
+                    retiringFederationRedeemScript,
+                    retiringFederationUTXOs,
+                    migrationTransactionResult.selectedUTXOs());
+                assertOneMigrationTxOutput(
+                    migrationTransaction,
+                    migrationValue,
+                    newFederationAddress,
+                    BTC_MAINNET_PARAMS
+                );
+            }
         }
 
         /**
@@ -2965,7 +3033,7 @@ class ReleaseTransactionBuilderTest {
             wallet = BridgeUtils.getFederationSpendWallet(
                 BTC_MAINNET_CONTEXT,
                 retiringFederation,
-                utxos,
+                new RskUTXOProvider(BTC_MAINNET_CONTEXT.getParams(), utxos, RskUTXOProvider.BTC_CHAIN_HEAD_HEIGHT_BEFORE_CARDAMOM),
                 true,
                 bridgeStorageProvider
             );
@@ -3777,7 +3845,7 @@ class ReleaseTransactionBuilderTest {
                 "183, 13",
                 "182, 28",
                 "181, 42",
-                "180, 57"
+                "180, 56"
             })
             void buildBatchedPegouts_whenTxIsAlmostExceedingMaxTxSizeAllowed_shouldCreateBatchedPegoutsTx(
                 int expectedNumberOfUtxos,
@@ -3812,6 +3880,87 @@ class ReleaseTransactionBuilderTest {
                 );
                 assertOutputsWithNonDustChange(batchedPegoutsTransaction, pegoutRequests);
             }
+
+            @ParameterizedTest
+            @CsvSource({
+                "181, 1",
+                "180, 12",
+                "179, 27",
+                "178, 42",
+                "177, 56"
+            })
+            void buildBatchedPegouts_whenTxWithFlyoverUtxosExceedsMaxTxSizeAllowed_shouldReturnExceedMaxTransactionSize(int numberOfUtxos, int numberOfPegoutRequests) {
+                // Arrange
+                Script flyoverRedeemScript = FlyoverRedeemScriptBuilderImpl.builder().of(
+                    FLYOVER_DERIVATION_HASH,
+                    federationRedeemScript
+                );
+                Script flyoverOutputScript = PegUtils.getFlyoverFederationOutputScript(flyoverRedeemScript, federationFormatVersion);
+                List<UTXO> flyoverUtxos = UTXOBuilder.builder()
+                    .withScriptPubKey(flyoverOutputScript)
+                    .withValue(Coin.COIN)
+                    .buildMany(numberOfUtxos, i -> createHash(i + 1));
+                setUpFlyoverUtxosInStorage(flyoverUtxos, flyoverOutputScript, federation, bridgeStorageProvider);
+                ReleaseTransactionBuilder releaseTransactionBuilder = setupWalletAndCreateReleaseTransactionBuilder(flyoverUtxos);
+
+                Coin utxosTotalAmount = Coin.COIN.multiply(numberOfUtxos);
+                Coin pegoutRequestAmount = utxosTotalAmount.divide(numberOfPegoutRequests).subtract(THOUSAND_SATOSHIS);
+                List<ReleaseRequestQueue.Entry> pegoutRequests = createPegoutRequests(numberOfPegoutRequests, pegoutRequestAmount);
+
+                // Act
+                BuildResult batchedPegoutsResult = releaseTransactionBuilder.buildBatchedPegouts(
+                    pegoutRequests);
+
+                // Assert
+                assertFailedBuildResult(EXCEED_MAX_TRANSACTION_SIZE, batchedPegoutsResult);
+            }
+
+            @ParameterizedTest
+            @CsvSource({
+                "180, 11",
+                "179, 26",
+                "178, 41",
+                "177, 55"
+            })
+            void buildBatchedPegouts_whenTxWithFlyoverUtxosIsAlmostExceedingMaxTxSizeAllowed_shouldCreateBatchedPegoutsTx(
+                int expectedNumberOfUtxos,
+                int numberOfPegoutRequests
+            ) {
+                // Arrange
+                Script flyoverRedeemScript = FlyoverRedeemScriptBuilderImpl.builder().of(
+                    FLYOVER_DERIVATION_HASH,
+                    federationRedeemScript
+                );
+                Script flyoverOutputScript = PegUtils.getFlyoverFederationOutputScript(flyoverRedeemScript, federationFormatVersion);
+                List<UTXO> flyoverUtxos = UTXOBuilder.builder()
+                    .withScriptPubKey(flyoverOutputScript)
+                    .withValue(Coin.COIN)
+                    .buildMany(expectedNumberOfUtxos, i -> createHash(i + 1));
+                setUpFlyoverUtxosInStorage(flyoverUtxos, flyoverOutputScript, federation, bridgeStorageProvider);
+                ReleaseTransactionBuilder releaseTransactionBuilder = setupWalletAndCreateReleaseTransactionBuilder(flyoverUtxos);
+
+                Coin utxosTotalAmount = Coin.COIN.multiply(expectedNumberOfUtxos);
+                Coin pegoutRequestAmount = utxosTotalAmount.divide(numberOfPegoutRequests).subtract(MIN_NON_DUST_VALUE_FOR_P2SH_OUTPUT_SCRIPT);
+
+                List<ReleaseRequestQueue.Entry> pegoutRequests = createPegoutRequests(numberOfPegoutRequests, pegoutRequestAmount);
+
+                // Act
+                BuildResult batchedPegoutsResult = releaseTransactionBuilder.buildBatchedPegouts(pegoutRequests);
+
+                // Assert
+                assertSuccessBuildResult(batchedPegoutsResult);
+                BtcTransaction batchedPegoutsTransaction = batchedPegoutsResult.btcTx();
+
+                assertBtcTxVersionIs2(batchedPegoutsTransaction);
+                assertReleaseTxInputsP2shP2wshErp(
+                    batchedPegoutsTransaction,
+                    federationRedeemScript,
+                    flyoverUtxos,
+                    batchedPegoutsResult.selectedUTXOs(),
+                    expectedNumberOfUtxos
+                );
+                assertOutputsWithNonDustChange(batchedPegoutsTransaction, pegoutRequests);
+            }
         }
 
         private void addFlyoverUtxoToFederationUtxos() {
@@ -3833,7 +3982,7 @@ class ReleaseTransactionBuilderTest {
             wallet = BridgeUtils.getFederationSpendWallet(
                 BTC_MAINNET_CONTEXT,
                 federation,
-                utxos,
+                new RskUTXOProvider(BTC_MAINNET_CONTEXT.getParams(), utxos, RskUTXOProvider.BTC_CHAIN_HEAD_HEIGHT_BEFORE_CARDAMOM),
                 true,
                 bridgeStorageProvider
             );

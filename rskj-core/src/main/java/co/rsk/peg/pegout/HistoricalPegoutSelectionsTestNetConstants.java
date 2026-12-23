@@ -66,7 +66,11 @@ public class HistoricalPegoutSelectionsTestNetConstants extends HistoricalPegout
             Map.entry(new Keccak256("7c0b61d8ed9e5aa990331a636c92a5074456acdd5b82e556ff3341f6d78e4049"), Sha256Hash.wrap("342b34571db7d9bc2783ec490b6a2a6abddf34c0ea0cf27e14b65e238f4eda34")),
             Map.entry(new Keccak256("8a9eb30b95b0680f0e2a686d536782af59b34c7c02bfef995d83d68b447494e7"), Sha256Hash.wrap("35e2108cfbb009bac4c2b52efc31ff92cd36c8c803cee459afccfc9d3a81a2cf")),
             Map.entry(new Keccak256("9d69023cf4b12a790bb9cb24767061937e1f7b07d4b8370511979fd8eee6f4f0"), Sha256Hash.wrap("9a163ae0df24833af87992fa0e3a09e4c0bed27a660e6fd94814b0da48c629e6")),
-            Map.entry(new Keccak256("d3e94aac06e45556359d3d42a7d8eeca3e6fa89972bc921245f9d1892b1da9eb"), Sha256Hash.wrap("5bd422c96cabc0c4adecc4d7a2a23dd7c18ace92fb86348910e596449570a45f"))
+            Map.entry(new Keccak256("d3e94aac06e45556359d3d42a7d8eeca3e6fa89972bc921245f9d1892b1da9eb"), Sha256Hash.wrap("5bd422c96cabc0c4adecc4d7a2a23dd7c18ace92fb86348910e596449570a45f")),
+            Map.entry(new Keccak256("2cabf0d6a4e82a9f56a6afaa915f267f338ab64cd64636a11b424af035d83c6e"), Sha256Hash.wrap("7cbe57e4b3c79a4187e21c1185a91212aa832a7dc9ff988f6cefb2be06b1fb86")),
+            Map.entry(new Keccak256("0a0d25bb0cb1cda490b327568a9b04bb0303f3378a17da0039a15dcc16e519ab"), Sha256Hash.wrap("7af83f5bad696b6b9cb66a9d13b2ab58b792027fd2b4dbfd1665320bb637a482")),
+            Map.entry(new Keccak256("c61e9cb810075bcb01c79c9d2f334073fe6dd19cc1e13b68d1b56dc633bf10af"), Sha256Hash.wrap("9669cdab384c84d69d9377bfd33c8a3ebf4883a06e061c9671ee92c3fba4e78e")),
+            Map.entry(new Keccak256("4a1757feaf56220f333d86f9e9a8ea54cdacdb5f3d9e5e2b6bc012ad0abd0924"), Sha256Hash.wrap("25ad6ab3f834e7629085206e7d8d4f7a3c8d57cfe594d1bdc7cd6798c084ff9e"))
         );
     }
 
