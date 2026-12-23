@@ -212,7 +212,7 @@ class NestedContractsTest {
                 null,
                 Constants.REGTEST_CHAIN_ID,
                 world.getBlockChain(),
-                new ReversibleTransactionExecutor(world.getRepositoryLocator(), executor),
+                new ReversibleTransactionExecutor(world.getRepositoryLocator(), executor, null),
                 new ExecutionBlockRetriever(world.getBlockChain(), null, null),
                 world.getRepositoryLocator(),
                 null,

@@ -22,6 +22,7 @@ import co.rsk.config.TestSystemProperties;
 import co.rsk.core.Coin;
 import co.rsk.core.bc.BlockUtils;
 import co.rsk.net.TransactionValidationResult;
+import com.typesafe.config.ConfigValueFactory;
 import org.ethereum.config.Constants;
 import org.ethereum.config.blockchain.upgrades.ActivationConfig;
 import org.ethereum.config.blockchain.upgrades.ConsensusRule;
@@ -29,8 +30,13 @@ import org.ethereum.core.*;
 import org.ethereum.core.transaction.TransactionType;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 
 import java.math.BigInteger;
+import java.util.function.Supplier;
+import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
@@ -57,6 +63,7 @@ class TxPendingValidatorTest {
         when(tx.getNonce()).thenReturn(BigInteger.valueOf(1L).toByteArray());
         when(tx.getNonceAsInteger()).thenReturn(BigInteger.valueOf(1L));
         when(tx.getGasPrice()).thenReturn(Coin.valueOf(1L));
+        when(tx.effectiveGasPrice(any())).thenReturn(Coin.valueOf(1L));
         when(tx.getTypePrefix()).thenReturn(TransactionTypePrefix.legacy());
 
         AccountState state = mock(AccountState.class);
@@ -91,6 +98,7 @@ class TxPendingValidatorTest {
         when(tx.getNonce()).thenReturn(BigInteger.valueOf(1L).toByteArray());
         when(tx.getNonceAsInteger()).thenReturn(BigInteger.valueOf(1L));
         when(tx.getGasPrice()).thenReturn(Coin.valueOf(1L));
+        when(tx.effectiveGasPrice(any())).thenReturn(Coin.valueOf(1L));
         when(tx.getTypePrefix()).thenReturn(TransactionTypePrefix.legacy());
 
         AccountState state = mock(AccountState.class);
@@ -127,6 +135,7 @@ class TxPendingValidatorTest {
         when(tx.getNonce()).thenReturn(BigInteger.valueOf(1L).toByteArray());
         when(tx.getNonceAsInteger()).thenReturn(BigInteger.valueOf(1L));
         when(tx.getGasPrice()).thenReturn(Coin.valueOf(1L));
+        when(tx.effectiveGasPrice(any())).thenReturn(Coin.valueOf(1L));
         when(tx.getTypePrefix()).thenReturn(TransactionTypePrefix.legacy());
 
         AccountState state = mock(AccountState.class);
@@ -163,6 +172,7 @@ class TxPendingValidatorTest {
         when(tx.getNonce()).thenReturn(BigInteger.valueOf(1L).toByteArray());
         when(tx.getNonceAsInteger()).thenReturn(BigInteger.valueOf(1L));
         when(tx.getGasPrice()).thenReturn(Coin.valueOf(1L));
+        when(tx.effectiveGasPrice(any())).thenReturn(Coin.valueOf(1L));
         when(tx.getTypePrefix()).thenReturn(TransactionTypePrefix.legacy());
 
         AccountState state = mock(AccountState.class);
@@ -188,8 +198,6 @@ class TxPendingValidatorTest {
     void isValid_ShouldBeInvalid_WhenTypedTransactionAndRSKIP543IsNotActivated() {
         Block executionBlock = mock(Block.class);
         when(executionBlock.getNumber()).thenReturn(10L);
-        when(executionBlock.getGasLimit()).thenReturn(BigInteger.valueOf(10L).toByteArray());
-        when(executionBlock.getMinimumGasPrice()).thenReturn(Coin.valueOf(1L));
 
         Transaction tx = mock(Transaction.class);
         when(tx.getTypePrefix()).thenReturn(TransactionTypePrefix.typed(TransactionType.TYPE_1));
@@ -211,6 +219,53 @@ class TxPendingValidatorTest {
 
         assertFalse(result.transactionIsValid());
         assertTrue(result.getErrorMessage().contains("is not supported before its activation"));
+        verify(tx).isTypedTransactionNotAllowed(forBlock);
+        verify(executionBlock, never()).getGasLimit();
+        verify(executionBlock, never()).getMinimumGasPrice();
+        verify(tx, never()).transactionCost(any(), any(), any());
+        verify(tx, never()).isInitCodeSizeInvalidForTx(any());
+        verify(tx, never()).getSize();
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("realTypedTransactionsBlockedBeforeRskip543")
+    void isValid_ShouldRejectRealTypedTransaction_WhenRSKIP543IsNotActivated(
+            String typeLabel, Supplier<Transaction> txSupplier) {
+        long executionBlockNumber = 10L;
+        TestSystemProperties config = new TestSystemProperties(baseConfig -> baseConfig.withValue(
+                "blockchain.config.hardforkActivationHeights.cardamom1000",
+                ConfigValueFactory.fromAnyRef(executionBlockNumber + 1)
+        ));
+        ActivationConfig activationConfig = config.getActivationConfig();
+        ActivationConfig.ForBlock activations = activationConfig.forBlock(executionBlockNumber);
+        Transaction tx = txSupplier.get();
+
+        assertFalse(activations.isActive(ConsensusRule.RSKIP543));
+        assertTrue(tx.isTypedTransactionNotAllowed(activations),
+                typeLabel + " must be blocked by isTypedTransactionNotAllowed before RSKIP543");
+
+        Block executionBlock = mock(Block.class);
+        when(executionBlock.getNumber()).thenReturn(executionBlockNumber);
+        when(executionBlock.getGasLimit()).thenReturn(BigInteger.valueOf(100_000L).toByteArray());
+        when(executionBlock.getMinimumGasPrice()).thenReturn(Coin.valueOf(1L));
+
+        SignatureCache signatureCache = new BlockTxSignatureCache(new ReceivedTxSignatureCache());
+        TxPendingValidator validator = new TxPendingValidator(
+                config.getNetworkConstants(), activationConfig, config.getNumOfAccountSlots(), signatureCache);
+
+        TransactionValidationResult result = validator.isValid(tx, executionBlock, mock(AccountState.class));
+
+        assertFalse(result.transactionIsValid());
+        assertTrue(result.getErrorMessage().contains("is not supported before its activation"),
+                typeLabel + " rejection message should indicate the activation requirement, got: "
+                        + result.getErrorMessage());
+    }
+
+    private static Stream<Arguments> realTypedTransactionsBlockedBeforeRskip543() {
+        return Stream.of(
+                Arguments.of("type1", (Supplier<Transaction>) Rskip546TestSupport::unsignedType1),
+                Arguments.of("type4", (Supplier<Transaction>) Rskip545TestSupport::unsignedType4)
+        );
     }
 
     @Test
@@ -289,6 +344,7 @@ class TxPendingValidatorTest {
         when(tx.getNonce()).thenReturn(BigInteger.ONE.toByteArray());
         when(tx.getNonceAsInteger()).thenReturn(BigInteger.ONE);
         when(tx.getGasPrice()).thenReturn(Coin.valueOf(1L));
+        when(tx.effectiveGasPrice(any())).thenReturn(Coin.valueOf(1L));
         when(tx.transactionCost(any(), any(), any())).thenReturn(21_000L);
 
         AccountState state = mock(AccountState.class);
@@ -335,6 +391,7 @@ class TxPendingValidatorTest {
         when(tx.getNonce()).thenReturn(BigInteger.ONE.toByteArray());
         when(tx.getNonceAsInteger()).thenReturn(BigInteger.ONE);
         when(tx.getGasPrice()).thenReturn(Coin.valueOf(1L));
+        when(tx.effectiveGasPrice(any())).thenReturn(Coin.valueOf(1L));
         when(tx.transactionCost(any(), any(), any())).thenReturn(totalIntrinsicCost);
 
         AccountState state = mock(AccountState.class);
@@ -372,6 +429,7 @@ class TxPendingValidatorTest {
         when(tx.getNonce()).thenReturn(new byte[9]);
         when(tx.getNonceAsInteger()).thenReturn(BigInteger.ZERO);
         when(tx.getGasPrice()).thenReturn(Coin.valueOf(1L));
+        when(tx.effectiveGasPrice(any())).thenReturn(Coin.valueOf(1L));
 
         AccountState state = mock(AccountState.class);
         when(state.getNonce()).thenReturn(BigInteger.ZERO);
@@ -400,6 +458,7 @@ class TxPendingValidatorTest {
         when(tx.getNonce()).thenReturn(new byte[]{0x00, 0x01});
         when(tx.getNonceAsInteger()).thenReturn(BigInteger.ONE);
         when(tx.getGasPrice()).thenReturn(Coin.valueOf(1L));
+        when(tx.effectiveGasPrice(any())).thenReturn(Coin.valueOf(1L));
 
         AccountState state = mock(AccountState.class);
         when(state.getNonce()).thenReturn(BigInteger.ONE);

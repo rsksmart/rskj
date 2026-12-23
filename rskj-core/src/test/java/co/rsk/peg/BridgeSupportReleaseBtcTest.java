@@ -32,6 +32,7 @@ import co.rsk.bitcoinj.script.Script;
 import co.rsk.bitcoinj.script.ScriptBuilder;
 import co.rsk.bitcoinj.store.BlockStoreException;
 import co.rsk.core.RskAddress;
+import co.rsk.core.bc.transactionexecutor.DelegatedEoaTestSupport;
 import co.rsk.crypto.Keccak256;
 import co.rsk.peg.bitcoin.BitcoinTestUtils;
 import co.rsk.peg.constants.BridgeConstants;
@@ -1358,6 +1359,34 @@ class BridgeSupportReleaseBtcTest {
 
         // Same case in the log, the value should be rounded down to the nearest satoshi.
         assertLogReleaseRequestRejectedBeforeLovell(logInfo, senderAddress, expectedRefundValue.toBitcoin(), RejectedPegoutReason.LOW_AMOUNT);
+    }
+
+    /**
+     * RSKIP-545: the refund of a rejected peg-out to a delegated sender adds to its balance without
+     * running the delegated code. The sender is delegated to a contract whose code adds 1 to storage
+     * slot 0. A call to the sender runs that code once before the refund, so slot 0 must still be 1 after it.
+     */
+    @Test
+    void low_amount_release_request_refund_to_delegated_sender_raises_balance_without_running_delegated_code() throws IOException {
+        RskAddress senderAddress = new RskAddress(SENDER.getAddress());
+        Rskip545TestSupport.delegateToSlot0Incrementer(repository, senderAddress);
+        DelegatedEoaTestSupport.callFromNewSender(repository, senderAddress);
+        assertEquals(DataWord.ONE, Rskip545TestSupport.storageSlot0(repository, senderAddress),
+            "the call to the sender ran the delegated code once");
+
+        Coin belowPegoutMinimumValue = BRIDGE_CONSTANTS.getMinimumPegoutTxValue().minus(Coin.SATOSHI);
+        co.rsk.core.Coin pegoutRequestValue = co.rsk.core.Coin.fromBitcoin(belowPegoutMinimumValue);
+        repository.addBalance(BRIDGE_ADDRESS, pegoutRequestValue);
+        bridgeSupport = initBridgeSupport(eventLogger, ACTIVATIONS_ALL);
+
+        bridgeSupport.releaseBtc(buildReleaseRskTx(pegoutRequestValue));
+
+        verify(eventLogger, times(1)).logReleaseBtcRequestRejected(senderAddress, pegoutRequestValue, RejectedPegoutReason.LOW_AMOUNT);
+        assertEquals(pegoutRequestValue, repository.getBalance(senderAddress), "the refund raised the balance");
+        assertArrayEquals(Rskip545TestSupport.INDICATOR_TO_SLOT_0_INCREMENTER, repository.getCode(senderAddress),
+            "the sender is still delegated");
+        assertEquals(DataWord.ONE, Rskip545TestSupport.storageSlot0(repository, senderAddress),
+            "the refund did not run the delegated code");
     }
 
     @Test

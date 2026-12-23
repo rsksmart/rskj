@@ -172,7 +172,7 @@ class PrecompiledContractBlockGasTrackingTest {
         Repository track = repository.startTracking();
         Account sender = createAccount("acctest1", track, Coin.valueOf(10_000_000L));
         track.createAccount(FailingTestPrecompile.FAILING_PRECOMPILE_ADDR);
-        track.setupContract(FailingTestPrecompile.FAILING_PRECOMPILE_ADDR);
+        track.initializeStorage(FailingTestPrecompile.FAILING_PRECOMPILE_ADDR);
         track.commit();
 
         BlockGenerator blockGenerator = new BlockGenerator(Constants.regtest(), activationConfig);

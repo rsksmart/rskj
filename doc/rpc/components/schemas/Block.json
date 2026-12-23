@@ -129,6 +129,11 @@
       "paidFees": {
         "title": "paidFees",
         "$ref": "#/components/schemas/IntegerHex"
+      },
+      "baseFeePerGas": {
+        "title": "blockBaseFeePerGas",
+        "description": "The base fee per gas in Wei, which is the minimum gas price of the block. Omitted for blocks before RSKIP-546 is active.",
+        "$ref": "#/components/schemas/IntegerHex"
       }
     }
   }

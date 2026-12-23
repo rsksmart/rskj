@@ -43,6 +43,8 @@ import java.math.BigInteger;
 import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.spy;
 
 /**
  * DSL integration tests for RSKIP-546: Type 1 and Type 2 transaction encoding.
@@ -54,7 +56,7 @@ import static org.junit.jupiter.api.Assertions.*;
  * <ul>
  *   <li>Type 1 (EIP-2930 format) transaction execution and receipt encoding</li>
  *   <li>Type 2 (EIP-1559 format) transaction execution and receipt encoding</li>
- *   <li>Effective gas price = min(maxPriorityFeePerGas, maxFeePerGas) for Type 2</li>
+ *   <li>Effective gas price = min(maxFeePerGas, baseFee + maxPriorityFeePerGas) for Type 2</li>
  *   <li>Type 1 receipt: {@code 0x01 || rlp([status, cumulativeGas, bloom, logs])}</li>
  *   <li>Type 2 receipt: {@code 0x02 || rlp([status, cumulativeGas, bloom, logs])}</li>
  *   <li>Access list bytes accepted but not executed; 80 gas/byte charged for non-empty</li>
@@ -121,7 +123,7 @@ class Rskip546DslTest {
 
         assertNotNull(tx);
         assertEquals(expectedType, tx.getType());
-        assertFalse(tx.isRskNamespaceTransaction());
+        assertFalse(tx.getTypePrefix().isRskNamespace());
     }
 
     @ParameterizedTest
@@ -230,25 +232,25 @@ class Rskip546DslTest {
     }
 
     // =========================================================================
-    // Effective gas price: min(maxPriorityFeePerGas, maxFeePerGas)
+    // Gas price reported with no block at hand: the maxFeePerGas ceiling
     // =========================================================================
 
-    static Stream<Arguments> type2EffectiveGasPriceCases() {
+    static Stream<Arguments> type2GasPriceCases() {
         return Stream.of(
-                Arguments.of("txType2PriorityLower", Coin.valueOf(500_000_000L),
-                        "min(maxPriority, maxFee) when priority < maxFee"),
+                Arguments.of("txType2PriorityLower", Coin.valueOf(2_000_000_000L),
+                        "the maxFeePerGas ceiling when priority < maxFee"),
                 Arguments.of("txType2EqualFees", Coin.valueOf(1_000_000_000L),
                         "both fee fields equal")
         );
     }
 
     @ParameterizedTest(name = "[{0}] {2}")
-    @MethodSource("type2EffectiveGasPriceCases")
-    void type2_effectiveGasPrice(String txName, Coin expected, String ignoredCaseLabel) {
+    @MethodSource("type2GasPriceCases")
+    void type2_gasPriceReportsTheCeiling(String txName, Coin expected, String ignoredCaseLabel) {
         Transaction tx = world.getTransactionByName(txName);
 
         assertEquals(expected, tx.getGasPrice(),
-                "Effective gas price must be min(maxPriority, maxFee)");
+                "Without a block, getGasPrice must report the maxFeePerGas ceiling");
     }
 
     @Test
@@ -268,18 +270,17 @@ class Rskip546DslTest {
     }
 
     @Test
-    void type2ReceiptDTO_effectiveGasPriceMatchesTxGasPrice() {
-        Transaction tx = world.getTransactionByName("txType2Receipt");
-        TransactionReceipt receipt = world.getTransactionReceiptByName("txType2Receipt");
-        Block block = world.getBlockByName("b05");
+    void type2ReceiptDTO_effectiveGasPriceIsTheBlocksMinimumGasPricePlusTheTip() {
+        // maxPriorityFeePerGas 500000000 and maxFeePerGas 2000000000
+        TransactionReceipt receipt = world.getTransactionReceiptByName("txType2PriorityLower");
+        Block block = spy(world.getBlockByName("b02"));
+        doReturn(Coin.valueOf(1_000_000_000L)).when(block).getMinimumGasPrice();
         TransactionInfo txInfo = new TransactionInfo(receipt, block.getHash().getBytes(), 0);
 
         TransactionReceiptDTO dto = new TransactionReceiptDTO(block, txInfo, world.getBlockTxSignatureCache());
 
-        // effectiveGasPrice in the DTO must match min(maxPriority, maxFee) from the tx
-        assertNotNull(dto.getEffectiveGasPrice());
-        String expectedHex = "0x" + tx.getGasPrice().asBigInteger().toString(16);
-        assertEquals(expectedHex, dto.getEffectiveGasPrice());
+        // 1500000000, neither the tip alone nor the maxFeePerGas ceiling
+        assertEquals("0x59682f00", dto.getEffectiveGasPrice());
     }
 
     // =========================================================================
@@ -435,7 +436,7 @@ class Rskip546DslTest {
         assertEquals(1, decoded.getTransactionsList().size());
         Transaction decodedTx = decoded.getTransactionsList().get(0);
         assertEquals(expectedTxType, decodedTx.getType());
-        assertFalse(decodedTx.isRskNamespaceTransaction());
+        assertFalse(decodedTx.getTypePrefix().isRskNamespace());
     }
 
     @ParameterizedTest

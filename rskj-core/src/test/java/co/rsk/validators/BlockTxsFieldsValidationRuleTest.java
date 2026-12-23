@@ -230,6 +230,36 @@ class BlockTxsFieldsValidationRuleTest {
         assertFalse(rule.isValid(block(tx), parent));
     }
 
+    @Test
+    void legacyTransactionWithGasLimitEncodedEmpty_isRejectedAsByLegacyValidation() {
+        // legacy validation never accepted a gasLimit encoded as the empty string (0x80); zero spelled 0x00 is valid
+        Transaction empty = decodedLegacyTransaction(new byte[0]);
+        Transaction zeroByte = decodedLegacyTransaction(new byte[]{0});
+
+        assertArrayEquals(new byte[0], empty.getGasLimit());
+        assertFalse(rule.isValid(block(empty), parent));
+        assertTrue(rule.isValid(block(zeroByte), parent));
+    }
+
+    private Transaction decodedLegacyTransaction(byte[] gasLimit) {
+        Transaction tx = new Transaction(
+                new byte[0],
+                Coin.valueOf(1L),
+                gasLimit,
+                TestUtils.generateAddress("receiver"),
+                Coin.ZERO,
+                null,
+                CHAIN_ID,
+                false,
+                TransactionTypePrefix.legacy(),
+                null,
+                null,
+                null,
+                null);
+        tx.sign(TestUtils.generateECKey("sender").getPrivKeyBytes());
+        return new ImmutableTransaction(tx.getEncoded());
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {
             ZeroSignatureComponentTransactions.ZERO_R_HEX,

@@ -18,6 +18,7 @@
 package co.rsk.rpc.modules.eth.subscribe;
 
 import co.rsk.rpc.JsonRpcSerializer;
+import org.ethereum.config.blockchain.upgrades.ActivationConfig;
 import io.netty.channel.Channel;
 import io.netty.handler.codec.http.websocketx.TextWebSocketFrame;
 import org.ethereum.core.Block;
@@ -27,6 +28,7 @@ import org.ethereum.listener.EthereumListenerAdapter;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import javax.annotation.Nullable;
 import java.io.IOException;
 import java.util.List;
 import java.util.Map;
@@ -36,11 +38,14 @@ public class BlockHeaderNotificationEmitter {
     private static final Logger logger = LoggerFactory.getLogger(BlockHeaderNotificationEmitter.class);
 
     private final JsonRpcSerializer jsonRpcSerializer;
+    private final ActivationConfig activationConfig;
 
     private final Map<SubscriptionId, Channel> subscriptions = new ConcurrentHashMap<>();
 
-    public BlockHeaderNotificationEmitter(Ethereum ethereum, JsonRpcSerializer jsonRpcSerializer) {
+    public BlockHeaderNotificationEmitter(Ethereum ethereum, JsonRpcSerializer jsonRpcSerializer,
+                                          @Nullable ActivationConfig activationConfig) {
         this.jsonRpcSerializer = jsonRpcSerializer;
+        this.activationConfig = activationConfig;
         ethereum.addListener(new EthereumListenerAdapter() {
             @Override
             public void onBlock(Block block, List<TransactionReceipt> receipts) {
@@ -66,7 +71,7 @@ public class BlockHeaderNotificationEmitter {
             return;
         }
 
-        BlockHeaderNotification header = new BlockHeaderNotification(block);
+        BlockHeaderNotification header = new BlockHeaderNotification(block, activationConfig);
 
         subscriptions.forEach((SubscriptionId id, Channel channel) -> {
             EthSubscriptionNotification<BlockHeaderNotification> request = new EthSubscriptionNotification<>(

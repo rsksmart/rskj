@@ -27,7 +27,7 @@
       "gasPrice": {
         "title": "transactionGasPrice",
         "type": "string",
-        "description": "The gas price willing to be paid by the sender in Wei"
+        "description": "The gas price in Wei. For Type 2 and Type 4: when the transaction is inside a block (a mined block or the `pending` block), `min(maxFeePerGas, minimumGasPrice of the block + maxPriorityFeePerGas)`; when it is not inside a block, `maxFeePerGas`. For any other type, the gas price set by the sender."
       },
       "hash": {
         "$ref": "#/components/schemas/TransactionHash"

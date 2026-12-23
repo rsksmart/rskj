@@ -17,17 +17,17 @@
  */
 package org.ethereum.core.transaction.parser;
 
+import co.rsk.core.types.bytes.Bytes;
 import co.rsk.core.types.bytes.BytesSlice;
-import org.ethereum.config.Constants;
-import org.ethereum.config.blockchain.upgrades.ActivationConfig;
 import org.ethereum.core.TransactionTypePrefix;
 import org.ethereum.core.transaction.TransactionType;
+import org.ethereum.core.transaction.parser.util.CommonParsingUtils;
 import org.ethereum.rpc.CallArguments;
 import org.ethereum.util.RLP;
 import org.ethereum.util.RLPList;
 
-import java.util.function.Supplier;
 import java.util.Objects;
+import java.util.function.Supplier;
 
 public final class RawTransactionEnvelopeParser {
 
@@ -44,24 +44,24 @@ public final class RawTransactionEnvelopeParser {
         }
 
         TransactionTypePrefix typePrefix = TransactionTypePrefix.fromRawData(rawData);
+        rejectUnsupportedNamespace(typePrefix);
         BytesSlice payload = TransactionTypePrefix.stripPrefix(rawData, typePrefix);
         RLPList txFields = RLP.decodeList(payload);
+        ParsedRawTransaction parsed = resolveParser(typePrefix).parse(typePrefix, txFields);
+        requireCanonicalEnvelopeRlp(typePrefix, payload, txFields);
 
-        return resolveParser(typePrefix).parse(typePrefix, txFields);
+        return parsed;
     }
 
-    /**
-     * Parses raw transaction bytes and validates fork activation rules for the transaction type.
-     */
-    public static ParsedRawTransaction parse(
-            byte[] rawData,
-            long bestBlock,
-            ActivationConfig activationConfig,
-            Constants constants
-    ) {
-        ParsedRawTransaction parsed = parse(rawData);
-        validateActivation(parsed, bestBlock, activationConfig, constants);
-        return parsed;
+    public static ParsedType0Transaction parseLegacy(byte[] rawData) {
+        if (rawData == null || rawData.length == 0) {
+            throw new IllegalArgumentException("Transaction raw data cannot be null or empty");
+        }
+        if (TransactionType.isReservedByte(rawData[0])) {
+            throw new IllegalArgumentException("Transaction type 0xff is reserved per EIP-2718 and cannot be used");
+        }
+
+        return type0Parser.parse(TransactionTypePrefix.legacy(), RLP.decodeList(rawData));
     }
 
     public static ParsedRawTransaction parse(CallArguments argsParam, Supplier<String> nonceSupplier, byte defaultChainId) {
@@ -74,47 +74,8 @@ public final class RawTransactionEnvelopeParser {
     public static ParsedRawTransaction parse(TransactionInput input, byte defaultChainId) {
         Objects.requireNonNull(input, "input");
         TransactionTypePrefix typePrefix = input.typePrefix();
+        rejectUnsupportedNamespace(typePrefix);
         return resolveParser(typePrefix).parse(typePrefix, input, defaultChainId);
-    }
-
-    /**
-     * Parses JSON-RPC call arguments and validates fork activation rules for the transaction type.
-     */
-    public static ParsedRawTransaction parse(
-            CallArguments argsParam,
-            Supplier<String> nonceSupplier,
-            byte defaultChainId,
-            long bestBlock,
-            ActivationConfig activationConfig,
-            Constants constants
-    ) {
-        ParsedRawTransaction parsed = parse(argsParam, nonceSupplier, defaultChainId);
-        validateActivation(parsed, bestBlock, activationConfig, constants);
-        return parsed;
-    }
-
-    /**
-     * Parses structured transaction input and validates fork activation rules for the transaction type.
-     */
-    public static ParsedRawTransaction parse(
-            TransactionInput input,
-            byte defaultChainId,
-            long bestBlock,
-            ActivationConfig activationConfig,
-            Constants constants
-    ) {
-        ParsedRawTransaction parsed = parse(input, defaultChainId);
-        validateActivation(parsed, bestBlock, activationConfig, constants);
-        return parsed;
-    }
-
-    private static void validateActivation(
-            ParsedRawTransaction parsed,
-            long bestBlock,
-            ActivationConfig activationConfig,
-            Constants constants
-    ) {
-        resolveParser(parsed.typePrefix()).validate(bestBlock, activationConfig, constants);
     }
 
     private static RawTransactionTypeParser<? extends ParsedRawTransaction> resolveParser(TransactionTypePrefix typePrefix) {
@@ -122,9 +83,29 @@ public final class RawTransactionEnvelopeParser {
         return switch (type) {
             case LEGACY -> type0Parser;
             case TYPE_1 -> type1Parser;
-            case TYPE_2 -> typePrefix.isRskNamespace() ? type0Parser : type2Parser;
+            case TYPE_2 -> type2Parser;
             case TYPE_3 -> throw new IllegalArgumentException("Unsupported transaction type: " + typePrefix);
             case TYPE_4 -> type4Parser;
         };
+    }
+
+    /**
+     * Requires the typed payload to re-encode to itself, proving every RLP frame is minimal.
+     * Scalar minimality is checked per field; this runs after the type parser has checked the shape.
+     */
+    private static void requireCanonicalEnvelopeRlp(TransactionTypePrefix typePrefix, BytesSlice payload, RLPList txFields) {
+        if (typePrefix.type() == TransactionType.LEGACY) {
+            return;
+        }
+        if (!BytesSlice.equals(payload, Bytes.of(CommonParsingUtils.reencodeCanonical(txFields)))) {
+            throw new IllegalArgumentException(
+                    "Typed transaction envelope is not canonically encoded");
+        }
+    }
+
+    private static void rejectUnsupportedNamespace(TransactionTypePrefix typePrefix) {
+        if (typePrefix.isRskNamespace()) {
+            throw new IllegalArgumentException(TransactionTypePrefix.RSK_NAMESPACE_UNSUPPORTED_MESSAGE);
+        }
     }
 }

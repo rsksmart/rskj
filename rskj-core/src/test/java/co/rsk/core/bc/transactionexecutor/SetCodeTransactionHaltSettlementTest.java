@@ -84,10 +84,8 @@ class SetCodeTransactionHaltSettlementTest {
         track = createRepository().startTracking();
         track.createAccount(sender);
         track.addBalance(sender, Coin.valueOf(INITIAL_BALANCE));
-        track.createAccount(authority);
-        track.saveCode(authority, DelegationCodeResolver.createDelegatedCode(PREVIOUS_DELEGATE));
-        track.createAccount(HALTING_CONTRACT);
-        track.saveCode(HALTING_CONTRACT, Hex.decode("fe"));
+        Rskip545TestSupport.saveDelegation(track, authority, DelegationCodeResolver.createDelegatedCode(PREVIOUS_DELEGATE));
+        Rskip545TestSupport.saveContract(track, HALTING_CONTRACT, Hex.decode("fe"));
         track.commit();
     }
 

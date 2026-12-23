@@ -1327,7 +1327,8 @@ public class RskContext implements NodeContext, NodeBootstrapper {
                     new BlockParentGasLimitRule(commonConstants.getGasLimitBoundDivisor()),
                     new PrevMinGasPriceRule(),
                     new BlockTxsFieldsValidationRule(getBlockTxSignatureCache(), chainId),
-                    new BlockTxsValidationRule(getRepositoryLocator(), getBlockTxSignatureCache())
+                    new BlockTxsValidationRule(getRepositoryLocator(), getBlockTxSignatureCache(),
+                            getRskSystemProperties().getActivationConfig())
             );
         }
 
@@ -2299,7 +2300,8 @@ public class RskContext implements NodeContext, NodeBootstrapper {
             Ethereum rsk = getRsk();
             SyncProcessor syncProcessor = getSyncProcessor();
             EthSubscriptionNotificationEmitter emitter = new EthSubscriptionNotificationEmitter(
-                    new BlockHeaderNotificationEmitter(rsk, jsonRpcSerializer),
+                    new BlockHeaderNotificationEmitter(rsk, jsonRpcSerializer,
+                            rskSystemProperties.getActivationConfig()),
                     new LogsNotificationEmitter(
                             rsk,
                             jsonRpcSerializer,

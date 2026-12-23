@@ -1,6 +1,7 @@
 package co.rsk.core;
 
 import co.rsk.crypto.Keccak256;
+import co.rsk.remasc.RemascTransaction;
 import org.ethereum.core.*;
 import org.ethereum.vm.DataWord;
 import org.ethereum.vm.PrecompiledContracts;
@@ -92,7 +93,7 @@ public class TransactionListExecutor implements Callable<Boolean> {
         for (Transaction tx : transactions) {
 
             int numberOfTransactions = block.getTransactionsList().size();
-            boolean isRemascTransaction = tx.isRemascTransaction(this.i, numberOfTransactions);
+            boolean isRemascTransaction = tx instanceof RemascTransaction;
 
             addFeesToRemascIfEnabled(isRemascTransaction);
 

@@ -1146,7 +1146,7 @@ Response on Ethereum:
 
 See [eth_call](#eth_call) parameters, except that all properties are optional. The block parameter is optional too. When it is omitted, the estimate runs against the best block.
 
-The estimate ignores the `gas` property. It always runs with the node's `rpc.gasEstimationCap` setting as its gas limit, `6800000` by default. A transaction that needs more gas than the cap fails the estimate.
+The estimate always runs with the node's `rpc.gasEstimationCap` setting as its gas limit, `6800000` by default. The `gas` property does not set the gas limit, but it is still checked: a negative value, or `0x` with no digits, is rejected with error `-32602`. A transaction that needs more gas than the cap fails the estimate.
 
 The estimate simulates the transaction as it runs once mined, not as a local call. A direct call to a native contract method that accepts only local calls therefore fails the estimate with error `-32015`. When a contract makes that call, the call returns 0 to the contract, and the estimate fails only if the contract then reverts.
 

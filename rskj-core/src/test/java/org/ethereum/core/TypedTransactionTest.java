@@ -37,6 +37,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.ethereum.core.Rskip546TestSupport.signatureWord;
 
 /**
  * Tests for RSKIP543 Typed Transaction encoding and decoding.
@@ -276,7 +277,7 @@ class TypedTransactionTest {
     }
 
     @Test
-    void type2Standard_effectiveGasPrice_isMinOfMaxPriorityAndMaxFee() {
+    void type2Standard_gasPriceReportsTheMaxFeePerGasCeiling() {
         Transaction tx = Rskip546TestSupport.unsignedType2(
                 (byte) 33,
                 TEST_ADDRESS,
@@ -286,13 +287,31 @@ class TypedTransactionTest {
                 EMPTY_DATA,
                 Rskip546TestSupport.EMPTY_ACCESS_LIST);
 
-        assertEquals(Coin.valueOf(10), tx.getGasPrice());
+        assertEquals(Coin.valueOf(100), tx.getGasPrice());
         assertEquals(Coin.valueOf(10), tx.getMaxPriorityFeePerGas());
         assertEquals(Coin.valueOf(100), tx.getMaxFeePerGas());
     }
 
     @Test
-    void type1FromRpcArgs_withoutAccessList_encodeDecodePreservesBytes() {
+    void fromRpcArgs_emptyFeeCapStrings_areAbsent_onSendAndCall() {
+        org.ethereum.rpc.CallArguments args = new org.ethereum.rpc.CallArguments();
+        args.setTo("0x7986b3df570230288501eea3d890bd66948c9b79");
+        args.setGas("0x5208");
+        args.setGasPrice("0x1");
+        args.setMaxFeePerGas("");
+        args.setMaxPriorityFeePerGas("");
+        args.setValue("0x0");
+
+        Transaction tx = Transaction.fromCallArguments(args, () -> "0", (byte) 33);
+
+        assertEquals(TransactionType.LEGACY, tx.getType());
+        assertEquals(Coin.valueOf(1), tx.getGasPrice());
+        assertEquals(TransactionType.LEGACY,
+                new org.ethereum.rpc.converters.CallArgumentsToByteArray(args).resolveType());
+    }
+
+    @Test
+    void type1FromRpcArgs_emptyAccessList_encodeDecodePreservesBytes() {
         org.ethereum.rpc.CallArguments args = new org.ethereum.rpc.CallArguments();
         args.setFrom("0xcd2a3d9f938e13cd947ec05abc7fe734df8dd826");
         args.setTo("0x7986b3df570230288501eea3d890bd66948c9b79");
@@ -302,7 +321,7 @@ class TypedTransactionTest {
         args.setNonce("0x1");
         args.setChainId("0x21");
         args.setType("0x1");
-
+        args.setAccessList(java.util.List.of());
 
         Transaction tx = Transaction.fromCallArguments(args, () -> "0", (byte) 33);
         tx.sign(TEST_KEY.getPrivKeyBytes());
@@ -312,7 +331,7 @@ class TypedTransactionTest {
 
         assertEquals(TransactionType.TYPE_1, decoded.getType());
         assertArrayEquals(encoded, decoded.getEncoded(),
-            "Type 1 RPC envelope without access list must stay identical through encode/decode");
+            "Type 1 RPC envelope with an empty access list must stay identical through encode/decode");
     }
 
     @Test
@@ -350,6 +369,7 @@ class TypedTransactionTest {
         args.setValue("0x0");
         args.setChainId("0x21");
         args.setType("0x1");
+        args.setAccessList(java.util.List.of());
         // Intentionally omit nonce; the supplier must produce it.
         BigInteger nonce = BigInteger.valueOf(nonceValue);
 
@@ -450,6 +470,22 @@ class TypedTransactionTest {
                 EMPTY_DATA,
                 Rskip546TestSupport.EMPTY_ACCESS_LIST),
                 "Parsing Type 2 tx with maxPriorityFeePerGas > maxFeePerGas must throw per EIP-1559");
+    }
+
+    @Test
+    void type2_decodeAcceptsCanonicalRlpZeroFees() {
+        byte[][] fields = defaultType2ShapeFields();
+        fields[2] = RLP.encodeElement(null);
+        fields[3] = RLP.encodeElement(null);
+        byte[] raw = ByteUtil.merge(
+                new byte[] { TransactionType.TYPE_2.getByteCode() },
+                RLP.encodeList(fields)
+        );
+
+        Transaction tx = new ImmutableTransaction(raw);
+
+        assertEquals(Coin.ZERO, tx.getMaxPriorityFeePerGas());
+        assertEquals(Coin.ZERO, tx.getMaxFeePerGas());
     }
 
     // ========================================================================
@@ -582,8 +618,8 @@ class TypedTransactionTest {
                 RLP.encodeElement(ByteUtil.EMPTY_BYTE_ARRAY),
                 Rskip546TestSupport.EMPTY_ACCESS_LIST,
                 RLP.encodeByte((byte) 0),
-                RLP.encodeElement(new byte[32]),
-                RLP.encodeElement(new byte[32])
+                RLP.encodeElement(signatureWord()),
+                RLP.encodeElement(signatureWord())
         };
     }
 

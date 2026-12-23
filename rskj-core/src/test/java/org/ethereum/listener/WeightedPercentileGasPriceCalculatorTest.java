@@ -22,6 +22,7 @@ import co.rsk.core.Coin;
 import org.ethereum.core.Block;
 import org.ethereum.core.Transaction;
 import org.ethereum.core.TransactionReceipt;
+import org.ethereum.core.transaction.TransactionType;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -58,7 +59,7 @@ class WeightedPercentileGasPriceCalculatorTest {
 
         TransactionReceipt mockReceipt = Mockito.mock(TransactionReceipt.class);
         Transaction mockTransaction = Mockito.mock(Transaction.class);
-        when(mockTransaction.getGasPrice()).thenReturn(new Coin(BigInteger.valueOf(100)));
+        when(mockTransaction.effectiveGasPrice(any())).thenReturn(new Coin(BigInteger.valueOf(100)));
         when(mockReceipt.getTransaction()).thenReturn(mockTransaction);
         when(mockReceipt.getGasUsed()).thenReturn(BigInteger.ZERO.toByteArray());
 
@@ -75,7 +76,7 @@ class WeightedPercentileGasPriceCalculatorTest {
 
         TransactionReceipt mockReceipt = Mockito.mock(TransactionReceipt.class);
         Transaction mockTransaction = Mockito.mock(Transaction.class);
-        when(mockTransaction.getGasPrice()).thenReturn(new Coin(BigInteger.valueOf(100)));
+        when(mockTransaction.effectiveGasPrice(any())).thenReturn(new Coin(BigInteger.valueOf(100)));
         when(mockReceipt.getTransaction()).thenReturn(mockTransaction);
         when(mockReceipt.getGasUsed()).thenReturn(BigInteger.valueOf(500).toByteArray());
 
@@ -87,25 +88,50 @@ class WeightedPercentileGasPriceCalculatorTest {
     }
 
     @Test
+    void aDynamicFeeTxIsTrackedAtThePriceItPays() {
+        Transaction tx = Transaction.builder()
+                .type(TransactionType.TYPE_2)
+                .chainId((byte) 33)
+                .nonce(BigInteger.ZERO)
+                .gasLimit(BigInteger.valueOf(21000))
+                .receiveAddress("0000000000000000000000000000000000000001")
+                .value(Coin.ZERO)
+                .data(new byte[0])
+                .maxPriorityFeePerGas(Coin.valueOf(5))
+                .maxFeePerGas(Coin.valueOf(30))
+                .build();
+        Block block = Mockito.mock(Block.class);
+        when(block.getMinimumGasPrice()).thenReturn(Coin.valueOf(10));
+        TransactionReceipt receipt = Mockito.mock(TransactionReceipt.class);
+        when(receipt.getTransaction()).thenReturn(tx);
+        when(receipt.getGasUsed()).thenReturn(BigInteger.valueOf(21000).toByteArray());
+
+        weightedPercentileGasPriceCalculator.onBlock(block, Collections.singletonList(receipt));
+
+        // the minimum gas price of 10 plus the tip of 5, under the maxFeePerGas of 30
+        assertEquals(Optional.of(Coin.valueOf(15)), weightedPercentileGasPriceCalculator.getGasPrice());
+    }
+
+    @Test
     void testCalculateGasPriceWithMultipleTransactionsSameGasUsage() {
         // Test when multiple transactions are added
         Block mockBlock = Mockito.mock(Block.class);
 
         TransactionReceipt mockReceipt1 = Mockito.mock(TransactionReceipt.class);
         Transaction mockTransaction1 = Mockito.mock(Transaction.class);
-        when(mockTransaction1.getGasPrice()).thenReturn(new Coin(BigInteger.valueOf(100)));
+        when(mockTransaction1.effectiveGasPrice(any())).thenReturn(new Coin(BigInteger.valueOf(100)));
         when(mockReceipt1.getTransaction()).thenReturn(mockTransaction1);
         when(mockReceipt1.getGasUsed()).thenReturn(BigInteger.valueOf(100).toByteArray());
 
         TransactionReceipt mockReceipt2 = Mockito.mock(TransactionReceipt.class);
         Transaction mockTransaction2 = Mockito.mock(Transaction.class);
-        when(mockTransaction2.getGasPrice()).thenReturn(new Coin(BigInteger.valueOf(300)));
+        when(mockTransaction2.effectiveGasPrice(any())).thenReturn(new Coin(BigInteger.valueOf(300)));
         when(mockReceipt2.getTransaction()).thenReturn(mockTransaction2);
         when(mockReceipt2.getGasUsed()).thenReturn(BigInteger.valueOf(300).toByteArray());
 
         TransactionReceipt mockReceipt3 = Mockito.mock(TransactionReceipt.class);
         Transaction mockTransaction3 = Mockito.mock(Transaction.class);
-        when(mockTransaction3.getGasPrice()).thenReturn(new Coin(BigInteger.valueOf(200)));
+        when(mockTransaction3.effectiveGasPrice(any())).thenReturn(new Coin(BigInteger.valueOf(200)));
         when(mockReceipt3.getTransaction()).thenReturn(mockTransaction3);
         when(mockReceipt3.getGasUsed()).thenReturn(BigInteger.valueOf(200).toByteArray());
         weightedPercentileGasPriceCalculator.onBlock(mockBlock, Arrays.asList(mockReceipt1, mockReceipt2, mockReceipt3));
@@ -168,7 +194,7 @@ class WeightedPercentileGasPriceCalculatorTest {
         //New transactions are added to reach the window limit and re-calculate gas
         TransactionReceipt mockReceipt = Mockito.mock(TransactionReceipt.class);
         Transaction mockTransaction = Mockito.mock(Transaction.class);
-        when(mockTransaction.getGasPrice()).thenReturn(new Coin(BigInteger.valueOf(850)));
+        when(mockTransaction.effectiveGasPrice(any())).thenReturn(new Coin(BigInteger.valueOf(850)));
         when(mockReceipt.getTransaction()).thenReturn(mockTransaction);
         when(mockReceipt.getGasUsed()).thenReturn(BigInteger.valueOf(1).toByteArray());
         gpc.onBlock(mockBlock, Collections.singletonList(mockReceipt));
@@ -193,7 +219,7 @@ class WeightedPercentileGasPriceCalculatorTest {
         for (int i = 0; i < numOfReceipts; i++) {
             TransactionReceipt mockReceipt = Mockito.mock(TransactionReceipt.class);
             Transaction mockTransaction = Mockito.mock(Transaction.class);
-            when(mockTransaction.getGasPrice()).thenReturn(new Coin(BigInteger.valueOf(1 + i)));
+            when(mockTransaction.effectiveGasPrice(any())).thenReturn(new Coin(BigInteger.valueOf(1 + i)));
             when(mockReceipt.getTransaction()).thenReturn(mockTransaction);
             when(mockReceipt.getGasUsed()).thenReturn(BigInteger.valueOf(gasUsed).toByteArray());
             receipts.add(mockReceipt);

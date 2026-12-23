@@ -66,7 +66,7 @@ public class ProgramInvokeFactoryImpl implements ProgramInvokeFactory {
         Coin balance = repository.getBalance(addr);
 
         // GASPRICE op
-        Coin txGasPrice = tx.getGasPrice();
+        Coin txGasPrice = tx.effectiveGasPrice(block.getMinimumGasPrice());
 
         // GAS op
         byte[] gas = tx.getGasLimit();

@@ -22,6 +22,7 @@ import co.rsk.config.TestSystemProperties;
 import co.rsk.core.Coin;
 import co.rsk.core.RskAddress;
 import co.rsk.core.TransactionExecutorFactory;
+import co.rsk.core.bc.transactionexecutor.helper.Type4TransactionExecutorHelperTest;
 import co.rsk.peg.BridgeSupportFactory;
 import co.rsk.peg.BtcBlockStoreWithCache;
 import co.rsk.peg.RepositoryBtcBlockStoreWithCache;
@@ -33,16 +34,19 @@ import org.ethereum.core.Account;
 import org.ethereum.core.Block;
 import org.ethereum.core.BlockFactory;
 import org.ethereum.core.BlockTxSignatureCache;
+import org.ethereum.core.DelegationCodeResolver;
 import org.ethereum.core.ReceivedTxSignatureCache;
 import org.ethereum.core.Repository;
 import org.ethereum.core.Transaction;
 import org.ethereum.core.TransactionExecutor;
 import org.ethereum.core.TransactionReceipt;
+import org.ethereum.core.transaction.SetCodeAuthorization;
 import org.ethereum.db.BlockStoreDummy;
 import org.ethereum.vm.PrecompiledContracts;
 import org.ethereum.vm.program.Program;
 import org.ethereum.vm.program.invoke.ProgramInvokeFactoryImpl;
 import org.junit.jupiter.api.Assertions;
+import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
@@ -106,7 +110,7 @@ class PrecompiledContractExceptionActivationTest {
     }
 
     /**
-     * A transaction sends 0xdeadbeef to the Bridge with gas
+     * A transaction without an authorization list sends 0xdeadbeef to the Bridge with gas
      * limit 40_000. It covers the intrinsic cost of 21_000 + 4 * 16 = 21_064, but not 21_064 + 23_000 = 44_064,
      * so the Bridge does not execute. Before and after activation: status 0, gasUsed = fee = 40_000, no state
      * change and no log.
@@ -331,6 +335,124 @@ class PrecompiledContractExceptionActivationTest {
         Assertions.assertFalse(receipt.isSuccessful());
         Assertions.assertEquals(BigInteger.valueOf(21_006L), new BigInteger(1, receipt.getGasUsed()));
         Assertions.assertEquals(Coin.valueOf(21_006L), executor.getPaidFees());
+    }
+
+    /**
+     * With RSKIP545 active, the set-code transaction carries one valid authorization whose
+     * authority already holds a delegation, so it earns PER_EMPTY_ACCOUNT_COST - PER_AUTH_BASE_COST =
+     * 25_000 - 15_500 = 9_500. It sends 0xdeadbeef to the Bridge, which fails.
+     * Intrinsic cost = 21_000 + 4 * 16 + 25_000 = 46_064; the Bridge declares 23_000.
+     * Before activation: status 1, fee 100_000 (the full gas limit); the receipt reports
+     * 46_064 + 23_000 - 9_500 = 59_564.
+     * After activation: status 0; the gas limit is consumed and the refund (under the 100_000 / 2 cap) applies,
+     * so gasUsed = fee = 100_000 - 9_500 = 90_500.
+     * The delegation is written in both cases.
+     */
+    @Nested
+    class AuthorizationOnFailingDirectCall extends Type4TransactionExecutorHelperTest {
+
+        // RSKIP-692 test case 9
+        @ParameterizedTest(name = "rskip692Active={0}")
+        @ValueSource(booleans = {true, false})
+        void authorizationRefundOnFailingDirectCallBehavesPerActivation(boolean rskip692Active) {
+            TestSystemProperties realConfig = configWith(GenesisActivations.withRule(
+                    GenesisActivations.withRule(new TestSystemProperties().getActivationConfig(), ConsensusRule.RSKIP545, true),
+                    ConsensusRule.RSKIP692,
+                    rskip692Active));
+            TransactionExecutorFactory transactionExecutorFactory = newTransactionExecutorFactory(realConfig);
+            byte chainId = realConfig.getNetworkConstants().getChainId();
+
+            Repository track = createRepository().startTracking();
+            track.createAccount(sender);
+            track.addBalance(sender, Coin.valueOf(1_000_000L));
+            track.createAccount(authorityAddress);
+            track.saveCode(authorityAddress, DelegationCodeResolver.createDelegatedCode(createRandomAddress()));
+            track.initializeStorage(authorityAddress);
+            track.setDelegationAuthority(authorityAddress);
+            track.commit();
+
+            SetCodeAuthorization authorization = createValidAuthorizationTuple(delegatedAddress, ZERO_NONCE, chainId, authorityKey);
+            Transaction tx = createSignedType4Transaction(
+                    senderKey, chainId, ZERO_NONCE, 100_000, 1, 1,
+                    PrecompiledContracts.BRIDGE_ADDR, 0, Hex.decode("deadbeef"), authorization
+            );
+
+            Block block = childOfGenesis(realConfig, track, tx);
+            TransactionExecutor executor = transactionExecutorFactory.newInstance(tx, 0, block.getCoinbase(), track, block, 0L);
+
+            Assertions.assertTrue(executor.executeTransaction());
+            Assertions.assertNotNull(executor.getResult().getException());
+            Assertions.assertArrayEquals(DelegationCodeResolver.createDelegatedCode(delegatedAddress), track.getCode(authorityAddress),
+                    "the authorization must be processed in both cases");
+
+            TransactionReceipt receipt = executor.getReceipt();
+            BigInteger reportedGasUsed = new BigInteger(1, receipt.getGasUsed());
+
+            if (rskip692Active) {
+                Assertions.assertFalse(receipt.isSuccessful());
+                Assertions.assertEquals(BigInteger.valueOf(90_500L), reportedGasUsed);
+                Assertions.assertEquals(Coin.valueOf(90_500L), executor.getPaidFees());
+                Assertions.assertEquals(Coin.valueOf(909_500L), track.getBalance(sender));
+            } else {
+                Assertions.assertTrue(receipt.isSuccessful(), "pre-activation, the legacy SUCCESS status must be preserved");
+                Assertions.assertEquals(BigInteger.valueOf(59_564L), reportedGasUsed);
+                Assertions.assertEquals(Coin.valueOf(100_000L), executor.getPaidFees());
+                Assertions.assertEquals(Coin.valueOf(900_000L), track.getBalance(sender));
+            }
+        }
+
+        /**
+         * With RSKIP545 active, the same set-code transaction as case 9 (authorization refund 9_500, data 0xdeadbeef
+         * to the Bridge), but with gas limit 60_000. The limit covers the intrinsic cost of
+         * 21_000 + 4 * 16 + 25_000 = 46_064, but not 46_064 + 23_000 = 69_064, so the Bridge does not execute.
+         * Before activation: status 0, gasUsed = fee = 60_000 (no refund).
+         * After activation: status 0; the gas limit is consumed and the refund (under the 60_000 / 2 = 30_000 cap)
+         * applies, so gasUsed = fee = 60_000 - 9_500 = 50_500.
+         * The delegation is written in both cases and no log is recorded.
+         */
+        // RSKIP-692 test case 10
+        @ParameterizedTest(name = "rskip692Active={0}")
+        @ValueSource(booleans = {true, false})
+        void authorizationRefundOnDirectCallWithInsufficientGasBehavesPerActivation(boolean rskip692Active) {
+            TestSystemProperties realConfig = configWith(GenesisActivations.withRule(
+                    GenesisActivations.withRule(new TestSystemProperties().getActivationConfig(), ConsensusRule.RSKIP545, true),
+                    ConsensusRule.RSKIP692,
+                    rskip692Active));
+            TransactionExecutorFactory transactionExecutorFactory = newTransactionExecutorFactory(realConfig);
+            byte chainId = realConfig.getNetworkConstants().getChainId();
+
+            Repository track = createRepository().startTracking();
+            track.createAccount(sender);
+            track.addBalance(sender, Coin.valueOf(1_000_000L));
+            track.createAccount(authorityAddress);
+            track.saveCode(authorityAddress, DelegationCodeResolver.createDelegatedCode(createRandomAddress()));
+            track.initializeStorage(authorityAddress);
+            track.setDelegationAuthority(authorityAddress);
+            track.commit();
+
+            SetCodeAuthorization authorization = createValidAuthorizationTuple(delegatedAddress, ZERO_NONCE, chainId, authorityKey);
+            Transaction tx = createSignedType4Transaction(
+                    senderKey, chainId, ZERO_NONCE, 60_000, 1, 1,
+                    PrecompiledContracts.BRIDGE_ADDR, 0, Hex.decode("deadbeef"), authorization
+            );
+
+            Block block = childOfGenesis(realConfig, track, tx);
+            TransactionExecutor executor = transactionExecutorFactory.newInstance(tx, 0, block.getCoinbase(), track, block, 0L);
+
+            Assertions.assertTrue(executor.executeTransaction());
+            Assertions.assertArrayEquals(DelegationCodeResolver.createDelegatedCode(delegatedAddress), track.getCode(authorityAddress),
+                    "the authorization must be processed in both cases");
+
+            TransactionReceipt receipt = executor.getReceipt();
+            long expectedGasUsed = rskip692Active ? 50_500L : 60_000L;
+
+            Assertions.assertFalse(receipt.isSuccessful());
+            Assertions.assertEquals(BigInteger.valueOf(expectedGasUsed), new BigInteger(1, receipt.getGasUsed()));
+            Assertions.assertEquals(Coin.valueOf(expectedGasUsed), executor.getPaidFees());
+            Assertions.assertEquals(Coin.valueOf(1_000_000L - expectedGasUsed), track.getBalance(sender));
+            Assertions.assertTrue(receipt.getLogInfoList().isEmpty());
+            Assertions.assertFalse(track.isExist(PrecompiledContracts.BRIDGE_ADDR));
+        }
     }
 
     private static TestSystemProperties configWith(ActivationConfig activationConfig) {

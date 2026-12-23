@@ -33,7 +33,6 @@ import org.ethereum.config.blockchain.upgrades.ConsensusRule;
 import org.ethereum.core.transaction.SetCodeAuthorization;
 import org.ethereum.db.BlockStore;
 import org.ethereum.db.ReceiptStore;
-import org.ethereum.util.ByteUtil;
 import org.ethereum.vm.*;
 import org.ethereum.vm.exception.VMException;
 import org.ethereum.vm.program.Program;
@@ -56,7 +55,6 @@ import static co.rsk.util.ListArrayUtil.isEmpty;
 import static org.ethereum.config.blockchain.upgrades.ConsensusRule.RSKIP144;
 import static org.ethereum.config.blockchain.upgrades.ConsensusRule.RSKIP174;
 import static org.ethereum.config.blockchain.upgrades.ConsensusRule.RSKIP351;
-import static org.ethereum.core.DelegationCodeResolver.isDelegatedCode;
 
 import static org.ethereum.util.BIUtil.*;
 import static org.ethereum.util.ByteUtil.EMPTY_BYTE_ARRAY;
@@ -102,6 +100,7 @@ public class TransactionExecutor {
 
     private long gasLeftover = 0;
     private long basicTxCost = 0;
+    private long delegationResolutionCost = 0;
     private List<LogInfo> logs = null;
     private final Set<DataWord> deletedAccounts;
     private final SignatureCache signatureCache;
@@ -171,34 +170,15 @@ public class TransactionExecutor {
         // is consensus-critical.
         basicTxCost = tx.transactionCost(constants, activations, signatureCache);
 
-        if (!localCall && !transactionTypeIsValid()) {
+        if (!transactionTypeIsValid()) {
             return false;
         }
 
-        if (!tx.isType4() && tx.isInitCodeSizeInvalidForTx(activations)) {
-
-            String errorMessage = String.format("Initcode size for contract is invalid, it exceed the max limit size: initcode size = %d | maxAllowed = %d |  tx = %s", getLength(tx.getData()), Constants.getMaxInitCodeSize(), tx.getHash());
-
-            if (localCall) {
-                logger.debug(errorMessage);
-            } else {
-                logger.warn(errorMessage);
-            }
-
-            execError(errorMessage);
-
-            return false;
+        if (localCall) {
+            return localCallGasIsValid();
         }
 
         long txGasLimit = GasCost.toGas(tx.getGasLimit());
-
-        if (localCall) {
-            // A local call skips the gas-limit, nonce, balance, address and signature checks below, but it must still
-            // cover its intrinsic cost: otherwise execution subtracts that cost from less gas and fails with an
-            // unexpected exception.
-            return coversIntrinsicCost(txGasLimit);
-        }
-
         long gasLimit = (activations.isActive(RSKIP351) && activations.isActive(RSKIP144)) ? sublistGasLimit : GasCost.toGas(executionBlock.getGasLimit());
 
         if (!gasIsValid(txGasLimit, gasLimit)) {
@@ -212,7 +192,6 @@ public class TransactionExecutor {
         Coin totalCost = tx.getValue();
 
         if (basicTxCost > 0 ) {
-            // add gas cost only for priced transactions
             Coin txGasCost = tx.getGasPrice().multiply(BigInteger.valueOf(txGasLimit));
             totalCost = totalCost.add(txGasCost);
         }
@@ -239,29 +218,51 @@ public class TransactionExecutor {
             execError("transaction type " + tx.getTypePrefix() + " is not supported before its activation");
             return false;
         }
-        if (!tx.isType4()) {
-            return true;
+        if(tx.isType4()){
+            if(tx.isContractCreation()){
+                logger.warn("Transaction type {} can not execute a contract, tx {}", tx.getTypePrefix(), tx.getHash());
+                execError("transaction type " + tx.getTypePrefix() + " can not execute a contract");
+                return false;
+            }
+            if (!hasSenderNoCodeOrActiveDelegation()) {
+                logger.warn("Transaction type {} sender has non-delegated code, tx {}", tx.getTypePrefix(), tx.getHash());
+                execError("transaction type " + tx.getTypePrefix() + " sender must be an EOA or an already-delegated account");
+                return false;
+            }
+
+        }else{
+            if (tx.isInitCodeSizeInvalidForTx(activations)) {
+                String errorMessage = String.format("Initcode size for contract is invalid, it exceed the max limit size: initcode size = %d | maxAllowed = %d |  tx = %s", getLength(tx.getData()), Constants.getMaxInitCodeSize(), tx.getHash());
+                if (localCall) {
+                    logger.debug(errorMessage);
+                } else {
+                    logger.warn(errorMessage);
+                }
+                execError(errorMessage);
+                return false;
+            }
         }
-        if (tx.isContractCreation()) {
-            logger.warn("Transaction type {} can not execute a contract, tx {}", tx.getTypePrefix(), tx.getHash());
-            execError("transaction type " + tx.getTypePrefix() + " can not execute a contract");
-            return false;
-        }
-        return isSenderCodeValid();
+        return true;
     }
 
-    private boolean isSenderCodeValid() {
-        RskAddress sender = tx.getSender(signatureCache);
-        byte[] code = track.getCode(sender);
-        return isEmpty(code) || isDelegatedCode(code);
-    }
-
-    private boolean coversIntrinsicCost(long txGasLimit) {
-        if (txGasLimit < basicTxCost) {
-            execError(String.format("Not enough gas for transaction execution: tx needs: %s tx sent: %s", basicTxCost, txGasLimit));
+    private boolean localCallGasIsValid() {
+        // eth_call / eth_estimateGas skip the block-level checks in init(), but the intrinsic-cost
+        // check must still run: otherwise GasCost.subtract() throws later and leaks as -32603.
+        // Read unsigned: GasCost.toGas throws for 8-byte limits of 2^63 or more, which eth_call can send
+        BigInteger localCallGasLimit = new BigInteger(1, tx.getGasLimit());
+        if (localCallGasLimit.compareTo(BigInteger.valueOf(basicTxCost)) < 0) {
+            execError(String.format("Not enough gas for transaction execution: tx needs: %s tx sent: %s", basicTxCost, localCallGasLimit));
             return false;
         }
         return true;
+    }
+
+    private boolean hasSenderNoCodeOrActiveDelegation() {
+        RskAddress sender = tx.getSender(signatureCache);
+        byte[] code = track.getCode(sender);
+        // RSKIP-545: accept a sender with no code (plain EOA or cleared delegation) or an active delegation.
+        // Not isEOA: it requires isExist, and eth_call runs from addresses that have no state at all.
+        return isEmpty(code) || track.isActiveDelegatedEOA(sender);
     }
 
     private boolean transactionAddressesAreValid() {
@@ -325,21 +326,26 @@ public class TransactionExecutor {
             return false;
         }
 
-        return coversIntrinsicCost(txGasLimit);
+        if (txGasLimit < basicTxCost) {
+            execError(String.format("Not enough gas for transaction execution: tx needs: %s tx sent: %s", basicTxCost, txGasLimit));
+            return false;
+        }
+
+        return true;
     }
 
     private void execute() {
         logger.trace("Execute transaction {} {}", toBI(tx.getNonce()), tx.getHash());
 
+        track.increaseNonce(tx.getSender(signatureCache));
+
         if (!localCall) {
-
-            track.increaseNonce(tx.getSender(signatureCache));
-
             long txGasLimit = GasCost.toGas(tx.getGasLimit());
-            Coin txGasCost = tx.getGasPrice().multiply(BigInteger.valueOf(txGasLimit));
+            Coin gasPrice = effectiveGasPrice();
+            Coin txGasCost = gasPrice.multiply(BigInteger.valueOf(txGasLimit));
             track.addBalance(tx.getSender(signatureCache), txGasCost.negate());
 
-            logger.trace("Paying: txGasCost: [{}], gasPrice: [{}], gasLimit: [{}]", txGasCost, tx.getGasPrice(), txGasLimit);
+            logger.trace("Paying: txGasCost: [{}], gasPrice: [{}], gasLimit: [{}]", txGasCost, gasPrice, txGasLimit);
         }
 
         if(tx.isType4()){
@@ -356,7 +362,7 @@ public class TransactionExecutor {
 
     private long processAuthorizationList(List<SetCodeAuthorization> authorizationList, Repository repository, Transaction tx) {
         SetCodeAuthorizationTransactionExecutor authorizationTransactionExecutor = new SetCodeAuthorizationTransactionExecutor();
-        BigInteger outerTransactionChainId = BigInteger.valueOf(tx.getChainId());
+        BigInteger outerTransactionChainId = BigInteger.valueOf(Byte.toUnsignedInt(tx.getChainId()));
         long totalRefund = 0;
 
         for (SetCodeAuthorization authorization : authorizationList) {
@@ -423,9 +429,7 @@ public class TransactionExecutor {
                     // A simulated call reports the failure through its result, as a failing precompiled contract does
                     result.setException(new Program.OutOfGasException("%s", executionError));
                 } else if (activations.isActive(ConsensusRule.RSKIP692)) {
-                    // An exceptional halt consumes the gas limit. Nothing ran, so no refund is pending and the
-                    // receipt and fee do not change. Spending the gas limit here makes any refund that survives
-                    // a halt apply to the gas limit, as RSKIP692 requires.
+                    // An exceptional halt consumes the gas limit, so the refunds that survive a halt apply to it
                     result.spendGas(txGasLimit);
                 }
                 profiler.stop(metric);
@@ -443,17 +447,17 @@ public class TransactionExecutor {
                 result.setHReturn(out);
                 if (!track.isExist(targetAddress)) {
                     track.createAccount(targetAddress);
-                    track.setupContract(targetAddress);
-                } else if (!track.isContract(targetAddress)) {
-                    track.setupContract(targetAddress);
+                    track.initializeStorage(targetAddress);
+                } else if (!track.hasInitializedStorage(targetAddress)) {
+                    track.initializeStorage(targetAddress);
                 }
             } catch (VMException | RuntimeException e) {
                 precompileExecutionFailed = true;
                 if (!localCall && activations.isActive(ConsensusRule.RSKIP692)) {
                     gasLeftover = 0;
                     gasUsed = txGasLimit;
-                    // Discard what the precompiled contract did before failing. The nonce increase and the fee
-                    // were applied on track, so they are not rolled back.
+                    // Discard what the precompiled contract did before failing. The nonce increase, the fee
+                    // and the authorization list were applied on track, so they are not rolled back.
                     // A precompiled contract cannot add internal transactions to the result, and its
                     // subtraces are only read on success, so there are none to reject.
                     result.clearFieldsOnException();
@@ -465,11 +469,27 @@ public class TransactionExecutor {
             result.spendGas(gasUsed);
             profiler.stop(metric);
         } else {
-            byte[] code = getExecutionCode(track, targetAddress);
-            // Code can be null
+
+            DelegationCodeResolver.ExecutionCode executionCode = DelegationCodeResolver.resolveExecutionCode(track, targetAddress, this::isPrecompile, this.activations);
+
+            delegationResolutionCost = executionCode.isDelegationFollowed() ? GasCost.DELEGATION_RESOLUTION_COST : 0;
+
+            long txGasLimit = GasCost.toGas(tx.getGasLimit());
+            long gasUsed = GasCost.add(basicTxCost, delegationResolutionCost);
+
+            if (txGasLimit < gasUsed) {
+                execError(String.format("Not enough gas to resolve the delegated destination: tx needs: %s tx sent: %s", gasUsed, txGasLimit));
+                gasLeftover = 0;
+                result.spendGas(txGasLimit);
+                result.setException(new Program.OutOfGasException("%s", executionError));
+                return;
+            }
+
+            byte[] code = executionCode.getCode();
+            // Code is never null; empty array means no executable code
             if (isEmpty(code)) {
-                gasLeftover = GasCost.subtract(GasCost.toGas(tx.getGasLimit()), basicTxCost);
-                result.spendGas(basicTxCost);
+                gasLeftover = GasCost.subtract(txGasLimit, gasUsed);
+                result.spendGas(gasUsed);
             } else {
                 createProgram(code, cacheTrack);
             }
@@ -488,9 +508,9 @@ public class TransactionExecutor {
         if (isEmpty(tx.getData())) {
             gasLeftover = GasCost.subtract(GasCost.toGas(tx.getGasLimit()), basicTxCost);
             // If there is no data, then the account is created, but without code nor
-            // storage. It doesn't even call setupContract() to setup a storage root
+            // storage. It doesn't even call initializeStorage() to setup a storage root
         } else {
-            cacheTrack.setupContract(newContractAddress);
+            cacheTrack.initializeStorage(newContractAddress);
             ProgramInvoke programInvoke = programInvokeFactory.createProgramInvoke(tx, txindex, executionBlock, cacheTrack, blockStore, signatureCache);
 
             this.vm = new VM(vmConfig, precompiledContracts);
@@ -541,8 +561,8 @@ public class TransactionExecutor {
         try {
 
             // Charge basic cost of the transaction
-            program.spendGas(tx.transactionCost(constants, activations, signatureCache), "TRANSACTION COST");
-
+            program.spendGas(basicTxCost, "TRANSACTION COST");
+            program.spendGas(delegationResolutionCost, "DELEGATION RESOLUTION");
             vm.play(program);
 
             // This line checks whether the invoked smart contract calls a Precompiled contract.
@@ -745,36 +765,42 @@ public class TransactionExecutor {
 
     /**
      * Before RSKIP692 a failing direct call to a precompiled contract is charged the full gas limit even though
-     * gasLeftover is not zero. Every other outcome is charged by gasLeftover. After an exceptional halt gasLeftover
-     * holds only the authorization refund, because the halt clears the future refund and the deleted accounts, so a
-     * transaction without an authorization list is still charged the full gas limit.
+     * gasLeftover is not zero. Every other outcome is charged by gasLeftover. After an EVM exceptional halt
+     * gasLeftover holds only the capped authorization refund, because the halt clears the future refund and the
+     * deleted accounts, so a transaction without an authorization list is still charged the full gas limit.
      */
     private boolean chargesFullGasLimit() {
         return precompileExecutionFailed && !activations.isActive(ConsensusRule.RSKIP692);
     }
 
+    // The price the transaction pays per unit of gas in the block being executed
+    private Coin effectiveGasPrice() {
+        return tx.effectiveGasPrice(executionBlock.getMinimumGasPrice());
+    }
+
     private Coin calculateFee() {
         if (chargesFullGasLimit()) {
-            return tx.getGasPrice().multiply(toBI(tx.getGasLimit()));
+            return effectiveGasPrice().multiply(toBI(tx.getGasLimit()));
         }
         BigInteger chargedGas = toBI(tx.getGasLimit()).subtract(BigInteger.valueOf(gasLeftover));
-        return tx.getGasPrice().multiply(chargedGas);
+        return effectiveGasPrice().multiply(chargedGas);
     }
 
     private Coin calculateRefund() {
         if (chargesFullGasLimit()) {
             return Coin.ZERO;
         }
-        return tx.getGasPrice().multiply(BigInteger.valueOf(gasLeftover));
+        return effectiveGasPrice().multiply(BigInteger.valueOf(gasLeftover));
     }
 
     private void refundGas() {
-        // Accumulate refunds for suicides
+        // Accumulate refunds for deleted accounts and authorizations before applying the refund cap
         result.addFutureRefund(GasCost.multiply(result.getDeleteAccounts().size(), GasCost.SUICIDE_REFUND));
+        result.addFutureRefund(authorizationRefund);
 
-        // The actual gas subtracted is equal to half of the future refund
+        // The actual refund is capped to half of the gas used
         long gasRefund = Math.min(result.getFutureRefund(), result.getGasUsed() / 2);
-        gasRefund = GasCost.add(gasRefund, authorizationRefund);
+
         result.addDeductedRefund(gasRefund);
         result.setGasUsedBeforeRefunds(result.getGasUsed());
 
@@ -803,12 +829,10 @@ public class TransactionExecutor {
                 }
             }
 
-            // A failing direct call to a precompiled contract must not trace as a success, and its trace
-            // reports the error as the trace of a failing contract call does
-            if (precompiledContract != null && executionError != null && !executionError.isEmpty()) {
-                Exception error = result.getException() != null
-                        ? result.getException()
-                        : new Program.OutOfGasException("%s", executionError);
+            // A failed transaction must not trace as a success. These failed with no program: a precompiled
+            // contract out of gas or throwing (RSKIP-692), and a delegation resolution that could not be paid.
+            if (executionError != null && !executionError.isEmpty()) {
+                Exception error = result.getException() != null ? result.getException() : new Program.OutOfGasException("%s", executionError);
                 trace.error(error);
             }
 
@@ -846,23 +870,6 @@ public class TransactionExecutor {
     @Nonnull
     public Set<RskAddress> precompiledContractsCalled() {
         return this.precompiledContractsCalled.isEmpty() ? Collections.emptySet() : new HashSet<>(this.precompiledContractsCalled);
-    }
-
-    private byte[] getExecutionCode(Repository track, RskAddress targetAddress) {
-        byte[] code = track.getCode(targetAddress);
-
-        if (!isDelegatedCode(code)) {
-            return code;
-        }
-
-        RskAddress delegatedAddress = DelegationCodeResolver
-                .extractDelegatedAddress(code);
-
-        if (isPrecompile(delegatedAddress)) {
-            return ByteUtil.EMPTY_BYTE_ARRAY;
-        }
-
-        return track.getCode(delegatedAddress);
     }
 
     private boolean isPrecompile(RskAddress address) {

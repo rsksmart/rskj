@@ -52,7 +52,7 @@ public class EthModuleTestUtils {
                 null,
                 Constants.REGTEST_CHAIN_ID,
                 world.getBlockChain(),
-                new ReversibleTransactionExecutor(world.getRepositoryLocator(), executor),
+                new ReversibleTransactionExecutor(world.getRepositoryLocator(), executor, null),
                 new ExecutionBlockRetriever(world.getBlockChain(), null, null),
                 world.getRepositoryLocator(),
                 null,
@@ -74,7 +74,7 @@ public class EthModuleTestUtils {
                 null,
                 Constants.REGTEST_CHAIN_ID,
                 world.getBlockChain(),
-                new ReversibleTransactionExecutor(world.getRepositoryLocator(), executor),
+                new ReversibleTransactionExecutor(world.getRepositoryLocator(), executor, null),
                 new ExecutionBlockRetriever(world.getBlockChain(), null, null),
                 world.getRepositoryLocator(),
                 null,
@@ -108,6 +108,7 @@ public class EthModuleTestUtils {
     }
 
     public static class EthModuleGasEstimation extends EthModule {
+
         private EthModuleGasEstimation(BridgeConstants bridgeConstants, byte chainId, Blockchain blockchain,
                                        ReversibleTransactionExecutor reversibleTransactionExecutor,
                                        ExecutionBlockRetriever executionBlockRetriever, RepositoryLocator repositoryLocator,

@@ -32,6 +32,7 @@ import co.rsk.peg.storage.BridgeStorageAccessorImpl;
 import co.rsk.peg.storage.StorageAccessor;
 import co.rsk.peg.union.UnionBridgeStorageProvider;
 import co.rsk.peg.union.UnionBridgeStorageProviderImpl;
+import co.rsk.remasc.RemascTransaction;
 import com.google.common.annotations.VisibleForTesting;
 import org.ethereum.config.Constants;
 import org.ethereum.config.blockchain.upgrades.ActivationConfig;
@@ -147,7 +148,7 @@ public class BlockExecutor {
                 if (!track.isExist(addr)) {
                     track.createAccount(addr);
                 }
-                track.setupContract(addr);
+                track.initializeStorage(addr);
             }
         }
 
@@ -156,7 +157,7 @@ public class BlockExecutor {
             if (activations.isActivating(contractActivationRule)) {
                 RskAddress addr = e.getKey();
                 track.createAccount(addr);
-                track.setupContract(addr);
+                track.initializeStorage(addr);
             }
         }
     }
@@ -791,7 +792,7 @@ public class BlockExecutor {
                     readWrittenKeysTracker,
                     parallelizeTransactionHandler,
                     tx,
-                    tx.isRemascTransaction(txindex, transactionsList.size()),
+                    tx instanceof RemascTransaction,
                     txExecutor.getGasConsumed(),
                     txExecutor.precompiledContractsCalled().stream().anyMatch(this.concurrentContractsDisallowed::contains));
 

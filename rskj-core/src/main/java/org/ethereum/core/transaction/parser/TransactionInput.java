@@ -22,9 +22,11 @@ import co.rsk.core.RskAddress;
 import co.rsk.util.HexUtils;
 import org.ethereum.core.TransactionTypePrefix;
 import org.ethereum.core.transaction.SetCodeAuthorization;
+import org.ethereum.core.transaction.TransactionType;
 import org.ethereum.core.transaction.parser.util.AccessListCodec;
 import org.ethereum.core.transaction.parser.util.AuthorizationListCodec;
 import org.ethereum.core.transaction.parser.util.CommonParsingUtils;
+import org.ethereum.core.transaction.parser.util.Rskip546FeeValidation;
 import org.ethereum.rpc.CallArguments;
 import org.ethereum.rpc.exception.RskJsonRpcRequestException;
 import org.ethereum.util.ByteUtil;
@@ -47,6 +49,7 @@ public final class TransactionInput {
 
     private static final BigInteger DEFAULT_GAS_LIMIT = BigInteger.valueOf(GasCost.TRANSACTION_DEFAULT);
     private static final String ERR_INVALID_CHAIN_ID = "Invalid chainId: ";
+    private static final String ERR_GAS_PRICE_WITH_AUTHORIZATION_LIST = "both gasPrice and authorizationList specified";
 
     private final TransactionTypePrefix typePrefix;
     @Nullable
@@ -102,11 +105,17 @@ public final class TransactionInput {
 
     public static TransactionInput fromCallArguments(CallArguments args, Supplier<String> nonceSupplier) {
         Objects.requireNonNull(args, "args");
+        TransactionTypePrefix typePrefix = TransactionTypePrefix.fromHex(args.getType(), args.getRskSubtype());
+        if (typePrefix.isRskNamespace()) {
+            throw invalidParamError(TransactionTypePrefix.RSK_NAMESPACE_UNSUPPORTED_MESSAGE);
+        }
+        rejectGasPriceConflicts(args);
+        typePrefix = resolveTypeFromFields(args, typePrefix);
+
         if (args.getNonce() == null && nonceSupplier != null) {
             args.setNonce(nonceSupplier.get());
         }
 
-        TransactionTypePrefix typePrefix = TransactionTypePrefix.fromHex(args.getType(), args.getRskSubtype());
         BigInteger nonce = Optional.ofNullable(args.getNonce())
                 .map(HexUtils::strHexOrStrNumberToBigInteger)
                 .orElse(null);
@@ -117,7 +126,7 @@ public final class TransactionInput {
         Coin value = CommonParsingUtils.parseCoin(args.getValue());
         RskAddress receiveAddress = CommonParsingUtils.parseAddress(args.getTo());
         byte[] data = CommonParsingUtils.parseHexData(args.getData());
-        Byte chainId = parseOptionalChainId(args.getChainId());
+        Byte chainId = parseOptionalChainId(args.getChainId(), typePrefix.isTyped());
         byte[] accessListBytes = AccessListCodec.encodeAccessList(args.getAccessList());
         List<SetCodeAuthorization> authorizationList = args.getAuthorizationList() == null
                 ? null
@@ -128,11 +137,11 @@ public final class TransactionInput {
 
         return new TransactionInput(
                 typePrefix,
-                nonce == null ? null : nonce.toByteArray(),
+                nonce == null ? null : CommonParsingUtils.unsignedBytes(nonce),
                 gasPrice,
                 maxPriorityFeePerGas,
                 maxFeePerGas,
-                gasLimit.toByteArray(),
+                CommonParsingUtils.unsignedBytes(gasLimit),
                 receiveAddress,
                 value,
                 data,
@@ -140,6 +149,47 @@ public final class TransactionInput {
                 accessListBytes,
                 authorizationList
         );
+    }
+
+    private static void rejectGasPriceConflicts(CallArguments args) {
+        Rskip546FeeValidation.rejectGasPriceWithFeeCaps(args);
+        if (args.hasGasPrice() && args.getAuthorizationList() != null
+                && !args.getAuthorizationList().isEmpty()) {
+            throw invalidParamError(ERR_GAS_PRICE_WITH_AUTHORIZATION_LIST);
+        }
+    }
+
+    /** The type the fields imply. A declared type must agree with it, so no field is dropped. */
+    private static TransactionTypePrefix resolveTypeFromFields(CallArguments args, TransactionTypePrefix declared) {
+        if (declared.type() == TransactionType.TYPE_3) {
+            return declared; // refused by the envelope parser, as an unsupported type
+        }
+        TransactionTypePrefix implied = TransactionTypePrefix.typed(typeImpliedBy(args));
+        if (args.getType() != null && declared.type() != implied.type()) {
+            String impliedText = implied.isLegacy() ? "legacy (omit type)" : "type " + implied.toRpcString();
+            // Only the list implies type 4, so a declared 0x4 that mismatches is missing it.
+            String hint = declared.type() == TransactionType.TYPE_4 ? "; authorizationList is missing" : "";
+            throw invalidParamError("Transaction type " + declared.toRpcString()
+                    + " does not match the fields given, which imply " + impliedText + hint);
+        }
+        return implied;
+    }
+
+    /**
+     * The type the fields imply: authorizationList → 4, fee caps → 2, accessList → 1, else legacy.
+     * Shapes JSON-RPC requests only; it must never decide what a raw transaction parses into.
+     */
+    public static TransactionType typeImpliedBy(CallArguments args) {
+        if (args.getAuthorizationList() != null) {
+            return TransactionType.TYPE_4;
+        }
+        if (args.hasMaxFeePerGas() || args.hasMaxPriorityFeePerGas()) {
+            return TransactionType.TYPE_2;
+        }
+        if (args.getAccessList() != null) {
+            return TransactionType.TYPE_1;
+        }
+        return TransactionType.LEGACY;
     }
 
     public static TransactionInput fromBuilderState(
@@ -240,12 +290,19 @@ public final class TransactionInput {
     }
 
     @Nullable
-    private static Byte parseOptionalChainId(String hex) {
+    private static Byte parseOptionalChainId(String hex, boolean typed) {
         if (hex == null) {
             return null;
         }
         try {
             byte[] bytes = HexUtils.strHexOrStrNumberToByteArray(hex);
+            // Legacy keeps reading a negative decimal as its two's-complement byte.
+            if (typed) {
+                BigInteger value = HexUtils.strHexOrStrNumberToBigInteger(hex);
+                if (value.signum() < 0) {
+                    throw invalidParamError(CommonParsingUtils.invalidTypedChainIdMessage(value));
+                }
+            }
             if (bytes.length != 1) {
                 throw invalidParamError(ERR_INVALID_CHAIN_ID + hex);
             }
@@ -264,26 +321,42 @@ public final class TransactionInput {
         return chainId == 0 ? defaultChainId : chainId;
     }
 
+    /** Zero is rejected, not defaulted as in legacy: it would encode as an empty field the parser refuses. */
     static byte resolveTypedChainId(@Nullable Byte chainId) {
         if (chainId == null) {
             throw invalidParamError("Typed transaction requires chainId");
         }
+        BigInteger value = BigInteger.valueOf(Byte.toUnsignedInt(chainId));
+        if (!CommonParsingUtils.isValidTypedChainId(value)) {
+            throw invalidParamError(CommonParsingUtils.invalidTypedChainIdMessage(value));
+        }
         return chainId;
     }
 
-    static BigInteger resolveGasLimit(@Nullable byte[] gasLimitBytes) {
-        if (gasLimitBytes == null) {
-            return DEFAULT_GAS_LIMIT;
-        }
+    /** A present JSON-RPC chainId: typed values are range-checked, a legacy one is returned as written, 0 included. */
+    public static byte parseExplicitChainId(String hex, boolean typed) {
+        Byte chainId = parseOptionalChainId(Objects.requireNonNull(hex, "chainId"), typed);
+        return typed ? resolveTypedChainId(chainId) : chainId;
+    }
+
+    /**
+     * Callers pass {@code gasLimit()}, which clones through {@link ByteUtil#cloneBytes} and yields
+     * an empty array rather than null, so an omitted gas limit resolves to zero;
+     * {@link #DEFAULT_GAS_LIMIT} applies only on the {@code CallArguments} path.
+     */
+    static BigInteger resolveGasLimit(byte[] gasLimitBytes) {
         CommonParsingUtils.requireDataWordBytes(gasLimitBytes, "Gas Limit is not valid");
         return new BigInteger(1, gasLimitBytes);
     }
 
-    static byte[] resolveNonceBytes(@Nullable byte[] nonceBytes, boolean defaultToZero) {
-        if (nonceBytes != null) {
-            CommonParsingUtils.requireDataWordBytes(nonceBytes, "Nonce is not valid");
-            return nonceBytes;
-        }
-        return defaultToZero ? BigInteger.ZERO.toByteArray() : null;
+    /**
+     * Structured ingress accepts caller-supplied bytes, so the nonce is minimised here: leading
+     * zeros are dropped and zero becomes the empty string, giving one encoding per transaction.
+     * The width bound applies to the minimised value, not to the spelling received.
+     */
+    static byte[] resolveNonceBytes(byte[] nonceBytes) {
+        byte[] minimal = CommonParsingUtils.unsignedBytes(new BigInteger(1, nonceBytes));
+        CommonParsingUtils.requireDataWordBytes(minimal, "Nonce is not valid");
+        return minimal;
     }
 }

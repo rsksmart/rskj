@@ -37,6 +37,8 @@ import org.ethereum.vm.GasCost;
 import org.ethereum.vm.PrecompiledContracts;
 import org.ethereum.vm.exception.VMException;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.InOrder;
 
 import java.math.BigInteger;
@@ -171,6 +173,7 @@ class Type4TransactionExecutorTests extends Type4TransactionExecutorHelperTest {
         byte[] existingDelegatedCode = DelegationCodeResolver.createDelegatedCode(new RskAddress("0000000000000000000000000000000000000022"));
 
         when(authorizationTracker.getCode(authority)).thenReturn(existingDelegatedCode);
+        when(authorizationTracker.isActiveDelegatedEOA(authority)).thenReturn(true);
         when(authorizationTracker.getNonce(authority)).thenReturn(ONE_NONCE);
 
         var authorization = createValidAuthorizationTuple(
@@ -698,6 +701,7 @@ class Type4TransactionExecutorTests extends Type4TransactionExecutorHelperTest {
         when(invalidReceiver.getBytes()).thenReturn(invalidReceiverBytes);
         when(tx.getGasLimit()).thenReturn(BigInteger.valueOf(600_000).toByteArray());
         when(tx.getGasPrice()).thenReturn(Coin.valueOf(1));
+        when(tx.effectiveGasPrice(any())).thenReturn(Coin.valueOf(1));
         when(tx.getValue()).thenReturn(Coin.valueOf(2));
         when(tx.getNonce()).thenReturn(ONE_NONCE.toByteArray());
         when(tx.getSender(any())).thenReturn(sender);
@@ -1045,6 +1049,7 @@ class Type4TransactionExecutorTests extends Type4TransactionExecutorHelperTest {
         when(tx.getNonce()).thenReturn(ONE_NONCE.toByteArray());
         when(tx.getValue()).thenReturn(Coin.ZERO);
         when(tx.getGasPrice()).thenReturn(Coin.valueOf(1));
+        when(tx.effectiveGasPrice(any())).thenReturn(Coin.valueOf(1));
         when(tx.getSender(any())).thenReturn(sender);
         when(tx.getReceiveAddress()).thenReturn(receiver);
         when(tx.acceptTransactionSignature(anyByte())).thenReturn(true);
@@ -1400,6 +1405,471 @@ class Type4TransactionExecutorTests extends Type4TransactionExecutorHelperTest {
         verify(authorizationTracker, never()).saveCode(any(), any());
         verify(authorizationTracker, never()).increaseNonce(any());
         verify(authorizationTracker, never()).commit();
+    }
+
+    @Test
+    void type4TransactionAppliesCombinedVmAndAuthorizationRefundWhenBelowCap() {
+        long expectedAuthorizationRefund = GasCost.PER_EMPTY_ACCOUNT_COST - GasCost.PER_AUTH_BASE_COST;
+        long expectedVmRefund = GasCost.SUICIDE_REFUND;
+
+        byte[] delegatedCode = DelegationCodeResolver.createDelegatedCode(createRandomAddress());
+        MutableRepository cacheTracker = mock(MutableRepository.class);
+        MutableRepository authorizationTracker = mock(MutableRepository.class);
+
+        when(tracker.startTracking())
+                .thenReturn(cacheTracker, authorizationTracker);
+
+        mockAccountWithBalanceAndNonce(tracker, sender, 1_000_000, ONE_NONCE);
+        mockAccountWithBalanceAndNonce(cacheTracker, receiver, 1_000_000, ONE_NONCE);
+        mockAuthorizationAccount(authorizationTracker, authorityAddress, ZERO_NONCE, delegatedCode);
+        mockFreeBridgeTxFalse();
+
+
+        var authorization = createValidAuthorizationTuple(
+                delegatedAddress,
+                ZERO_NONCE,
+                constants.getChainId(),
+                authorityKey
+        );
+
+        var tx = createSignedType4Transaction(
+                senderKey,
+                constants.getChainId(),
+                ONE_NONCE,
+                600_000,
+                1,
+                1,
+                receiver,
+                0,
+                EMPTY_DATA,
+                authorization
+        );
+
+        mockReceiver(receiver, selfdestructTo(sender));
+        mockSuccessfulProgramInvoke(tx, cacheTracker);
+
+        var txExecutor = newExecutor(tx);
+
+        assertTrue(txExecutor.executeTransaction());
+
+        long gasUsedBeforeRefunds = txExecutor.getResult().getGasUsedBeforeRefunds();
+        long maxRefund = gasUsedBeforeRefunds / 2;
+        long deductedRefund = txExecutor.getResult().getDeductedRefund();
+        assertEquals(expectedVmRefund + expectedAuthorizationRefund, deductedRefund);
+        assertTrue(deductedRefund <= maxRefund);
+    }
+
+    @Test
+    void type4TransactionAppliesAuthorizationRefundWhenTotalRefundIsBelowCap() {
+        byte[] delegatedCode = DelegationCodeResolver.createDelegatedCode(createRandomAddress());
+        MutableRepository cacheTracker = mock(MutableRepository.class);
+        MutableRepository authorizationTracker = mock(MutableRepository.class);
+        when(tracker.startTracking()).thenReturn(cacheTracker, authorizationTracker);
+
+        mockAccountWithBalanceAndNonce(tracker, sender, 1_000_000, ONE_NONCE);
+        mockReceiver(receiver, EMPTY_CODE);
+        mockFreeBridgeTxFalse();
+
+        mockAuthorizationAccount(authorizationTracker, authorityAddress, ZERO_NONCE, delegatedCode);
+
+        var authorization = createValidAuthorizationTuple(
+                delegatedAddress,
+                ZERO_NONCE,
+                constants.getChainId(),
+                authorityKey
+        );
+
+        var tx = createSignedType4Transaction(
+                senderKey,
+                constants.getChainId(),
+                ONE_NONCE,
+                600_000,
+                1,
+                1,
+                receiver,
+                0,
+                EMPTY_DATA,
+                authorization
+        );
+
+        var txExecutor = newExecutor(tx);
+        assertTrue(txExecutor.executeTransaction());
+
+        long authorizationRefund = GasCost.PER_EMPTY_ACCOUNT_COST - GasCost.PER_AUTH_BASE_COST;
+
+        assertTrue(authorizationRefund < txExecutor.getResult().getGasUsedBeforeRefunds() / 2);
+        assertEquals(authorizationRefund, txExecutor.getResult().getDeductedRefund());
+    }
+
+    @Test
+    void type4TransactionDoesNotApplyAuthorizationRefundForInvalidAuthorization() {
+        byte[] delegatedCode = DelegationCodeResolver.createDelegatedCode(createRandomAddress());
+        MutableRepository cacheTracker = mock(MutableRepository.class);
+        MutableRepository authorizationTracker = mock(MutableRepository.class);
+        when(tracker.startTracking()).thenReturn(cacheTracker, authorizationTracker);
+
+        mockAccountWithBalanceAndNonce(tracker, sender, 1_000_000, ONE_NONCE);
+        mockReceiver(receiver, EMPTY_CODE);
+        mockFreeBridgeTxFalse();
+
+        mockAuthorizationAccount(authorizationTracker, authorityAddress, ONE_NONCE, delegatedCode);
+
+        var invalidAuthorization = createValidAuthorizationTuple(
+                delegatedAddress,
+                ZERO_NONCE,
+                constants.getChainId(),
+                authorityKey
+        );
+
+        var tx = createSignedType4Transaction(
+                senderKey,
+                constants.getChainId(),
+                ONE_NONCE,
+                600_000,
+                1,
+                1,
+                receiver,
+                0,
+                EMPTY_DATA,
+                invalidAuthorization
+        );
+
+        var txExecutor = newExecutor(tx);
+
+        assertTrue(txExecutor.executeTransaction());
+
+        assertEquals(0, txExecutor.getResult().getDeductedRefund());
+        verify(authorizationTracker).rollback();
+    }
+
+    @Test
+    void type4TransactionAppliesOnlyVmRefundWhenThereIsNoAuthorizationRefund() {
+
+        MutableRepository cacheTracker = mock(MutableRepository.class);
+        MutableRepository authorizationTracker = mock(MutableRepository.class);
+        when(tracker.startTracking()).thenReturn(cacheTracker, authorizationTracker);
+
+        mockAccountWithBalanceAndNonce(tracker, sender, 1_000_000, ONE_NONCE);
+        mockFreeBridgeTxFalse();
+
+        mockAuthorizationAccount(authorizationTracker, authorityAddress, ZERO_NONCE, EMPTY_CODE);
+        mockAccountWithBalanceAndNonce(cacheTracker, receiver, 1_000_000, ONE_NONCE);
+        mockReceiver(receiver, selfdestructTo(sender));
+
+        var authorization = createValidAuthorizationTuple(
+                delegatedAddress,
+                ZERO_NONCE,
+                constants.getChainId(),
+                authorityKey
+        );
+
+        var tx = createSignedType4Transaction(
+                senderKey,
+                constants.getChainId(),
+                ONE_NONCE,
+                600_000,
+                1,
+                1,
+                receiver,
+                0,
+                EMPTY_DATA,
+                authorization
+        );
+
+        mockSuccessfulProgramInvoke(tx, cacheTracker);
+        var txExecutor = newExecutor(tx);
+
+        assertTrue(txExecutor.executeTransaction());
+
+        long gasUsedBeforeRefunds = txExecutor.getResult().getGasUsedBeforeRefunds();
+        long maxRefund = gasUsedBeforeRefunds / 2;
+        long deductedRefund = txExecutor.getResult().getDeductedRefund();
+        assertEquals(GasCost.SUICIDE_REFUND , deductedRefund);
+        assertTrue(deductedRefund <= maxRefund);
+
+    }
+
+    @Test
+    void type4TransactionCapsCombinedVmAndAuthorizationRefundWhenAboveCap() {
+        int storageSlotsToClear = 32;
+
+        long expectedAuthorizationRefund = GasCost.PER_EMPTY_ACCOUNT_COST - GasCost.PER_AUTH_BASE_COST;
+
+        byte[] delegatedCode = DelegationCodeResolver.createDelegatedCode(createRandomAddress());
+
+        MutableRepository cacheTracker = mock(MutableRepository.class);
+        MutableRepository authorizationTracker = mock(MutableRepository.class);
+
+        when(tracker.startTracking()).thenReturn(cacheTracker, authorizationTracker);
+
+        mockAccountWithBalanceAndNonce(tracker, sender, 1_000_000, ONE_NONCE);
+
+        mockAccountWithBalanceAndNonce(cacheTracker, receiver, 1_000_000, ONE_NONCE);
+
+        mockAuthorizationAccount(authorizationTracker, authorityAddress, ZERO_NONCE, delegatedCode);
+
+        mockFreeBridgeTxFalse();
+
+        /*
+         * Each storage slot must contain a non-zero value before execution.
+         *
+         * The contract bytecode changes each slot from non-zero to zero.
+         * That SSTORE transition generates a VM refund.
+         */
+        for (int slot = 0; slot < storageSlotsToClear; slot++) {
+            DataWord storageKey = DataWord.valueOf(slot);
+            when(cacheTracker.getStorageValue(receiver, storageKey)).thenReturn(DataWord.valueOf(1));
+        }
+
+        var authorization = createValidAuthorizationTuple(delegatedAddress, ZERO_NONCE, constants.getChainId(), authorityKey);
+
+        var tx = createSignedType4Transaction(
+                senderKey,
+                constants.getChainId(),
+                ONE_NONCE,
+                600_000,
+                1,
+                1,
+                receiver,
+                0,
+                EMPTY_DATA,
+                authorization
+        );
+
+        mockReceiver(receiver, clearStorageSlotsAndBurnGas(storageSlotsToClear, 0));
+
+        mockSuccessfulProgramInvoke(tx, cacheTracker);
+
+        var txExecutor = newExecutor(tx);
+
+        assertTrue(txExecutor.executeTransaction());
+
+        long gasUsedBeforeRefunds = txExecutor.getResult().getGasUsedBeforeRefunds();
+
+        long maxRefund = gasUsedBeforeRefunds / 2;
+
+        long combinedRefund = txExecutor.getResult().getFutureRefund();
+
+        long deductedRefund = txExecutor.getResult().getDeductedRefund();
+
+        long vmRefund = combinedRefund - expectedAuthorizationRefund;
+
+        assertTrue(vmRefund >= maxRefund, "The VM refund alone must reach or exceed the cap");
+
+        assertTrue(combinedRefund > maxRefund, "The test setup must generate a combined refund above the cap");
+
+        assertTrue(combinedRefund >= expectedAuthorizationRefund, "The combined refund must include the authorization refund");
+
+        assertEquals(maxRefund, deductedRefund);
+    }
+
+    @Test
+    void type4TransactionCapsRefundWhenAuthorizationRefundPushesTotalAboveCap() {
+        int storageSlotsToClear = 2;
+        int gasBurningOperations = 10_000;
+
+        long expectedAuthorizationRefund = GasCost.PER_EMPTY_ACCOUNT_COST - GasCost.PER_AUTH_BASE_COST;
+
+        byte[] delegatedCode = DelegationCodeResolver.createDelegatedCode(createRandomAddress());
+
+        MutableRepository cacheTracker = mock(MutableRepository.class);
+        MutableRepository authorizationTracker = mock(MutableRepository.class);
+
+        when(tracker.startTracking()).thenReturn(cacheTracker, authorizationTracker);
+
+        mockAccountWithBalanceAndNonce(tracker, sender, 1_000_000, ONE_NONCE);
+
+        mockAccountWithBalanceAndNonce(cacheTracker, receiver, 1_000_000, ONE_NONCE);
+
+        mockAuthorizationAccount(authorizationTracker, authorityAddress, ZERO_NONCE, delegatedCode);
+
+        mockFreeBridgeTxFalse();
+
+        for (int slot = 0; slot < storageSlotsToClear; slot++) {
+            DataWord storageKey = DataWord.valueOf(slot);
+            when(cacheTracker.getStorageValue(receiver, storageKey)).thenReturn(DataWord.valueOf(1));
+        }
+
+        var authorization = createValidAuthorizationTuple(delegatedAddress, ZERO_NONCE, constants.getChainId(), authorityKey);
+
+        var tx = createSignedType4Transaction(
+                senderKey,
+                constants.getChainId(),
+                ONE_NONCE,
+                600_000,
+                1,
+                1,
+                receiver,
+                0,
+                EMPTY_DATA,
+                authorization
+        );
+
+        /*
+         * The SSTORE operations generate the VM refund.
+         *
+         * The JUMPDEST operations consume gas without generating an additional
+         * refund. This raises the cap enough for the VM refund to remain below
+         * it, while the authorization refund pushes the combined refund over it.
+         */
+        mockReceiver(receiver, clearStorageSlotsAndBurnGas(storageSlotsToClear, gasBurningOperations));
+
+        mockSuccessfulProgramInvoke(tx, cacheTracker);
+
+        var txExecutor = newExecutor(tx);
+
+        assertTrue(txExecutor.executeTransaction());
+
+        long gasUsedBeforeRefunds = txExecutor.getResult().getGasUsedBeforeRefunds();
+
+        long maxRefund = gasUsedBeforeRefunds / 2;
+
+        long combinedRefund = txExecutor.getResult().getFutureRefund();
+
+        long vmRefund = combinedRefund - expectedAuthorizationRefund;
+
+        long deductedRefund = txExecutor.getResult().getDeductedRefund();
+
+        assertTrue(vmRefund <= maxRefund, "The VM refund alone must not exceed the refund cap");
+
+        assertTrue(combinedRefund > maxRefund, "The authorization refund must push the combined refund above the cap");
+
+        assertEquals(maxRefund, deductedRefund);
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {127, 128, 255})
+    void type4TransactionProcessesAuthorizationWithUnsignedChainId(int chainIdValue) {
+        var authorityKey = new ECKey();
+        var authority = new RskAddress(authorityKey.getAddress());
+
+        var cacheTracker = mock(MutableRepository.class);
+        var authorizationTracker = mock(MutableRepository.class);
+
+        when(tracker.startTracking()).thenReturn(cacheTracker, authorizationTracker);
+        byte chainId = (byte) chainIdValue;
+        when(constants.getChainId()).thenReturn(chainId);
+        mockAccountWithBalanceAndNonce(tracker, sender, 1_000_000, ONE_NONCE);
+        mockReceiver(receiver, EMPTY_CODE);
+        mockAuthorizationAccount(authorizationTracker, authority, ZERO_NONCE, EMPTY_CODE);
+
+        var authorization = createValidAuthorizationTuple(delegatedAddress, ZERO_NONCE, BigInteger.valueOf(chainIdValue), authorityKey);
+
+        var tx = createSignedType4Transaction(
+                senderKey,
+                (byte) chainIdValue,
+                ONE_NONCE,
+                600_000,
+                1,
+                1,
+                receiver,
+                2,
+                EMPTY_DATA,
+                authorization
+        );
+
+        var txExecutor = newExecutor(tx);
+
+        assertTrue(txExecutor.executeTransaction());
+
+        verifyValidAuthorityChanges(authorizationTracker, authority, delegatedAddress);
+    }
+
+    @Test
+    void type4TransactionSkipsAuthorizationWhenUnsignedOuterChainIdDoesNotMatch() {
+        var authorityKey = new ECKey();
+        var authority = new RskAddress(authorityKey.getAddress());
+
+        var cacheTracker = mock(MutableRepository.class);
+        var authorizationTracker = mock(MutableRepository.class);
+
+        when(tracker.startTracking()).thenReturn(cacheTracker, authorizationTracker);
+        byte outerChainId = (byte) 128;
+        when(constants.getChainId()).thenReturn(outerChainId);
+        mockAccountWithBalanceAndNonce(tracker, sender, 1_000_000, ONE_NONCE);
+        mockReceiver(receiver, EMPTY_CODE);
+
+        var authorization = createValidAuthorizationTuple(delegatedAddress, ZERO_NONCE, BigInteger.valueOf(127), authorityKey);
+
+        var tx = createSignedType4Transaction(
+                senderKey,
+                outerChainId,
+                ONE_NONCE,
+                600_000,
+                1,
+                1,
+                receiver,
+                2,
+                EMPTY_DATA,
+                authorization
+        );
+
+        var txExecutor = newExecutor(tx);
+
+        assertTrue(txExecutor.executeTransaction());
+
+        verifyInvalidAuthorityChanges(
+                authorizationTracker,
+                authority,
+                delegatedAddress
+        );
+    }
+
+    private static byte[] clearStorageSlotsAndBurnGas(int numberOfSlots, int gasBurningOperations) {
+        if (numberOfSlots < 1 || numberOfSlots > 256) {
+            throw new IllegalArgumentException("numberOfSlots must be between 1 and 256"
+            );
+        }
+
+        if (gasBurningOperations < 0) {
+            throw new IllegalArgumentException("gasBurningOperations cannot be negative");
+        }
+
+        /*
+         * Each storage clear requires five bytes:
+         *
+         * PUSH1 0x00
+         * PUSH1 <slot>
+         * SSTORE
+         *
+         * Each JUMPDEST requires one byte and consumes gas without producing
+         * a refund. The final byte is STOP.
+         */
+        byte[] code = new byte[
+                numberOfSlots * 5
+                        + gasBurningOperations
+                        + 1
+                ];
+
+        int offset = 0;
+
+        for (int slot = 0; slot < numberOfSlots; slot++) {
+            code[offset++] = 0x60;        // PUSH1
+            code[offset++] = 0x00;        // value: zero
+
+            code[offset++] = 0x60;        // PUSH1
+            code[offset++] = (byte) slot; // storage key
+
+            code[offset++] = 0x55;        // SSTORE
+        }
+
+        for (int operation = 0; operation < gasBurningOperations; operation++) {
+            code[offset++] = 0x5b;        // JUMPDEST
+        }
+
+        code[offset] = 0x00;              // STOP
+
+        return code;
+    }
+
+    private static byte[] selfdestructTo(RskAddress beneficiary) {
+        byte[] code = new byte[22];
+
+        code[0] = 0x73; // PUSH20
+        System.arraycopy(beneficiary.getBytes(), 0, code, 1, 20);
+        code[21] = (byte) 0xff; // SELFDESTRUCT
+
+        return code;
     }
 
 }

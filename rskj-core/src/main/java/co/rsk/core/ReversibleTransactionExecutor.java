@@ -24,152 +24,99 @@ import co.rsk.db.RepositorySnapshot;
 import org.ethereum.core.Block;
 import org.ethereum.core.Repository;
 import org.ethereum.core.Transaction;
+import org.ethereum.core.TransactionBuilder;
 import org.ethereum.core.TransactionExecutor;
+import org.ethereum.core.transaction.SetCodeAuthorization;
+import org.ethereum.core.transaction.TransactionType;
+import org.ethereum.core.transaction.parser.util.CommonParsingUtils;
 import org.ethereum.crypto.ECKey;
 import org.ethereum.util.ByteUtil;
-import org.ethereum.vm.GasCost;
+import org.ethereum.util.RLP;
 import org.ethereum.vm.PrecompiledContracts;
 import org.ethereum.vm.program.ProgramResult;
 
 import java.math.BigInteger;
+import java.util.List;
 
 /**
  * Encapsulates the logic to execute a transaction in an
  * isolated environment (e.g. no persistent state changes).
  */
 public class ReversibleTransactionExecutor {
+
     private final RepositoryLocator repositoryLocator;
     private final TransactionExecutorFactory transactionExecutorFactory;
     private final PrecompiledContracts precompiledContracts;
 
-    public ReversibleTransactionExecutor(
-            RepositoryLocator repositoryLocator,
-            TransactionExecutorFactory transactionExecutorFactory,
-            PrecompiledContracts precompiledContracts) {
+    public ReversibleTransactionExecutor(RepositoryLocator repositoryLocator, TransactionExecutorFactory transactionExecutorFactory, PrecompiledContracts precompiledContracts) {
         this.repositoryLocator = repositoryLocator;
         this.transactionExecutorFactory = transactionExecutorFactory;
         this.precompiledContracts = precompiledContracts;
     }
 
-    public ReversibleTransactionExecutor(
-            RepositoryLocator repositoryLocator,
-            TransactionExecutorFactory transactionExecutorFactory) {
-        this.repositoryLocator = repositoryLocator;
-        this.transactionExecutorFactory = transactionExecutorFactory;
-        this.precompiledContracts = null;
-    }
-
-    public TransactionExecutor estimateGas(Block executionBlock, RskAddress coinbase, byte[] gasPrice, byte[] gasLimit,
-                                           byte[] toAddress, byte[] value, byte[] data, RskAddress fromAddress,
-                                           RepositorySnapshot snapshot) {
+    /**
+     * Estimates gas against the provided snapshot using the executor's
+     * configured precompiled contracts. The simulated transaction is not marked as a local call,
+     * so native contracts treat it as the real transaction it estimates.
+     */
+    public TransactionExecutor estimateGas(Block executionBlock, RskAddress coinbase, RepositorySnapshot snapshot,
+                                           ReversibleTransactionParams params) {
         Repository track = snapshot.startTracking();
-        UnsignedTransaction tx = unsignedTransaction(track, gasPrice, gasLimit, toAddress, value, data, fromAddress);
-        TransactionExecutor executor = localCallExecutor(tx, track, executionBlock, coinbase, precompiledContracts);
-        // setLocalCall also marks the transaction itself, which native contracts read to tell a local call apart.
-        // An estimate simulates the transaction as it would run once mined, so the transaction is not a local call.
+        ReversibleTransaction tx = newReversibleTransaction(track, params);
+        TransactionExecutor executor = newLocalExecutor(tx, track, executionBlock, coinbase, precompiledContracts);
+        // setLocalCall also marks the transaction as a local call, which native contracts read to tell a local
+        // call apart. A gas estimate simulates the transaction as it would be sent, so that mark is removed.
         tx.setLocalCallTransaction(false);
-
-        return executeOrReject(executor);
+        return execute(executor);
     }
 
-    public ProgramResult executeTransaction(
+    public ProgramResult executeTransactionAtBlock(
             Block executionBlock,
             RskAddress coinbase,
-            byte[] gasPrice,
-            byte[] gasLimit,
-            byte[] toAddress,
-            byte[] value,
-            byte[] data,
-            RskAddress fromAddress) {
-        return executeTransaction(
-                repositoryLocator.snapshotAt(executionBlock.getHeader()),
-                executionBlock,
-                coinbase,
-                gasPrice,
-                gasLimit,
-                toAddress,
-                value,
-                data,
-                fromAddress,
-                precompiledContracts
-        );
+            ReversibleTransactionParams params) {
+        RepositorySnapshot snapshot = repositoryLocator.snapshotAt(executionBlock.getHeader());
+        return executeTransactionOnSnapshot(snapshot, executionBlock, coinbase, precompiledContracts, params);
     }
 
-    public ProgramResult executeTransaction(
+    public ProgramResult executeTransactionOnSnapshot(
             RepositorySnapshot snapshot,
             Block executionBlock,
             RskAddress coinbase,
-            byte[] gasPrice,
-            byte[] gasLimit,
-            byte[] toAddress,
-            byte[] value,
-            byte[] data,
-            RskAddress fromAddress) {
-        return localCall(snapshot, executionBlock, coinbase, gasPrice, gasLimit, toAddress, value, data, fromAddress, precompiledContracts);
+            PrecompiledContracts precompiledContracts,
+            ReversibleTransactionParams params) {
+        Repository track = snapshot.startTracking();
+        ReversibleTransaction tx = newReversibleTransaction(track, params);
+        return execute(newLocalExecutor(tx, track, executionBlock, coinbase, precompiledContracts)).getResult();
     }
 
-    public ProgramResult executeTransaction(
-            RepositorySnapshot snapshot,
-            Block executionBlock,
-            RskAddress coinbase,
+    @SuppressWarnings("java:S6218")
+    public record ReversibleTransactionParams(
             byte[] gasPrice,
             byte[] gasLimit,
             byte[] toAddress,
             byte[] value,
             byte[] data,
             RskAddress fromAddress,
-            PrecompiledContracts precompiledContracts) {
-        return localCall(snapshot, executionBlock, coinbase, gasPrice, gasLimit, toAddress, value, data, fromAddress, precompiledContracts);
+            List<SetCodeAuthorization> authorizationList,
+            byte chainId,
+            TransactionType type,
+            byte[] accessListBytes,
+            byte[] maxPriorityFeePerGas,
+            byte[] maxFeePerGas
+    ) {}
+
+    private static ReversibleTransaction newReversibleTransaction(Repository track, ReversibleTransactionParams params) {
+        return new ReversibleTransaction(CommonParsingUtils.unsignedBytes(track.getNonce(params.fromAddress())), params);
     }
 
-    private ProgramResult localCall(RepositorySnapshot snapshot, Block executionBlock, RskAddress coinbase,
-                                    byte[] gasPrice, byte[] gasLimit, byte[] toAddress, byte[] value,
-                                    byte[] data, RskAddress fromAddress, PrecompiledContracts precompiledContracts) {
-        Repository track = snapshot.startTracking();
-        UnsignedTransaction tx = unsignedTransaction(track, gasPrice, gasLimit, toAddress, value, data, fromAddress);
-        TransactionExecutor executor = localCallExecutor(tx, track, executionBlock, coinbase, precompiledContracts);
-
-        return executeOrReject(executor).getResult();
-    }
-
-    private static UnsignedTransaction unsignedTransaction(Repository track, byte[] gasPrice, byte[] gasLimit,
-                                                           byte[] toAddress, byte[] value, byte[] data,
-                                                           RskAddress fromAddress) {
-        byte[] nonce = track.getNonce(fromAddress).toByteArray();
-        return new UnsignedTransaction(
-                nonce,
-                gasPrice,
-                localCallGasLimit(gasLimit),
-                toAddress,
-                value,
-                data,
-                fromAddress
-        );
-    }
-
-    /**
-     * Reads a local call's gas limit as an unsigned number of any width and returns it in at most 8 bytes, capped at
-     * Long.MAX_VALUE. Execution reads an 8-byte gas limit as a signed long and any wider one as Long.MAX_VALUE, so
-     * without this an 8-byte value of 2^63 or more would be rejected as negative gas, and a zero-padded value would run
-     * with far more gas than it states.
-     */
-    private static byte[] localCallGasLimit(byte[] gasLimit) {
-        BigInteger cappedGasLimit = new BigInteger(1, gasLimit).min(BigInteger.valueOf(GasCost.MAX_GAS));
-        return ByteUtil.longToBytesNoLeadZeroes(cappedGasLimit.longValue());
-    }
-
-    private TransactionExecutor localCallExecutor(UnsignedTransaction tx, Repository track, Block executionBlock,
-                                                  RskAddress coinbase, PrecompiledContracts precompiledContracts) {
+    private TransactionExecutor newLocalExecutor(ReversibleTransaction tx, Repository track, Block executionBlock,
+                                                 RskAddress coinbase, PrecompiledContracts precompiledContracts) {
         return transactionExecutorFactory
                 .newInstance(tx, 0, coinbase, track, executionBlock, 0, precompiledContracts)
                 .setLocalCall(true);
     }
 
-    /**
-     * Runs the simulated transaction. A transaction that fails the validation before execution throws with the
-     * executor's reason, so the caller can report it instead of reading an empty result.
-     */
-    private static TransactionExecutor executeOrReject(TransactionExecutor executor) {
+    private static TransactionExecutor execute(TransactionExecutor executor) {
         if (!executor.executeTransaction()) {
             throw new TransactionExecutionRejectedException(executor.getExecutionError());
         }
@@ -177,7 +124,7 @@ public class ReversibleTransactionExecutor {
         return executor;
     }
 
-    private static class UnsignedTransaction extends Transaction {
+    private static class ReversibleTransaction extends Transaction {
 
         /**
          * A fixed public-only key returned by {@link #getKey()}: the generator point G, which is the public key of
@@ -185,16 +132,97 @@ public class ReversibleTransactionExecutor {
          */
         private static final ECKey PLACEHOLDER_KEY = ECKey.fromPublicOnly(ECKey.CURVE.getG());
 
-        private UnsignedTransaction(
-                byte[] nonce,
-                byte[] gasPrice,
-                byte[] gasLimit,
-                byte[] receiveAddress,
-                byte[] value,
-                byte[] data,
-                RskAddress fromAddress) {
-            super(nonce, gasPrice, gasLimit, receiveAddress, value, data);
+        private static final long MAX_LOCAL_CALL_GAS_LIMIT = Long.MAX_VALUE;
+
+        private ReversibleTransaction(byte[] nonce, ReversibleTransactionParams params) {
+            this(buildReversibleTransaction(nonce, params), params.fromAddress());
+        }
+
+        private ReversibleTransaction(Transaction transaction, RskAddress fromAddress) {
+            super(
+                    transaction.getNonce(),
+                    transaction.getGasPrice(),
+                    transaction.getGasLimit(),
+                    transaction.getReceiveAddress(),
+                    transaction.getValue(),
+                    transaction.getData(),
+                    transaction.getChainId(),
+                    transaction.isLocalCallTransaction(),
+                    transaction.getTypePrefix(),
+                    transaction.getAccessListBytes(),
+                    transaction.getMaxPriorityFeePerGas(),
+                    transaction.getMaxFeePerGas(),
+                    transaction.getAuthorizationList()
+            );
             this.sender = fromAddress;
+        }
+
+        /**
+         * We don't call Transaction.fromCallArguments(...) directly because it would
+         * reject a Type 2/4 call that omits the fee-cap fields, and it refuses a type field that
+         * disagrees with the fields, which callers often leave out or set wrong. So we resolve
+         * the type from the fields, ignore the type field, and fill in the missing fee-cap
+         * defaults (see #applyFees) before building.
+         */
+        private static Transaction buildReversibleTransaction(byte[] nonce, ReversibleTransactionParams params) {
+            TransactionType type = params.type();
+            Coin gasPriceCoin = RLP.parseCoinNonNullZero(ByteUtil.cloneBytes(params.gasPrice()));
+
+            TransactionBuilder builder = Transaction.builder()
+                    .type(type)
+                    .isLocalCall(true)
+                    .nonce(nonce)
+                    .gasLimit(capLocalCallGasLimit(params.gasLimit()))
+                    .receiveAddress(params.toAddress())
+                    .value(RLP.parseCoinNullZero(ByteUtil.cloneBytes(params.value())))
+                    .data(params.data())
+                    .chainId(params.chainId());
+
+            applyAccessList(builder, type, params.accessListBytes());
+            applyFees(builder, type, gasPriceCoin, params.maxPriorityFeePerGas(), params.maxFeePerGas());
+            applyAuthorizationList(builder, type, params.authorizationList());
+
+            return builder.build();
+        }
+
+        /**
+         * Reads a local call's gas limit as an unsigned number of any width and returns it in at most 8 bytes, capped at
+         * Long.MAX_VALUE. Execution reads an 8-byte gas limit as a signed long and any wider one as Long.MAX_VALUE, so
+         * without this an 8-byte value of 2^63 or more would be rejected as negative gas, and a zero-padded value could
+         * run with far more gas than it states.
+         */
+        private static byte[] capLocalCallGasLimit(byte[] gasLimit) {
+            BigInteger cappedGasLimit = new BigInteger(1, gasLimit).min(BigInteger.valueOf(MAX_LOCAL_CALL_GAS_LIMIT));
+            return ByteUtil.longToBytesNoLeadZeroes(cappedGasLimit.longValue());
+        }
+
+        private static void applyAccessList(TransactionBuilder builder, TransactionType type, byte[] accessListBytes) {
+            if (accessListBytes != null && (type == TransactionType.TYPE_1 || type == TransactionType.TYPE_2 || type == TransactionType.TYPE_4)) {
+                builder.accessList(accessListBytes);
+            }
+        }
+
+        /**
+         * Type 2/4 transactions need both maxPriorityFeePerGas and maxFeePerGas set. CallArgumentsToByteArray
+         * rejects gasPrice mixed with either fee-cap field and a single fee-cap field given alone, so by the
+         * time we get here it's always both caps present, or neither — never just one. When neither was given
+         * (Type 4 via authorizationList with no fee info at all), both default to gasPrice.
+         */
+        private static void applyFees(TransactionBuilder builder, TransactionType type, Coin gasPriceCoin, byte[] maxPriorityFeePerGas, byte[] maxFeePerGas) {
+            if (type == TransactionType.TYPE_2 || type == TransactionType.TYPE_4) {
+                Coin priority = maxPriorityFeePerGas != null ? RLP.parseCoinNonNullZero(ByteUtil.cloneBytes(maxPriorityFeePerGas)) : gasPriceCoin;
+                Coin maxFee = maxFeePerGas != null ? RLP.parseCoinNonNullZero(ByteUtil.cloneBytes(maxFeePerGas)) : gasPriceCoin;
+                builder.maxPriorityFeePerGas(priority).maxFeePerGas(maxFee);
+            } else {
+                builder.gasPrice(gasPriceCoin);
+            }
+        }
+
+        private static void applyAuthorizationList(TransactionBuilder builder, TransactionType type,
+                                                     List<SetCodeAuthorization> authorizationList) {
+            if (type == TransactionType.TYPE_4) {
+                builder.authorizationList(authorizationList);
+            }
         }
 
         @Override

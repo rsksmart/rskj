@@ -21,6 +21,7 @@ import co.rsk.core.BlockDifficulty;
 import co.rsk.core.Coin;
 import co.rsk.core.RskAddress;
 import co.rsk.crypto.Keccak256;
+import co.rsk.remasc.RemascTransaction;
 import co.rsk.util.HexUtils;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import org.ethereum.config.blockchain.upgrades.ActivationConfig;
@@ -42,6 +43,9 @@ import java.util.stream.IntStream;
 import static org.ethereum.crypto.HashUtil.EMPTY_TRIE_HASH;
 
 public class BlockResultDTO {
+
+    private static final String ZERO_BASE_FEE_PER_GAS = "0x0";
+
     private final String number; // QUANTITY - the block number. null when its pending block.
     private final String hash; // DATA, 32 Bytes - hash of the block. null when its pending block.
     private final String parentHash; // DATA, 32 Bytes - hash of the parent block.
@@ -71,8 +75,6 @@ public class BlockResultDTO {
     private final String cumulativeDifficulty;
     private final short[] rskPteEdges;
     private final String baseEvent;
-    // RSKIP-546/EIP-1559: RSK has no dynamic base fee.
-    private static final String BASE_FEE_PER_GAS_AFTER_RSKIP546 = "0x0";
     @JsonInclude(JsonInclude.Include.NON_NULL)
     private final String baseFeePerGas;
 
@@ -140,7 +142,7 @@ public class BlockResultDTO {
 
         this.rskPteEdges = copyOfArrayOrNull(rskPteEdges);
         this.baseEvent = baseEvent != null && baseEvent.length > 0 ? HexUtils.toUnformattedJsonHex(baseEvent) : null;
-        this.baseFeePerGas = isRskip546Active ? BASE_FEE_PER_GAS_AFTER_RSKIP546 : null;
+        this.baseFeePerGas = !isRskip546Active ? null : (this.minimumGasPrice != null ? this.minimumGasPrice : ZERO_BASE_FEE_PER_GAS);
     }
 
     public static BlockResultDTO fromBlock(Block b, boolean fullTx, BlockStore blockStore, boolean skipRemasc, boolean zeroSignatureIfRemasc, SignatureCache signatureCache) {
@@ -173,7 +175,7 @@ public class BlockResultDTO {
         // Useful for geth integration
         byte[] transactionsRoot = skipRemasc &&
                 b.getTransactionsList().size() == 1 &&
-                b.getTransactionsList().get(0).isRemascTransaction(0, 1) ?
+                b.getTransactionsList().get(0) instanceof RemascTransaction ?
                 EMPTY_TRIE_HASH :
                 b.getTxTrieRoot();
 
@@ -213,7 +215,7 @@ public class BlockResultDTO {
     private static Object toTransactionResult(int transactionIndex, Block block, boolean fullTx, boolean skipRemasc, boolean zeroSignatureIfRemasc, SignatureCache signatureCache) {
         Transaction transaction = block.getTransactionsList().get(transactionIndex);
 
-        if (skipRemasc && transaction.isRemascTransaction(transactionIndex, block.getTransactionsList().size())) {
+        if (skipRemasc && transaction instanceof RemascTransaction) {
             return null;
         }
 

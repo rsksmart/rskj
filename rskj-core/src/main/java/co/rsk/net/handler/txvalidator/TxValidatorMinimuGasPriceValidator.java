@@ -30,13 +30,27 @@ import java.math.BigInteger;
  * Created by maty on 06/03/17.
  */
 public class TxValidatorMinimuGasPriceValidator implements TxValidatorStep {
+
+    /**
+     * Rejects a transaction that pays less per unit of gas than the block it would run in asks for. Reading the
+     * ceiling is enough: a transaction carrying fee caps pays {@code min(maxFeePerGas, minimumGasPrice + tip)},
+     * and since the tip cannot be negative, that price falls under the floor exactly when maxFeePerGas does.
+     * {@link co.rsk.validators.TxsMinGasPriceRule} checks the same thing on an assembled block, the same way.
+     */
     @Override
     public TransactionValidationResult validate(Transaction tx, @Nullable AccountState state, BigInteger gasLimit, Coin minimumGasPrice, long bestBlockNumber, boolean isFreeTx) {
-        Coin gasPrice = tx.getGasPrice();
-        if (gasPrice != null && gasPrice.compareTo(minimumGasPrice) >= 0) {
+        if (tx.getGasPrice().compareTo(minimumGasPrice) >= 0) {
             return TransactionValidationResult.ok();
         }
 
-        return TransactionValidationResult.withError("transaction's gas price lower than block's minimum");
+        return TransactionValidationResult.withError(reasonFor(tx));
+    }
+
+    private static String reasonFor(Transaction tx) {
+        if (tx.getMaxFeePerGas() != null) {
+            return "transaction's maxFeePerGas lower than block's minimum gas price";
+        }
+
+        return "transaction's gas price lower than block's minimum";
     }
 }

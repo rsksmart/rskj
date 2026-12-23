@@ -22,7 +22,6 @@ import co.rsk.config.MiningConfig;
 import co.rsk.core.BlockDifficulty;
 import co.rsk.core.Coin;
 import co.rsk.core.DifficultyCalculator;
-import co.rsk.core.RskAddress;
 import co.rsk.core.bc.BlockExecutor;
 import co.rsk.core.bc.BlockHashesHelper;
 import co.rsk.core.bc.BlockResult;
@@ -169,20 +168,16 @@ public class BlockToMineBuilder {
 
     private List<Transaction> getTransactions(List<Transaction> txsToRemove, BlockHeader parentHeader, Coin minGasPrice) {
         logger.debug("getting transactions from pending state");
-        List<Transaction> txs = minerUtils.getAllTransactions(transactionPool, signatureCache, txsToRemove);
+        List<Transaction> txs = minerUtils.getAllTransactions(transactionPool, minGasPrice, signatureCache, txsToRemove);
         logger.debug("{} transaction(s) collected from pending state", txs.size());
 
         final long blockNumber = parentHeader.getNumber() + 1;
         Transaction remascTx = new RemascTransaction(blockNumber);
         txs.add(remascTx);
 
-        Map<RskAddress, BigInteger> accountNonces = new HashMap<>();
-
         RepositorySnapshot originalRepo = repositoryLocator.snapshotAt(parentHeader);
 
-        final boolean isRskip252Enabled = activationConfig.isActive(ConsensusRule.RSKIP252, blockNumber);
-
-        return minerUtils.filterTransactions(txsToRemove, txs, accountNonces, originalRepo, minGasPrice, isRskip252Enabled, signatureCache);
+        return minerUtils.filterTransactions(txsToRemove, txs, originalRepo, minGasPrice, activationConfig.forBlock(blockNumber), signatureCache);
     }
 
     private void removePendingTransactions(List<Transaction> transactions) {

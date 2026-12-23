@@ -19,10 +19,15 @@ package org.ethereum.core;
 
 import co.rsk.core.Coin;
 import co.rsk.core.RskAddress;
+import co.rsk.core.bc.AccountInformationProvider;
+import co.rsk.db.RepositorySnapshot;
+import co.rsk.test.World;
+import org.bouncycastle.util.encoders.Hex;
 import org.ethereum.config.Constants;
 import org.ethereum.core.transaction.SetCodeAuthorization;
 import org.ethereum.core.transaction.TransactionType;
 import org.ethereum.core.transaction.parser.util.AuthorizationListCodec;
+import org.ethereum.core.transaction.parser.util.CommonParsingUtils;
 import org.ethereum.crypto.ECKey;
 import org.ethereum.crypto.HashUtil;
 import org.ethereum.crypto.signature.ECDSASignature;
@@ -30,10 +35,10 @@ import org.ethereum.rpc.CallArguments;
 import org.ethereum.util.ByteUtil;
 import org.ethereum.util.RLP;
 import org.ethereum.util.RLPList;
+import org.ethereum.vm.DataWord;
 
 import java.math.BigInteger;
 import java.util.List;
-import java.util.function.Supplier;
 
 /**
  * Shared fixtures for RSKIP-545 (Type 4 / EIP-7702) unit tests.
@@ -49,8 +54,51 @@ public final class Rskip545TestSupport {
     public static final byte[] EMPTY_AUTH_LIST = RLP.encodeList();
     public static final RskAddress DEFAULT_DELEGATE =
             new RskAddress("0x0000000000000000000000000000000000000003");
+    /** The delegate address of the RSKIP-545 test cases, and its delegation indicator. */
+    public static final RskAddress SPEC_DELEGATE =
+            new RskAddress("0x1234567890123456789012345678901234567890");
+    public static final byte[] INDICATOR_TO_SPEC_DELEGATE =
+            Hex.decode("ef01001234567890123456789012345678901234567890");
+
+    /**
+     * A delegate for the protocol-credit tests. Each run of its code adds 1 to storage slot 0 of the
+     * account it runs as, so slot 0 counts the runs. The incrementer is deployed at the spec's
+     * delegate address.
+     */
+    public static final RskAddress SLOT_0_INCREMENTER = SPEC_DELEGATE;
+    /** PUSH1 1 PUSH1 0 SLOAD ADD PUSH1 0 SSTORE STOP. */
+    public static final byte[] SLOT_0_INCREMENTING_CODE = Hex.decode("60016000540160005500");
+    public static final byte[] INDICATOR_TO_SLOT_0_INCREMENTER = INDICATOR_TO_SPEC_DELEGATE;
 
     private Rskip545TestSupport() {
+    }
+
+    /**
+     * Init code that deploys {@code runtime}:
+     * PUSH1 len, PUSH1 12, PUSH1 0, CODECOPY, PUSH1 len, PUSH1 0, RETURN, runtime.
+     */
+    public static byte[] initCodeReturning(byte[] runtime) {
+        if (runtime.length > 255) {
+            throw new IllegalArgumentException("Test runtime must fit in one-byte PUSH1 length");
+        }
+        byte len = (byte) runtime.length;
+        return ByteUtil.merge(new byte[]{0x60, len, 0x60, 0x0c, 0x60, 0x00, 0x39, 0x60, len, 0x60, 0x00, (byte) 0xf3}, runtime);
+    }
+
+    /** Deploys the slot-0 incrementer and delegates the account to it, as a set-code transaction would. */
+    public static void delegateToSlot0Incrementer(Repository repository, RskAddress account) {
+        saveContract(repository, SLOT_0_INCREMENTER, SLOT_0_INCREMENTING_CODE);
+        saveDelegation(repository, account, INDICATOR_TO_SLOT_0_INCREMENTER);
+    }
+
+    /** Slot 0 of the account, zero when it was never written. */
+    public static DataWord storageSlot0(AccountInformationProvider repository, RskAddress account) {
+        DataWord value = repository.getStorageValue(account, DataWord.ZERO);
+        return value == null ? DataWord.ZERO : value;
+    }
+
+    public static RepositorySnapshot snapshotAtBest(World world) {
+        return world.getRepositoryLocator().snapshotAt(world.getBlockChain().getBestBlock().getHeader());
     }
 
     /**
@@ -62,10 +110,11 @@ public final class Rskip545TestSupport {
             BigInteger nonce,
             byte chainId
     ) {
+        byte[] nonceBytes = CommonParsingUtils.unsignedBytes(nonce);
         byte[] rlpEncoded = RLP.encodeList(
                 RLP.encodeBigInteger(BigInteger.valueOf(chainId & 0xFF)),
                 RLP.encodeElement(delegate.getBytes()),
-                RLP.encodeElement(nonce.toByteArray())
+                RLP.encodeElement(nonceBytes)
         );
         byte[] payload = new byte[1 + rlpEncoded.length];
         payload[0] = 0x05;
@@ -75,7 +124,7 @@ public final class Rskip545TestSupport {
         return new SetCodeAuthorization(
                 BigInteger.valueOf(chainId & 0xFF),
                 delegate,
-                nonce.toByteArray(),
+                nonceBytes,
                 signature
         );
     }
@@ -105,7 +154,7 @@ public final class Rskip545TestSupport {
         return new SetCodeAuthorization(
                 chainId,
                 base.getAddress(),
-                base.getNonce(),
+                base.getNonceBytes(),
                 base.getSignature());
     }
 
@@ -154,10 +203,30 @@ public final class Rskip545TestSupport {
     }
 
     /**
-     * Builds an unsigned Type 4 transaction from JSON-RPC-shaped arguments ({@link Transaction#fromCallArguments}).
+     * Builds an unsigned Type 1, 2 or 4 transaction with default fields.
      */
-    public static Transaction unsignedType4FromCallArguments(byte[] data, Supplier<String> nonceSupplier) {
-        return Transaction.fromCallArguments(defaultType4CallArguments(data), nonceSupplier, REGTEST_CHAIN_ID);
+    public static Transaction typedTransaction(TransactionType type) {
+        TransactionBuilder builder = Transaction.builder()
+                .type(type)
+                .chainId(REGTEST_CHAIN_ID)
+                .nonce(BigInteger.ONE)
+                .gasLimit(BigInteger.valueOf(21_000))
+                .receiveAddress(DEFAULT_RECEIVER)
+                .value(Coin.ZERO)
+                .accessList(EMPTY_ACCESS_LIST);
+        return switch (type) {
+            case TYPE_1 -> builder.gasPrice(Coin.valueOf(10)).build();
+            case TYPE_2 -> builder
+                    .maxPriorityFeePerGas(DEFAULT_MAX_PRIORITY)
+                    .maxFeePerGas(DEFAULT_MAX_FEE)
+                    .build();
+            case TYPE_4 -> builder
+                    .maxPriorityFeePerGas(DEFAULT_MAX_PRIORITY)
+                    .maxFeePerGas(DEFAULT_MAX_FEE)
+                    .authorizationList(List.of(minimalAuthorization(REGTEST_CHAIN_ID)))
+                    .build();
+            default -> throw new IllegalArgumentException("Not a typed transaction: " + type);
+        };
     }
 
     public static CallArguments defaultType4CallArguments(byte[] data) {
@@ -187,10 +256,6 @@ public final class Rskip545TestSupport {
         return entry;
     }
 
-    public static RLPList buildType4RlpList(byte[] authListBytes) {
-        return buildType4RlpList(DEFAULT_RECEIVER, authListBytes);
-    }
-
     public static RLPList buildType4RlpList(RskAddress to, byte[] authListBytes) {
         return RLP.decodeList(RLP.encodeList(defaultSignedType4Fields(to, authListBytes)));
     }
@@ -208,8 +273,8 @@ public final class Rskip545TestSupport {
                 EMPTY_ACCESS_LIST,
                 authListBytes,
                 RLP.encodeByte((byte) 0),
-                RLP.encodeElement(new byte[32]),
-                RLP.encodeElement(new byte[32])
+                RLP.encodeElement(Rskip546TestSupport.signatureWord()),
+                RLP.encodeElement(Rskip546TestSupport.signatureWord())
         };
     }
 
@@ -226,7 +291,7 @@ public final class Rskip545TestSupport {
 
     /**
      * Builds a valid authorization then replaces {@code s} with the high-{@code s} malleated counterpart
-     * ({@code n - s}), which must be rejected per EIP-2 during tuple processing.
+     * ({@code n - s}), which must be rejected per EIP-2 / RSKIP-545 during tuple processing.
      */
     public static SetCodeAuthorization createHighSAuthorization(
             ECKey authorityKey,
@@ -241,7 +306,7 @@ public final class Rskip545TestSupport {
                 org.bouncycastle.util.BigIntegers.asUnsignedByteArray(highS),
                 valid.getSignature().getV()
         );
-        return new SetCodeAuthorization(valid.getChainId(), valid.getAddress(), valid.getNonce(), highSig);
+        return new SetCodeAuthorization(valid.getChainId(), valid.getAddress(), valid.getNonceBytes(), highSig);
     }
 
     /**
@@ -262,10 +327,11 @@ public final class Rskip545TestSupport {
     ) {
         byte[][] fields = new byte[][]{
                 RLP.encodeByte(REGTEST_CHAIN_ID),
-                RLP.encodeElement(BigInteger.ZERO.toByteArray()),
+                RLP.encodeElement(new byte[0]),
                 RLP.encodeCoinNonNullZero(DEFAULT_MAX_PRIORITY),
                 RLP.encodeCoinNonNullZero(DEFAULT_MAX_FEE),
-                RLP.encodeElement(gasLimit.toByteArray()),
+                // minimal big-endian: the typed raw parser rejects a non-canonical gas limit
+                RLP.encodeElement(ByteUtil.stripLeadingZeroes(gasLimit.toByteArray(), ByteUtil.EMPTY_BYTE_ARRAY)),
                 RLP.encodeRskAddress(to),
                 RLP.encodeBigInteger(BigInteger.ZERO),
                 RLP.encodeElement(new byte[0]),
@@ -276,6 +342,25 @@ public final class Rskip545TestSupport {
                 RLP.encodeElement(null)
         };
         return Transaction.fromRaw(buildRawType4Bytes(fields));
+    }
+
+    /**
+     * Replaces any existing account with one holding empty storage and the given code, so its
+     * balance and nonce become zero.
+     */
+    public static void saveContract(Repository repository, RskAddress account, byte[] code) {
+        repository.createAccount(account);
+        repository.initializeStorage(account);
+        repository.saveCode(account, code);
+    }
+
+    /**
+     * Writes a delegation directly into state, as a set-code transaction would have. Like
+     * {@link #saveContract}, it replaces any existing account, so its balance and nonce become zero.
+     */
+    public static void saveDelegation(Repository repository, RskAddress authority, byte[] indicator) {
+        saveContract(repository, authority, indicator);
+        repository.setDelegationAuthority(authority);
     }
 
     private static byte[] reencodeAuthTupleField(org.ethereum.util.RLPElement element, int fieldIndex) {

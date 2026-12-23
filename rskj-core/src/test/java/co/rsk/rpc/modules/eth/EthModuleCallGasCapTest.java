@@ -91,6 +91,17 @@ class EthModuleCallGasCapTest {
     }
 
     @Test
+    void call_zeroPaddedGas_isReadByValue() {
+        CallArguments args = callArgs("0x000000000000000001");
+
+        RskJsonRpcRequestException error = assertThrows(RskJsonRpcRequestException.class,
+                () -> ethModule.call(TransactionFactoryHelper.toCallArgumentsParam(args), new BlockIdentifierParam("latest")));
+
+        assertEquals(-32010, error.getCode());
+        assertEquals("Not enough gas for transaction execution: tx needs: 21000 tx sent: 1", error.getMessage());
+    }
+
+    @Test
     void call_zeroPaddedGasBelowCostOfAPrecompileCall_runsOutOfGas() {
         // 0x5238 = 21,048, 18 gas short of the 21,066 this identity call costs.
         CallArguments args = callArgs("0x000000000000000000005238", IDENTITY_PRECOMPILE, IDENTITY_INPUT);

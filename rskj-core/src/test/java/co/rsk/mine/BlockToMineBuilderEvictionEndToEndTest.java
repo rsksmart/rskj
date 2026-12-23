@@ -155,13 +155,13 @@ class BlockToMineBuilderEvictionEndToEndTest {
 
         // The included tx's execution is intercepted by the throwing factory, so it need not be funded.
         includedTx = buildSignedTransaction();
-        when(minerUtils.getAllTransactions(any(), any(), any())).thenReturn(new ArrayList<>());
+        when(minerUtils.getAllTransactions(any(), any(), any(), any())).thenReturn(new ArrayList<>());
     }
 
     @Test
     void build_whenTxExecutionThrowsError_doesNotPropagateAndEvictsTxFromPool() {
         // given the pool serves the failing tx for this build.
-        when(minerUtils.filterTransactions(any(), any(), any(), any(), any(), anyBoolean(), any()))
+        when(minerUtils.filterTransactions(any(), any(), any(), any(), any(), any()))
                 .thenReturn(new ArrayList<>(Collections.singletonList(includedTx)));
 
         List<BlockHeader> mainchainHeaders = Collections.singletonList(genesis.getHeader());
@@ -182,7 +182,7 @@ class BlockToMineBuilderEvictionEndToEndTest {
     @Test
     void build_afterErrorTxEvicted_subsequentBuildProducesBlockAndIsNotRePoisoned() {
         // given the pool serves the failing tx on the first build; once evicted it no longer serves it.
-        when(minerUtils.filterTransactions(any(), any(), any(), any(), any(), anyBoolean(), any()))
+        when(minerUtils.filterTransactions(any(), any(), any(), any(), any(), any()))
                 .thenReturn(new ArrayList<>(Collections.singletonList(includedTx)))
                 .thenReturn(new ArrayList<>());
 

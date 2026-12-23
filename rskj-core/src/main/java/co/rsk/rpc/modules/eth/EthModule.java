@@ -40,6 +40,7 @@ import org.ethereum.core.CallTransaction;
 import org.ethereum.core.Repository;
 import org.ethereum.core.Transaction;
 import org.ethereum.core.TransactionExecutor;
+import org.ethereum.core.transaction.TransactionType;
 import org.ethereum.datasource.HashMapDB;
 import org.ethereum.db.MutableRepository;
 import org.ethereum.rpc.CallArguments;
@@ -164,10 +165,9 @@ public class EthModule
 
         String hReturn = null;
         try {
-            ProgramResult programResult = mutableRepository != null ?
-                    callConstant(callArgs, block, mutableRepository, overrideablePrecompiledContracts) :
-                    callConstant(callArgs, block);
-
+            ProgramResult programResult = mutableRepository != null
+                    ? callConstant(callArgs, block, mutableRepository, overrideablePrecompiledContracts)
+                    : callConstant(callArgs, block);
             handleTransactionRevertIfHappens(programResult);
             handleTransactionExceptionIfHappens("eth_call", programResult);
             hReturn = HexUtils.toUnformattedJsonHex(programResult.getHReturn());
@@ -177,6 +177,20 @@ public class EthModule
         } finally {
             LOGGER.debug("eth_call(): {}", hReturn);
         }
+    }
+
+    @VisibleForTesting
+    public ProgramResult callConstant(CallArguments args, Block executionBlock) {
+        CallArgumentsToByteArray hexArgs = new CallArgumentsToByteArray(args);
+        ReversibleTransactionExecutor.ReversibleTransactionParams params = buildParams(hexArgs, hexArgs.gasLimitForCall(this.gasCallCap), this.chainId);
+        return reversibleTransactionExecutor.executeTransactionAtBlock(executionBlock, executionBlock.getCoinbase(), params);
+    }
+
+    public ProgramResult callConstant(CallArguments args, Block executionBlock,
+                                       MutableRepository snapshot, OverrideablePrecompiledContracts precompiledContracts) {
+        CallArgumentsToByteArray hexArgs = new CallArgumentsToByteArray(args);
+        ReversibleTransactionExecutor.ReversibleTransactionParams params = buildParams(hexArgs, hexArgs.gasLimitForCall(this.gasCallCap), this.chainId);
+        return reversibleTransactionExecutor.executeTransactionOnSnapshot(snapshot, executionBlock, executionBlock.getCoinbase(), precompiledContracts, params);
     }
 
     private void validateStateOverrideAllowance(boolean shouldPerformStateOverride) {
@@ -236,17 +250,13 @@ public class EthModule
         String estimation = null;
         try {
             CallArgumentsToByteArray hexArgs = new CallArgumentsToByteArray(args.toCallArguments());
+            ReversibleTransactionExecutor.ReversibleTransactionParams params = buildParams(hexArgs, ByteUtil.longToBytes(gasEstimationCap), this.chainId);
 
             TransactionExecutor executor = reversibleTransactionExecutor.estimateGas(
                     block,
                     block.getCoinbase(),
-                    hexArgs.getGasPrice(),
-                    ByteUtil.longToBytes(gasEstimationCap),
-                    hexArgs.getToAddress(),
-                    hexArgs.getValue(),
-                    hexArgs.getData(),
-                    hexArgs.getFromAddress(),
-                    snapshot
+                    snapshot,
+                    params
             );
 
             ProgramResult res = executor.getResult();
@@ -304,34 +314,21 @@ public class EthModule
         return HexUtils.toJsonHex(new byte[]{chainId});
     }
 
-    @VisibleForTesting
-    public ProgramResult callConstant(CallArguments args, Block executionBlock) {
-        CallArgumentsToByteArray hexArgs = new CallArgumentsToByteArray(args);
-        return reversibleTransactionExecutor.executeTransaction(
-                executionBlock,
-                executionBlock.getCoinbase(),
+    private static ReversibleTransactionExecutor.ReversibleTransactionParams buildParams(CallArgumentsToByteArray hexArgs, byte[] gasLimit, byte nodeChainId) {
+        TransactionType type = hexArgs.resolveType();
+        return new ReversibleTransactionExecutor.ReversibleTransactionParams(
                 hexArgs.getGasPrice(),
-                hexArgs.gasLimitForCall(this.gasCallCap),
-                hexArgs.getToAddress(),
-                hexArgs.getValue(),
-                hexArgs.getData(),
-                hexArgs.getFromAddress()
-        );
-    }
-
-    public ProgramResult callConstant(CallArguments args, Block executionBlock, RepositorySnapshot snapshot, PrecompiledContracts precompiledContracts) {
-        CallArgumentsToByteArray hexArgs = new CallArgumentsToByteArray(args);
-        return reversibleTransactionExecutor.executeTransaction(
-                snapshot,
-                executionBlock,
-                executionBlock.getCoinbase(),
-                hexArgs.getGasPrice(),
-                hexArgs.gasLimitForCall(this.gasCallCap),
+                gasLimit,
                 hexArgs.getToAddress(),
                 hexArgs.getValue(),
                 hexArgs.getData(),
                 hexArgs.getFromAddress(),
-                precompiledContracts
+                hexArgs.getAuthorizationList(),
+                hexArgs.getChainId(type, nodeChainId),
+                type,
+                hexArgs.getAccessListBytes(),
+                hexArgs.getMaxPriorityFeePerGasBytes(),
+                hexArgs.getMaxFeePerGasBytes()
         );
     }
 

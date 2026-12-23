@@ -20,6 +20,7 @@ package co.rsk.core.bc.transactionexecutor;
 import co.rsk.blockchain.utils.BlockGenerator;
 import co.rsk.config.TestSystemProperties;
 import co.rsk.core.Coin;
+import co.rsk.core.RskAddress;
 import co.rsk.core.TransactionExecutorFactory;
 import org.ethereum.config.Constants;
 import org.ethereum.config.blockchain.upgrades.ActivationConfig;
@@ -28,11 +29,15 @@ import org.ethereum.core.Account;
 import org.ethereum.core.Block;
 import org.ethereum.core.BlockFactory;
 import org.ethereum.core.BlockTxSignatureCache;
+import org.ethereum.core.DelegationCodeResolver;
 import org.ethereum.core.ReceivedTxSignatureCache;
 import org.ethereum.core.Repository;
+import org.ethereum.core.Rskip545TestSupport;
 import org.ethereum.core.Transaction;
 import org.ethereum.core.TransactionExecutor;
 import org.ethereum.core.TransactionReceipt;
+import org.ethereum.core.transaction.TransactionType;
+import org.ethereum.crypto.ECKey;
 import org.ethereum.db.BlockStoreDummy;
 import org.ethereum.vm.DataWord;
 import org.ethereum.vm.program.invoke.ProgramInvokeFactoryImpl;
@@ -44,6 +49,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import java.math.BigInteger;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.List;
 
 import static co.rsk.RskTestUtils.createRepository;
 import static co.rsk.core.bc.BlockExecutorTest.createAccount;
@@ -105,7 +111,7 @@ class FailingPrecompileDirectCallTest {
         track = createRepository().startTracking();
         sender = createAccount("failingPrecompileSender", track, Coin.valueOf(SENDER_INITIAL_BALANCE));
         track.createAccount(FAILING_PRECOMPILE_ADDR);
-        track.setupContract(FAILING_PRECOMPILE_ADDR);
+        track.initializeStorage(FAILING_PRECOMPILE_ADDR);
         track.commit();
 
         BlockGenerator blockGenerator = new BlockGenerator(Constants.regtest(), activationConfig);
@@ -171,6 +177,41 @@ class FailingPrecompileDirectCallTest {
         assertEquals(BigInteger.ONE, track.getNonce(sender.getAddress()));
         assertEquals(Coin.valueOf(900_000L), track.getBalance(sender.getAddress()));
         assertEquals(Coin.ZERO, track.getBalance(FAILING_PRECOMPILE_ADDR));
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void delegationProcessedBeforeFailingCallSurvives(boolean rskip692Active) {
+        setUp(rskip692Active);
+        byte chainId = config.getNetworkConstants().getChainId();
+        ECKey authorityKey = new ECKey();
+        RskAddress authority = new RskAddress(authorityKey.getAddress());
+        RskAddress delegate = new RskAddress(new ECKey().getAddress());
+
+        Transaction tx = Transaction.builder()
+                .type(TransactionType.TYPE_4)
+                .chainId(chainId)
+                .nonce(BigInteger.ZERO)
+                .gasLimit(BigInteger.valueOf(GAS_LIMIT))
+                .maxPriorityFeePerGas(Coin.valueOf(GAS_PRICE))
+                .maxFeePerGas(Coin.valueOf(GAS_PRICE))
+                .receiveAddress(FAILING_PRECOMPILE_ADDR)
+                .value(BigInteger.valueOf(VALUE))
+                .data(new byte[]{WRITE_STORAGE | EMIT_LOG})
+                .authorizationList(List.of(
+                        Rskip545TestSupport.createSignedAuthorization(authorityKey, delegate, BigInteger.ZERO, chainId)))
+                .build();
+        tx.sign(sender.getEcKey().getPrivKeyBytes());
+
+        TransactionExecutor executor = execute(tx);
+
+        assertNotNull(executor.getResult().getException());
+        assertArrayEquals(DelegationCodeResolver.createDelegatedCode(delegate), track.getCode(authority));
+        assertEquals(BigInteger.ONE, track.getNonce(authority));
+        if (rskip692Active) {
+            assertNull(track.getStorageValue(FAILING_PRECOMPILE_ADDR, STORAGE_KEY));
+            assertTrue(executor.getReceipt().getLogInfoList().isEmpty());
+        }
     }
 
     @ParameterizedTest
