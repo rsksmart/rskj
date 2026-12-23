@@ -91,6 +91,9 @@ public class Bridge extends PrecompiledContracts.PrecompiledContract {
     public static final CallTransaction.Function REGISTER_BTC_TRANSACTION = BridgeMethods.REGISTER_BTC_TRANSACTION.getFunction();
     // No parameters, the current rsk tx is used as input.
     public static final CallTransaction.Function RELEASE_BTC = BridgeMethods.RELEASE_BTC.getFunction();
+    // No parameters, the current rsk tx is used as input. Same as RELEASE_BTC, but the destination
+    // is the requester's native segwit (P2WPKH) address.
+    public static final CallTransaction.Function RELEASE_BTC_TO = BridgeMethods.RELEASE_BTC_TO.getFunction();
     // Parameters:
     // Federator public key.
     // Transaction signature array, one for each btc tx input.
@@ -614,6 +617,19 @@ public class Bridge extends PrecompiledContracts.PrecompiledContract {
         }
     }
 
+    public void releaseBtcTo(Object[] args) throws VMException {
+        logger.trace("releaseBtcTo");
+
+        try {
+            bridgeSupport.releaseBtcTo(rskTx, (String) args[0]);
+        } catch (Program.OutOfGasException e) {
+            throw e;
+        } catch (Exception e) {
+            logger.warn("Exception in releaseBtcTo", e);
+            throw new VMException("Exception in releaseBtcTo", e);
+        }
+    }
+
     public void addSignature(Object[] args) throws VMException {
         logger.trace("addSignature");
 
@@ -859,10 +875,10 @@ public class Bridge extends PrecompiledContracts.PrecompiledContract {
 
     public String getRetiringFederationAddress(Object[] args) {
         logger.trace("getRetiringFederationAddress");
-        Optional<Address> address = bridgeSupport.getRetiringFederationAddress();
+        Optional<LegacyAddress> address = bridgeSupport.getRetiringFederationAddress();
 
         // When there's no address, empty string is returned
-        return address.map(Address::toBase58).orElse("");
+        return address.map(LegacyAddress::toBase58).orElse("");
 
     }
 
@@ -1055,7 +1071,7 @@ public class Bridge extends PrecompiledContracts.PrecompiledContract {
         logger.trace("getProposedFederationAddress");
         
         return bridgeSupport.getProposedFederationAddress()
-            .map(Address::toBase58)
+            .map(LegacyAddress::toBase58)
             .orElse("");
     }
 
@@ -1352,7 +1368,7 @@ public class Bridge extends PrecompiledContracts.PrecompiledContract {
             Keccak256 derivationArgumentsHash = new Keccak256((byte[]) args[3]);
             // Parse data to create BTC user refund address with version and hash
             byte[] refundAddressInfo = (byte[]) args[4];
-            Address userRefundAddress = BridgeUtils.deserializeBtcAddressWithVersion(
+            LegacyAddress userRefundAddress = BridgeUtils.deserializeBtcAddressWithVersion(
                 bridgeConstants.getBtcParams(),
                 activations,
                 refundAddressInfo
@@ -1361,7 +1377,7 @@ public class Bridge extends PrecompiledContracts.PrecompiledContract {
             RskAddress lbcAddress = new RskAddress((DataWord) args[5]);
             // Parse data to create BTC liquidity provider address with version and hash
             byte[] lpAddressInfo = (byte[]) args[6];
-            Address lpBtcAddress = BridgeUtils.deserializeBtcAddressWithVersion(
+            LegacyAddress lpBtcAddress = BridgeUtils.deserializeBtcAddressWithVersion(
                 bridgeConstants.getBtcParams(),
                 activations,
                 lpAddressInfo

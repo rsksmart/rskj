@@ -32,6 +32,7 @@ import co.rsk.bitcoinj.core.TransactionInput;
 import co.rsk.bitcoinj.core.UTXO;
 import co.rsk.bitcoinj.core.UTXOProviderException;
 import co.rsk.bitcoinj.script.Script;
+import co.rsk.bitcoinj.script.ScriptBuilder;
 import co.rsk.bitcoinj.wallet.RedeemData;
 import co.rsk.bitcoinj.wallet.SendRequest;
 import co.rsk.bitcoinj.wallet.Wallet;
@@ -96,10 +97,14 @@ public class ReleaseTransactionBuilder {
     }
 
     public BuildResult buildAmountTo(Address to, Coin amount) {
+        return buildAmountTo(ScriptBuilder.createOutputScript(to), amount, to.toString());
+    }
+
+    public BuildResult buildAmountTo(Script destinationScript, Coin amount, String destinationLabel) {
         return buildWithConfiguration((SendRequest sr) -> {
-            sr.tx.addOutput(amount, to);
+            sr.tx.addOutput(amount, destinationScript);
             sr.changeAddress = changeAddress;
-        }, String.format("sending %s to %s", amount, to));
+        }, String.format("sending %s to %s", amount, destinationLabel));
     }
 
     public BuildResult buildBatchedPegouts(List<ReleaseRequestQueue.Entry> entries) {
@@ -109,7 +114,7 @@ public class ReleaseTransactionBuilder {
 
         return buildWithConfiguration((SendRequest sr) -> {
             for (ReleaseRequestQueue.Entry entry : entries) {
-                sr.tx.addOutput(entry.getAmount(), entry.getDestination());
+                sr.tx.addOutput(entry.getAmount(), entry.getDestinationScript());
             }
             sr.changeAddress = changeAddress;
         }, String.format("batching %d pegouts", entries.size()));

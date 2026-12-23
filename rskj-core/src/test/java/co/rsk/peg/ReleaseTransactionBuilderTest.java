@@ -3758,10 +3758,10 @@ class ReleaseTransactionBuilderTest {
 
         private void assertPegoutRequestsAreIncludedAsUserOutputs(List<Entry> pegoutRequests,
                                                                   List<TransactionOutput> outputs) {
-            Map<Address, ArrayDeque<Entry>> byDestination = new HashMap<>();
+            Map<String, ArrayDeque<Entry>> byDestination = new HashMap<>();
             for (Entry request : pegoutRequests) {
                 byDestination
-                    .computeIfAbsent(request.getDestination(), k -> new ArrayDeque<>())
+                    .computeIfAbsent(request.getDestination().toString(), k -> new ArrayDeque<>())
                     .addLast(request);
             }
 
@@ -3769,7 +3769,7 @@ class ReleaseTransactionBuilderTest {
                 Address outputDestination = getDestinationAddress(output);
                 Coin outputAmount = output.getValue();
 
-                ArrayDeque<Entry> queue = byDestination.get(outputDestination);
+                ArrayDeque<Entry> queue = byDestination.get(outputDestination.toString());
                 Entry pegoutRequest = queue.removeFirst();
                 // ensure the transaction output does not exceed the original pegout request amount
                 // (outputAmount <= pegoutRequestAmount). The output is below/equal because fees are

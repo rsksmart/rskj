@@ -103,10 +103,10 @@ class ReleaseRequestQueueTest {
 
         assertEquals(0, queue.getEntriesWithoutHash().size());
 
-        queue.add(mock(Address.class), Coin.COIN, mock(Keccak256.class));
+        queue.add(mockAddress(5), Coin.COIN, mock(Keccak256.class));
         assertEquals(0, queue.getEntriesWithoutHash().size());
 
-        queue.add(mock(Address.class), Coin.COIN);
+        queue.add(mockAddress(5), Coin.COIN);
         assertEquals(1, queue.getEntriesWithoutHash().size());
     }
 
@@ -116,10 +116,10 @@ class ReleaseRequestQueueTest {
 
         assertEquals(0, queue.getEntriesWithHash().size());
 
-        queue.add(mock(Address.class), Coin.COIN);
+        queue.add(mockAddress(5), Coin.COIN);
         assertEquals(0, queue.getEntriesWithHash().size());
 
-        queue.add(mock(Address.class), Coin.COIN, mock(Keccak256.class));
+        queue.add(mockAddress(5), Coin.COIN, mock(Keccak256.class));
         assertEquals(1, queue.getEntriesWithHash().size());
 
     }

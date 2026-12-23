@@ -118,6 +118,7 @@ public enum ConsensusRule {
     RSKIP551("rskip551"), // Disable RSKIP459
     RSKIP552("rskip552"), // Blake2F improvements in data handling
     RSKIP559("rskip559"), // Pegouts deterministic sorting
+    RSKIP560("rskip560"), // PoC placeholder: peg-out to legacy, p2sh-segwit, bech32 or bech32m destinations derived from the requester's public key
     ;
 
     private final String configKey;

@@ -992,7 +992,7 @@ class BridgeSerializationUtilsTest {
 
         LockWhitelist lockWhitelist = new LockWhitelist(
             Arrays.stream(addressesBytes)
-                .map(bytes -> new Address(TESTNET_PARAMETERS, bytes))
+                .map(bytes -> new LegacyAddress(TESTNET_PARAMETERS, bytes))
                 .collect(Collectors.toMap(Function.identity(), k -> new OneOffWhiteListEntry(k, maxToTransfer))),
             0);
 

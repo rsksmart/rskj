@@ -1665,7 +1665,7 @@ public class BridgeSupportIT {
 
         releaseWithChangeTx.addInput(Sha256Hash.ZERO_HASH, 0, retiringFederation.getRedeemScript());
 
-        Address randomAddress = new Address(params, Hex.decode("4a22c3c4cbb31e4d03b15550636762bda0baf85a"));
+        Address randomAddress = new LegacyAddress(params, Hex.decode("4a22c3c4cbb31e4d03b15550636762bda0baf85a"));
         releaseWithChangeTx.addOutput(Coin.COIN, randomAddress);
 
         Coin changeValue = Coin.COIN.plus(Coin.COIN);

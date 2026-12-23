@@ -25,6 +25,10 @@ public class BitcoinUtils {
     private static final int MINIMUM_WITNESS_COMMITMENT_SIZE = WITNESS_COMMITMENT_LENGTH + 2; // 1 extra byte for OP_RETURN and another one for data length
     private static final Logger logger = LoggerFactory.getLogger(BitcoinUtils.class);
     private static final int FIRST_INPUT_INDEX = 0;
+    private static final int PUB_KEY_HASH_LENGTH = 20;
+    private static final String MAINNET_SEGWIT_HRP = "bc";
+    private static final String TESTNET_SEGWIT_HRP = "tb";
+    private static final String REGTEST_SEGWIT_HRP = "bcrt";
 
     private BitcoinUtils() { }
 
@@ -264,6 +268,65 @@ public class BitcoinUtils {
         return new ScriptBuilder()
             .data(segwitScriptSig.getProgram())
             .build();
+    }
+
+    /**
+     * Builds the {@code OP_0 <20-byte pubKeyHash>} scriptPubKey that pays to a
+     * witness version 0 pay-to-witness-public-key-hash address.
+     */
+    public static Script createP2wpkhOutputScript(byte[] pubKeyHash) {
+        if (pubKeyHash == null || pubKeyHash.length != PUB_KEY_HASH_LENGTH) {
+            throw new IllegalArgumentException("A P2WPKH witness program must be 20 bytes long");
+        }
+
+        return new ScriptBuilder()
+            .smallNum(0)
+            .data(pubKeyHash)
+            .build();
+    }
+
+    /**
+     * Renders a witness version 0 P2WPKH witness program as its bech32 address, e.g.
+     * {@code bc1q...} on mainnet.
+     */
+    public static String encodeP2wpkhAddress(NetworkParameters networkParameters, byte[] pubKeyHash) {
+        if (pubKeyHash == null || pubKeyHash.length != PUB_KEY_HASH_LENGTH) {
+            throw new IllegalArgumentException("A P2WPKH witness program must be 20 bytes long");
+        }
+
+        return SegwitAddress.fromHash(networkParameters, pubKeyHash).toBech32();
+    }
+
+
+    /** True if the script is {@code OP_0 <20-byte pubKeyHash>}. */
+    public static boolean isP2wpkhOutputScript(Script outputScript) {
+        List<ScriptChunk> chunks = outputScript.getChunks();
+
+        return chunks.size() == 2
+            && chunks.get(0).equalsOpCode(OP_0)
+            && chunks.get(1).data != null
+            && chunks.get(1).data.length == PUB_KEY_HASH_LENGTH;
+    }
+
+    /**
+     * The bech32 human-readable part for the network, per BIP173. Mapped explicitly rather
+     * than with a catch-all default, so that a network the bridge does not know about fails
+     * loudly instead of silently rendering destinations with testnet's prefix.
+     */
+    public static String getSegwitHrp(NetworkParameters networkParameters) {
+        String networkId = networkParameters.getId();
+        if (NetworkParameters.ID_MAINNET.equals(networkId)) {
+            return MAINNET_SEGWIT_HRP;
+        }
+        if (NetworkParameters.ID_REGTEST.equals(networkId)) {
+            return REGTEST_SEGWIT_HRP;
+        }
+        // the unit test network shares testnet's address encodings
+        if (NetworkParameters.ID_TESTNET.equals(networkId) || NetworkParameters.ID_UNITTESTNET.equals(networkId)) {
+            return TESTNET_SEGWIT_HRP;
+        }
+
+        throw new IllegalArgumentException("No segwit address prefix is defined for network " + networkId);
     }
 
     public static BtcTransaction getTransactionWithoutWitness(BtcTransaction btcTransaction) {

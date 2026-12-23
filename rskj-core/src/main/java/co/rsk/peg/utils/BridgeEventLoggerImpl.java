@@ -231,7 +231,10 @@ public class BridgeEventLoggerImpl implements BridgeEventLogger {
         if (activations.isActive(ConsensusRule.RSKIP326)) {
             logReleaseBtcRequestReceived(sender.toHexString(), btcDestinationAddress.toString(), amountInWeis);
         } else {
-            logReleaseBtcRequestReceived(sender.toHexString(), btcDestinationAddress.getHash160(), amountInWeis.toBitcoin());
+            // Before RSKIP326 the event carried the bare 20-byte hash, which only a legacy
+            // destination has. A non-legacy one cannot reach this branch: releaseBtcTo is only
+            // callable once RSKIP326 is active.
+            logReleaseBtcRequestReceived(sender.toHexString(), ((LegacyAddress) btcDestinationAddress).getHash160(), amountInWeis.toBitcoin());
         }
     }
 
@@ -244,6 +247,11 @@ public class BridgeEventLoggerImpl implements BridgeEventLogger {
         byte[] encodedData = event.encodeEventData(btcDestinationAddress, amountInSatoshis.getValue());
 
         addLog(encodedTopics, encodedData);
+    }
+
+    @Override
+    public void logReleaseBtcRequestReceivedToAddress(RskAddress sender, String btcDestinationAddress, co.rsk.core.Coin amountInWeis) {
+        logReleaseBtcRequestReceived(sender.toHexString(), btcDestinationAddress, amountInWeis);
     }
 
     private void logReleaseBtcRequestReceived(String sender, String btcDestinationAddress, co.rsk.core.Coin amountInWeis) {

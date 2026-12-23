@@ -20,6 +20,8 @@ package co.rsk.peg;
 
 import co.rsk.bitcoinj.core.Address;
 import co.rsk.bitcoinj.core.Coin;
+import co.rsk.bitcoinj.script.Script;
+import co.rsk.bitcoinj.script.ScriptBuilder;
 import co.rsk.crypto.Keccak256;
 
 import java.util.ArrayList;
@@ -35,10 +37,11 @@ import java.util.stream.Collectors;
  * @author Ariel Mendelzon
  */
 public class ReleaseRequestQueue {
+
     public static class Entry {
-        private Address destination;
-        private Coin amount;
-        private Keccak256 rskTxHash;
+        private final Address destination;
+        private final Coin amount;
+        private final Keccak256 rskTxHash;
 
         public Entry(Address destination, Coin amount, Keccak256 rskTxHash) {
             this.destination = destination;
@@ -60,6 +63,19 @@ public class ReleaseRequestQueue {
 
         public Keccak256 getRskTxHash() {
             return rskTxHash;
+        }
+
+        /**
+         * The scriptPubKey this peg-out must pay to. The dispatch by address type lives in
+         * bitcoinj-thin, so a legacy entry produces exactly the script it always did.
+         */
+        public Script getDestinationScript() {
+            return ScriptBuilder.createOutputScript(destination);
+        }
+
+        /** The destination rendered the way the requester would recognize it. */
+        public String getDestinationLabel() {
+            return destination.toString();
         }
 
         @Override
