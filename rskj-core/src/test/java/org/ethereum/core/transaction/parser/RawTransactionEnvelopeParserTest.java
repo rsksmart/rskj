@@ -286,11 +286,13 @@ class RawTransactionEnvelopeParserTest {
     }
 
     @Test
-    void parse_typedWithoutChainId_throws() {
+    void parse_typedWithoutChainId_usesTheDefault() {
         CallArguments args = typedArgs("0x2");
         args.setChainId(null);
 
-        assertRpcRejects(args, RskJsonRpcRequestException.class, "Typed transaction requires chainId");
+        Transaction tx = Transaction.fromCallArguments(args, null, (byte) 200);
+
+        assertEquals((byte) 200, tx.getChainId());
     }
 
     private static CallArguments typedArgs(String type) {

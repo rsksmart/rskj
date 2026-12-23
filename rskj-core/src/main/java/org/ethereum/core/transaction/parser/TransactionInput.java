@@ -321,11 +321,12 @@ public final class TransactionInput {
         return chainId == 0 ? defaultChainId : chainId;
     }
 
+    static byte resolveTypedChainId(@Nullable Byte chainId, byte defaultChainId) {
+        return requireTypedChainId(chainId == null ? defaultChainId : chainId);
+    }
+
     /** Zero is rejected, not defaulted as in legacy: it would encode as an empty field the parser refuses. */
-    static byte resolveTypedChainId(@Nullable Byte chainId) {
-        if (chainId == null) {
-            throw invalidParamError("Typed transaction requires chainId");
-        }
+    private static byte requireTypedChainId(byte chainId) {
         BigInteger value = BigInteger.valueOf(Byte.toUnsignedInt(chainId));
         if (!CommonParsingUtils.isValidTypedChainId(value)) {
             throw invalidParamError(CommonParsingUtils.invalidTypedChainIdMessage(value));
@@ -336,7 +337,7 @@ public final class TransactionInput {
     /** A present JSON-RPC chainId: typed values are range-checked, a legacy one is returned as written, 0 included. */
     public static byte parseExplicitChainId(String hex, boolean typed) {
         Byte chainId = parseOptionalChainId(Objects.requireNonNull(hex, "chainId"), typed);
-        return typed ? resolveTypedChainId(chainId) : chainId;
+        return typed ? requireTypedChainId(chainId) : chainId;
     }
 
     /**

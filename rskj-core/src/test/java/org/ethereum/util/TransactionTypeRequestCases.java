@@ -93,9 +93,13 @@ public final class TransactionTypeRequestCases {
             return args;
         }
 
-        /** Asserts that {@code tx} has the expected type and keeps every fee and list field of this shape. */
+        /**
+         * Asserts that {@code tx} has the expected type, the chain id of the regtest node, and every fee and list field
+         * of this shape.
+         */
         public void assertCarriedBy(Transaction tx, CallArguments.AccessListEntry accessListEntry) {
             assertEquals(expectedType, tx.getType(), "type");
+            assertEquals((byte) 33, tx.getChainId(), "chainId");
             if (fields.contains(Field.GAS_PRICE)) {
                 assertEquals(Coin.valueOf(1), tx.getGasPrice(), "gasPrice");
             }
@@ -139,10 +143,12 @@ public final class TransactionTypeRequestCases {
 
     /** Shapes the send paths must refuse with -32602. */
     public static Stream<Shape> rejected() {
-        // eth_call refuses the last shape too, with its own message.
+        // eth_call refuses the last two shapes too, each with its own message.
         return Stream.concat(Stream.concat(rejectedEverywhere(), rejectedOnSendOnly()), Stream.of(
                 rejected("maxPriorityFeePerGas only, no type", null, CHAIN_ID, "Type 2 transaction requires maxFeePerGas",
-                        Field.MAX_PRIORITY_FEE_ONLY)));
+                        Field.MAX_PRIORITY_FEE_ONLY),
+                rejected("fee caps, chainId of another chain, no type", null, "0x1f", "Invalid chainId: 31",
+                        Field.FEE_CAPS)));
     }
 
     /** Shapes that eth_call and eth_estimateGas refuse too. */
@@ -205,6 +211,14 @@ public final class TransactionTypeRequestCases {
                 accepted("type 0x1 + gasPrice + empty accessList", "0x1", TransactionType.TYPE_1,
                         Field.GAS_PRICE, Field.EMPTY_ACCESS_LIST),
                 accepted("type 0x4 + fee caps + authorizationList", "0x4", TransactionType.TYPE_4,
+                        Field.FEE_CAPS, Field.AUTHORIZATION_LIST),
+                acceptedWithoutChainId("fee caps, no type, no chainId", null, TransactionType.TYPE_2,
+                        Field.FEE_CAPS),
+                acceptedWithoutChainId("type 0x2 + fee caps, no chainId", "0x2", TransactionType.TYPE_2,
+                        Field.FEE_CAPS),
+                acceptedWithoutChainId("gasPrice + accessList, no type, no chainId", null, TransactionType.TYPE_1,
+                        Field.GAS_PRICE, Field.ACCESS_LIST),
+                acceptedWithoutChainId("fee caps + authorizationList, no type, no chainId", null, TransactionType.TYPE_4,
                         Field.FEE_CAPS, Field.AUTHORIZATION_LIST)
         );
     }
@@ -246,7 +260,7 @@ public final class TransactionTypeRequestCases {
         if (type != null && !type.equals("0x" + implied.getByteCode())) {
             return null;
         }
-        return implied.isTyped() && !CHAIN_ID.equals(chainId) ? null : implied;
+        return implied.isTyped() && "0x0".equals(chainId) ? null : implied;
     }
 
     private static String typeMismatch(String declared, String implied) {
@@ -261,5 +275,10 @@ public final class TransactionTypeRequestCases {
     private static Shape accepted(String name, String type, TransactionType expectedType, Field first, Field... rest) {
         String chainId = expectedType == TransactionType.LEGACY ? null : CHAIN_ID;
         return new Shape(name, type, chainId, EnumSet.of(first, rest), expectedType, null);
+    }
+
+    private static Shape acceptedWithoutChainId(String name, String type, TransactionType expectedType,
+                                                Field first, Field... rest) {
+        return new Shape(name, type, null, EnumSet.of(first, rest), expectedType, null);
     }
 }

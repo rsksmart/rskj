@@ -99,7 +99,7 @@ public class Type1RawTransactionParser implements RawTransactionTypeParser<Parse
         RskAddress receiveAddress = CommonParsingUtils.defaultAddress(input.receiveAddress());
         Coin value = CommonParsingUtils.defaultValue(input.value());
         byte[] data = CommonParsingUtils.nullToEmpty(input.data());
-        byte chainId = TransactionInput.resolveTypedChainId(input.chainId());
+        byte chainId = TransactionInput.resolveTypedChainId(input.chainId(), defaultChainId);
         byte[] accessListBytes = AccessListCodec.defaultAccessListBytes(input.accessListBytes());
         byte[] gasLimitBytes = CommonParsingUtils.unsignedBytes(gasLimit);
         CommonParsingUtils.requireLegacyScalarFields(nonce, gasPrice, gasLimitBytes, value);
