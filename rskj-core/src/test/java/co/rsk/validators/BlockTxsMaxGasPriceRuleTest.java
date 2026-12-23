@@ -24,12 +24,15 @@ import com.google.common.collect.ImmutableList;
 import org.ethereum.config.blockchain.upgrades.ActivationConfig;
 import org.ethereum.config.blockchain.upgrades.ConsensusRule;
 import org.ethereum.core.Block;
+import org.ethereum.core.Rskip545TestSupport;
 import org.ethereum.core.Transaction;
 import org.ethereum.core.transaction.TransactionType;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.mockito.Mock;
 import org.mockito.Mockito;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -102,24 +105,29 @@ class BlockTxsMaxGasPriceRuleTest {
     }
 
 
-    @Test
-    void isValid_aDynamicFeeTxIsJudgedByThePriceItPaysNotByItsMaxFeePerGas() {
+    @ParameterizedTest
+    @EnumSource(value = TransactionType.class, names = {"TYPE_2", "TYPE_4"})
+    void isValid_aDynamicFeeTxIsJudgedByThePriceItPaysNotByItsMaxFeePerGas(TransactionType type) {
         when(activationConfig.isActive(ConsensusRule.RSKIP252, BEST_BLOCK_NUMBER)).thenReturn(true);
         long tipThatLandsOnTheCap = GAS_PRICE_CAP - MIN_GAS_PRICE.asBigInteger().longValue();
         long maxFeePerGasFarAboveTheCap = GAS_PRICE_CAP * 10;
 
         when(block.getTransactionsList()).thenReturn(ImmutableList.of(
-                dynamicFeeTx(tipThatLandsOnTheCap, maxFeePerGasFarAboveTheCap)));
+                dynamicFeeTx(type, tipThatLandsOnTheCap, maxFeePerGasFarAboveTheCap)));
         Assertions.assertTrue(validator.isValid(block));
 
         when(block.getTransactionsList()).thenReturn(ImmutableList.of(
-                dynamicFeeTx(tipThatLandsOnTheCap + 1, maxFeePerGasFarAboveTheCap)));
+                dynamicFeeTx(type, tipThatLandsOnTheCap + 1, maxFeePerGasFarAboveTheCap)));
         Assertions.assertFalse(validator.isValid(block));
     }
 
-    private static Transaction dynamicFeeTx(long maxPriorityFeePerGas, long maxFeePerGas) {
+    private static Transaction dynamicFeeTx(TransactionType type, long maxPriorityFeePerGas, long maxFeePerGas) {
+        if (type == TransactionType.TYPE_4) {
+            return Rskip545TestSupport.unsignedType4(Rskip545TestSupport.DEFAULT_RECEIVER, Coin.valueOf(maxPriorityFeePerGas), Coin.valueOf(maxFeePerGas),
+                    new byte[0], Rskip545TestSupport.EMPTY_ACCESS_LIST);
+        }
         return Transaction.builder()
-                .type(TransactionType.TYPE_2)
+                .type(type)
                 .chainId((byte) 33)
                 .nonce(new byte[]{1})
                 .gasLimit(new byte[]{0x52, 0x08})

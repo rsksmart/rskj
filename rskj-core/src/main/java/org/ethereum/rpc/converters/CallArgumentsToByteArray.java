@@ -50,8 +50,8 @@ public class CallArgumentsToByteArray {
     }
 
     public byte[] getGasPrice() {
-        // Per RSKIP-546: for EIP-1559 calls (no gasPrice), the effective gas price is
-        // min(maxPriorityFeePerGas, maxFeePerGas) since RSK has no base fee (baseFeePerGas = 0).
+        // For calls with fee caps (no gasPrice) this is the price at a zero base fee, as there is no block here to take
+        // one from: min(maxFeePerGas, 0 + maxPriorityFeePerGas). ReversibleTransactionExecutor uses the caps instead.
         // We always go through BigInteger + BigIntegers.asUnsignedByteArray so every branch produces
         // bytes in the same canonical unsigned form — mixing this with strHexOrStrNumberToByteArray
         // can yield different leading-zero/length encodings for the same numeric value.

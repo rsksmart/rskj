@@ -35,11 +35,13 @@ import org.ethereum.core.Transaction;
 import org.ethereum.core.TransactionTypePrefix;
 import org.ethereum.core.transaction.SetCodeAuthorization;
 import org.ethereum.core.transaction.TransactionType;
+import org.ethereum.crypto.ECKey;
 import org.ethereum.crypto.signature.ECDSASignature;
 import org.ethereum.util.RLP;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Mockito;
 
@@ -217,7 +219,7 @@ class TransactionResultDTOTest {
                 Rskip546TestSupport.EMPTY_ACCESS_LIST);
         tx.sign(new byte[]{});
 
-        TransactionResultDTO dto = new TransactionResultDTO(minedBlock(), 0, tx, false,
+        TransactionResultDTO dto = new TransactionResultDTO(minedBlock(Coin.valueOf(7)), 0, tx, false,
                 new BlockTxSignatureCache(new ReceivedTxSignatureCache()));
 
         Assertions.assertEquals("0x2", dto.getType());
@@ -228,9 +230,9 @@ class TransactionResultDTOTest {
         Assertions.assertNotNull(dto.getMaxPriorityFeePerGas(),
                 "maxPriorityFeePerGas must be present for Type 2 tx");
 
-        // gasPrice in the DTO reflects the effective gas price = min(maxPriority, maxFee) = 10
-        Assertions.assertEquals("0xa", dto.getGasPrice(),
-                "gasPrice for Type 2 tx must equal min(maxPriorityFeePerGas, maxFeePerGas)");
+        // min(maxFeePerGas, minimumGasPrice + maxPriorityFeePerGas) = min(100, 7 + 10) = 17
+        Assertions.assertEquals("0x11", dto.getGasPrice(),
+                "gasPrice for a mined Type 2 tx must be the price it paid in its block");
 
         JsonNode json = new ObjectMapper().valueToTree(dto);
         Assertions.assertTrue(json.has("maxFeePerGas"), "maxFeePerGas must appear in JSON for Type 2");
@@ -322,6 +324,19 @@ class TransactionResultDTOTest {
         Assertions.assertFalse(json.has("maxFeePerGas"), "maxFeePerGas must be omitted from JSON for legacy tx");
         Assertions.assertFalse(json.has("maxPriorityFeePerGas"),
                 "maxPriorityFeePerGas must be omitted from JSON for legacy tx");
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = TransactionType.class, names = {"TYPE_2", "TYPE_4"})
+    void pendingDynamicFeeTransaction_reportsMaxFeePerGasAsItsGasPrice(TransactionType type) {
+        // maxPriorityFeePerGas 10 and maxFeePerGas 100
+        Transaction tx = Rskip545TestSupport.typedTransaction(type);
+        tx.sign(new ECKey().getPrivKeyBytes());
+
+        TransactionResultDTO dto = new TransactionResultDTO(null, null, tx, false,
+                new BlockTxSignatureCache(new ReceivedTxSignatureCache()));
+
+        Assertions.assertEquals("0x64", dto.getGasPrice());
     }
 
     @Test
@@ -520,8 +535,12 @@ class TransactionResultDTOTest {
 
     /** A mined block, as the DTO sees one: it resolves a transaction's price against its own minimum gas price. */
     private static Block minedBlock() {
+        return minedBlock(Coin.ZERO);
+    }
+
+    private static Block minedBlock(Coin minimumGasPrice) {
         Block block = mock(Block.class);
-        when(block.getMinimumGasPrice()).thenReturn(Coin.ZERO);
+        when(block.getMinimumGasPrice()).thenReturn(minimumGasPrice);
         return block;
     }
 }

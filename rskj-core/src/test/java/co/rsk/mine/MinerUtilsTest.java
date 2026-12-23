@@ -26,6 +26,8 @@ import org.ethereum.TestUtils;
 import org.ethereum.config.blockchain.upgrades.ActivationConfig;
 import org.ethereum.config.blockchain.upgrades.ConsensusRule;
 import org.ethereum.core.*;
+import org.ethereum.core.transaction.TransactionType;
+import org.ethereum.crypto.ECKey;
 import org.ethereum.util.ByteUtil;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
@@ -476,6 +478,36 @@ class MinerUtilsTest {
         Assertions.assertEquals(res.get(6).getGasPrice(), Coin.valueOf(10));
         Assertions.assertEquals(res.get(7).getGasPrice(), Coin.valueOf(100));
         Assertions.assertEquals(res.get(8).getGasPrice(), Coin.valueOf(1));
+    }
+
+    @Test
+    void getAllTransactions_dynamicFeeTxsAreOrderedByThePriceTheyPayAtTheBaseFee() {
+        // at a base fee of 0 they pay 100 and 90, at a base fee of 50 they pay 120 and 140
+        Transaction higherTip = dynamicFeeTx(1001, 100, 120);
+        Transaction higherMaxFeePerGas = dynamicFeeTx(1002, 90, 200);
+        TransactionPool transactionPool = Mockito.mock(TransactionPool.class);
+        Mockito.when(transactionPool.getPendingTransactions()).thenReturn(List.of(higherTip, higherMaxFeePerGas));
+
+        Assertions.assertEquals(List.of(higherTip, higherMaxFeePerGas),
+                minerUtils.getAllTransactions(transactionPool, Coin.ZERO, signatureCache));
+        Assertions.assertEquals(List.of(higherMaxFeePerGas, higherTip),
+                minerUtils.getAllTransactions(transactionPool, Coin.valueOf(50), signatureCache));
+    }
+
+    private static Transaction dynamicFeeTx(long privateKey, long maxPriorityFeePerGas, long maxFeePerGas) {
+        Transaction tx = Transaction.builder()
+                .type(TransactionType.TYPE_2)
+                .chainId((byte) 33)
+                .nonce(BigInteger.ZERO)
+                .gasLimit(BigInteger.valueOf(21000))
+                .receiveAddress("0000000000000000000000000000000000000001")
+                .value(Coin.ZERO)
+                .data(new byte[0])
+                .maxPriorityFeePerGas(Coin.valueOf(maxPriorityFeePerGas))
+                .maxFeePerGas(Coin.valueOf(maxFeePerGas))
+                .build();
+        tx.sign(ECKey.fromPrivate(BigInteger.valueOf(privateKey)).getPrivKeyBytes());
+        return tx;
     }
 
     @Test

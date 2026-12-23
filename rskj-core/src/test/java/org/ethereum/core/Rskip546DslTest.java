@@ -43,6 +43,8 @@ import java.math.BigInteger;
 import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.spy;
 
 /**
  * DSL integration tests for RSKIP-546: Type 1 and Type 2 transaction encoding.
@@ -268,18 +270,17 @@ class Rskip546DslTest {
     }
 
     @Test
-    void type2ReceiptDTO_effectiveGasPriceMatchesWhatTheBlockCharged() {
-        Transaction tx = world.getTransactionByName("txType2Receipt");
-        TransactionReceipt receipt = world.getTransactionReceiptByName("txType2Receipt");
-        Block block = world.getBlockByName("b05");
+    void type2ReceiptDTO_effectiveGasPriceIsTheBlocksMinimumGasPricePlusTheTip() {
+        // maxPriorityFeePerGas 500000000 and maxFeePerGas 2000000000
+        TransactionReceipt receipt = world.getTransactionReceiptByName("txType2PriorityLower");
+        Block block = spy(world.getBlockByName("b02"));
+        doReturn(Coin.valueOf(1_000_000_000L)).when(block).getMinimumGasPrice();
         TransactionInfo txInfo = new TransactionInfo(receipt, block.getHash().getBytes(), 0);
 
         TransactionReceiptDTO dto = new TransactionReceiptDTO(block, txInfo, world.getBlockTxSignatureCache());
 
-        // the DTO must report what the including block charged, not the ceiling the transaction states
-        assertNotNull(dto.getEffectiveGasPrice());
-        String expectedHex = "0x" + tx.effectiveGasPrice(block.getMinimumGasPrice()).asBigInteger().toString(16);
-        assertEquals(expectedHex, dto.getEffectiveGasPrice());
+        // 1500000000, neither the tip alone nor the maxFeePerGas ceiling
+        assertEquals("0x59682f00", dto.getEffectiveGasPrice());
     }
 
     // =========================================================================

@@ -25,13 +25,17 @@ import org.ethereum.core.Block;
 import org.ethereum.core.BlockTxSignatureCache;
 import org.ethereum.core.Bloom;
 import org.ethereum.core.ReceivedTxSignatureCache;
+import org.ethereum.core.Rskip545TestSupport;
 import org.ethereum.core.SignatureCache;
 import org.ethereum.core.Transaction;
 import org.ethereum.core.TransactionReceipt;
 import org.ethereum.core.transaction.TransactionType;
+import org.ethereum.crypto.ECKey;
 import org.ethereum.db.TransactionInfo;
 import org.ethereum.util.ByteUtil;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 import java.util.Collections;
 
@@ -229,71 +233,30 @@ class TransactionReceiptDTOTest {
         assertEquals(HexUtils.toQuantityJsonHex(gasPrice.getBytes()), dto.getEffectiveGasPrice());
     }
 
-    @Test
-    void testType4Transaction_typeIs0x4_andEffectiveGasPriceIsSet() {
-        RskAddress rskAddress = RskAddress.nullAddress();
-        Keccak256 hash = Keccak256.ZERO_HASH;
-        Bloom bloom = new Bloom();
-        Coin effectiveGasPrice = Coin.valueOf(10L);
+    @ParameterizedTest
+    @CsvSource({"TYPE_2, 0x2", "TYPE_4, 0x4"})
+    void testDynamicFeeTransaction_effectiveGasPriceIsTheMinimumGasPricePlusTheTip(TransactionType type, String expectedType) {
+        // maxPriorityFeePerGas 10 and maxFeePerGas 100
+        Transaction transaction = Rskip545TestSupport.typedTransaction(type);
+        transaction.sign(new ECKey().getPrivKeyBytes());
 
         Block block = mock(Block.class);
-        when(block.getHash()).thenReturn(hash);
-
-        Transaction transaction = mock(Transaction.class);
-        when(transaction.getHash()).thenReturn(hash);
-        when(transaction.getSender(any(SignatureCache.class))).thenReturn(rskAddress);
-        when(transaction.getReceiveAddress()).thenReturn(rskAddress);
-        when(transaction.getGasPrice()).thenReturn(effectiveGasPrice);
-        when(transaction.effectiveGasPrice(any())).thenReturn(effectiveGasPrice);
-        when(transaction.getType()).thenReturn(TransactionType.TYPE_4);
-        when(transaction.getTypeAsHex()).thenReturn("0x4");
+        when(block.getHash()).thenReturn(Keccak256.ZERO_HASH);
+        when(block.getMinimumGasPrice()).thenReturn(Coin.valueOf(7));
 
         TransactionReceipt txReceipt = mock(TransactionReceipt.class);
         when(txReceipt.getTransaction()).thenReturn(transaction);
         when(txReceipt.getLogInfoList()).thenReturn(Collections.emptyList());
-        when(txReceipt.getBloomFilter()).thenReturn(bloom);
+        when(txReceipt.getBloomFilter()).thenReturn(new Bloom());
         when(txReceipt.getStatus()).thenReturn(new byte[]{0x01});
 
-        TransactionInfo txInfo = new TransactionInfo(txReceipt, hash.getBytes(), 0);
+        TransactionInfo txInfo = new TransactionInfo(txReceipt, Keccak256.ZERO_HASH.getBytes(), 0);
         TransactionReceiptDTO dto = new TransactionReceiptDTO(block, txInfo,
                 new BlockTxSignatureCache(new ReceivedTxSignatureCache()));
 
-        assertEquals("0x4", dto.getType());
-        assertEquals(HexUtils.toQuantityJsonHex(effectiveGasPrice.getBytes()), dto.getEffectiveGasPrice());
-    }
-
-    @Test
-    void testType2Transaction_effectiveGasPriceIsMinOfMaxFees() {
-        RskAddress rskAddress = RskAddress.nullAddress();
-        Keccak256 hash = Keccak256.ZERO_HASH;
-        Bloom bloom = new Bloom();
-        // For Type 2, tx.getGasPrice() == min(maxPriority, maxFee)
-        Coin effectiveGasPrice = Coin.valueOf(10L);
-
-        Block block = mock(Block.class);
-        when(block.getHash()).thenReturn(hash);
-
-        Transaction transaction = mock(Transaction.class);
-        when(transaction.getHash()).thenReturn(hash);
-        when(transaction.getSender(any(SignatureCache.class))).thenReturn(rskAddress);
-        when(transaction.getReceiveAddress()).thenReturn(rskAddress);
-        when(transaction.getGasPrice()).thenReturn(effectiveGasPrice);
-        when(transaction.effectiveGasPrice(any())).thenReturn(effectiveGasPrice);
-        when(transaction.getType()).thenReturn(TransactionType.TYPE_2);
-        when(transaction.getTypeAsHex()).thenReturn("0x2");
-
-        TransactionReceipt txReceipt = mock(TransactionReceipt.class);
-        when(txReceipt.getTransaction()).thenReturn(transaction);
-        when(txReceipt.getLogInfoList()).thenReturn(Collections.emptyList());
-        when(txReceipt.getBloomFilter()).thenReturn(bloom);
-        when(txReceipt.getStatus()).thenReturn(new byte[]{0x01});
-
-        TransactionInfo txInfo = new TransactionInfo(txReceipt, hash.getBytes(), 0);
-        TransactionReceiptDTO dto = new TransactionReceiptDTO(block, txInfo,
-                new BlockTxSignatureCache(new ReceivedTxSignatureCache()));
-
-        assertEquals("0x2", dto.getType());
-        assertEquals(HexUtils.toQuantityJsonHex(effectiveGasPrice.getBytes()), dto.getEffectiveGasPrice());
+        assertEquals(expectedType, dto.getType());
+        // 7 + 10 = 17, neither the tip alone nor the maxFeePerGas ceiling
+        assertEquals("0x11", dto.getEffectiveGasPrice());
     }
 
     @Test

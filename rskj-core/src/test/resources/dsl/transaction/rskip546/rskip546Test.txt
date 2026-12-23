@@ -5,9 +5,10 @@ comment
 // Tests the full RSKIP-546 specification:
 //   1. Type 1 (RSKIP546 / EIP-2930) transactions execute correctly
 //   2. Standard Type 2 (EIP-1559 format) transactions execute correctly
-//   3. Effective gas price = min(maxPriorityFeePerGas, maxFeePerGas) for Type 2
-//      - When maxPriority < maxFee, effectiveGasPrice == maxPriorityFeePerGas
-//      - When maxPriority == maxFee, effectiveGasPrice == either (they are equal)
+//   3. Effective gas price = min(maxFeePerGas, baseFee + maxPriorityFeePerGas) for Type 2, where baseFee is
+//      the block's minimum gas price, 0 in these blocks
+//      - When maxPriority < maxFee, effectiveGasPrice == baseFee + maxPriorityFeePerGas
+//      - When maxPriority == maxFee, effectiveGasPrice == maxFeePerGas
 //   4. Type 1 receipt encoding: 0x01 || rlp([status, cumulativeGas, bloom, logs])
 //   5. Type 2 receipt encoding: 0x02 || rlp([status, cumulativeGas, bloom, logs])
 //   6. Access list bytes are accepted but not executed (RSK ignores access list contents)
@@ -52,8 +53,8 @@ assert_tx_success txType1Basic
 # ============================================================================
 # Test 2: Basic Type 2 transaction (EIP-1559 format, maxPriority < maxFee)
 # ============================================================================
-# Effective gas price = min(maxPriorityFeePerGas, maxFeePerGas)
-#   = min(500000000, 2000000000) = 500000000
+# Effective gas price = min(maxFeePerGas, baseFee + maxPriorityFeePerGas)
+#   = min(2000000000, 0 + 500000000) = 500000000
 
 transaction_build txType2PriorityLower
     sender acc1
@@ -79,7 +80,7 @@ assert_tx_success txType2PriorityLower
 # ============================================================================
 # Test 3: Type 2 where maxPriorityFeePerGas == maxFeePerGas
 # ============================================================================
-# Effective gas price = min(1000000000, 1000000000) = 1000000000
+# Effective gas price = min(1000000000, 0 + 1000000000) = 1000000000
 
 transaction_build txType2EqualFees
     sender acc1

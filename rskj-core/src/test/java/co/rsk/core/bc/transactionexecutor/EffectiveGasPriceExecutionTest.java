@@ -51,6 +51,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
 
 import java.math.BigInteger;
@@ -185,27 +186,30 @@ class EffectiveGasPriceExecutionTest {
                 track.getBalance(sender.getAddress()));
     }
 
-    @Test
-    void aBalanceOneShortOfMaxFeePerGasTimesTheGasLimitIsRejected() {
+    @ParameterizedTest
+    @EnumSource(value = TransactionType.class, names = {"TYPE_2", "TYPE_4"})
+    void aBalanceOneShortOfMaxFeePerGasTimesTheGasLimitIsRejected(TransactionType type) {
         setSenderBalance(mostTheTransactionCanCost().subtract(Coin.valueOf(1)));
         Coin balanceBefore = track.getBalance(sender.getAddress());
 
         TransactionExecutor executor = transactionExecutorFactory.newInstance(
-                dynamicFeeTx(TransactionType.TYPE_2, HIGH_MAX_FEE_PER_GAS, receiver, new byte[0]),
+                dynamicFeeTx(type, HIGH_MAX_FEE_PER_GAS, receiver, new byte[0]),
                 0, block.getCoinbase(), track, block, 0L);
 
         assertFalse(executor.executeTransaction(), "the balance must cover gasLimit * maxFeePerGas, not gasLimit * the price charged");
+        assertEquals("Not enough cash: Require: 30001000, Sender cash: 30000999", executor.getExecutionError());
         assertEquals(balanceBefore, track.getBalance(sender.getAddress()));
     }
 
-    @Test
-    void aBalanceOfExactlyMaxFeePerGasTimesTheGasLimitIsAcceptedAndChargedTheEffectivePrice() {
+    @ParameterizedTest
+    @EnumSource(value = TransactionType.class, names = {"TYPE_2", "TYPE_4"})
+    void aBalanceOfExactlyMaxFeePerGasTimesTheGasLimitIsAcceptedAndChargedTheEffectivePrice(TransactionType type) {
         setSenderBalance(mostTheTransactionCanCost());
         Coin balanceBefore = track.getBalance(sender.getAddress());
 
-        TransactionExecutor executor = execute(dynamicFeeTx(TransactionType.TYPE_2, HIGH_MAX_FEE_PER_GAS, receiver, new byte[0]));
+        TransactionExecutor executor = execute(dynamicFeeTx(type, HIGH_MAX_FEE_PER_GAS, receiver, new byte[0]));
 
-        Coin fee = Coin.valueOf(PRICE_WITH_WHOLE_TIP * TRANSFER_GAS);
+        Coin fee = Coin.valueOf(PRICE_WITH_WHOLE_TIP * executor.getGasConsumed());
         assertEquals(fee, executor.getPaidFees());
         assertEquals(balanceBefore.subtract(fee).subtract(Coin.valueOf(VALUE)), track.getBalance(sender.getAddress()));
     }

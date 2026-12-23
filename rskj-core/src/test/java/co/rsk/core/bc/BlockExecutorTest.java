@@ -128,7 +128,7 @@ public class BlockExecutorTest {
             RLP.encodeElement(new byte[20]),
             RLP.encodeList(RLP.encodeElement(DataWord.ONE.getData()))));
     private static final long TYPE1_TX_GAS = 25_640L;
-    // Type 2 pays min(maxPriorityFeePerGas, maxFeePerGas) = min(2, 3) = 2 per gas: 21,000 x 2.
+    // Type 2 pays min(maxFeePerGas, baseFee + maxPriorityFeePerGas) = min(3, 0 + 2) = 2 per gas: 21,000 x 2.
     private static final long TYPE2_TX_FEE = 42_000L;
     private static final long MIN_SEQUENTIAL_SET_GAS_LIMIT = Constants.regtest().getMinSequentialSetGasLimit();
 

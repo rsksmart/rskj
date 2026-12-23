@@ -21,10 +21,13 @@ package co.rsk.validators;
 import co.rsk.core.Coin;
 import co.rsk.crypto.Keccak256;
 import org.ethereum.core.Block;
+import org.ethereum.core.Rskip545TestSupport;
 import org.ethereum.core.Transaction;
 import org.ethereum.core.transaction.TransactionType;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.mockito.Mockito;
 
 import java.util.ArrayList;
@@ -95,37 +98,44 @@ class TxsMinGasPriceValidatorTest {
         Assertions.assertFalse(tmgpv.isValid(block));
     }
 
-    @Test
-    void blockWithADynamicFeeTxWhoseMaxFeePerGasIsUnderTheMgpIsInvalid() {
+    @ParameterizedTest
+    @EnumSource(value = TransactionType.class, names = {"TYPE_2", "TYPE_4"})
+    void blockWithADynamicFeeTxWhoseMaxFeePerGasIsUnderTheMgpIsInvalid(TransactionType type) {
         Block block = blockWithMinimumGasPrice(BLOCK_MGP);
-        Transaction tx = dynamicFeeTx(Coin.valueOf(5), BLOCK_MGP.subtract(Coin.valueOf(1)));
+        Transaction tx = dynamicFeeTx(type, Coin.valueOf(5), BLOCK_MGP.subtract(Coin.valueOf(1)));
         Mockito.when(block.getTransactionsList()).thenReturn(Collections.singletonList(tx));
 
         Assertions.assertFalse(new TxsMinGasPriceRule().isValid(block));
     }
 
-    @Test
-    void blockWithADynamicFeeTxWhoseMaxFeePerGasEqualsTheMgpIsValidAndPaysTheMgp() {
+    @ParameterizedTest
+    @EnumSource(value = TransactionType.class, names = {"TYPE_2", "TYPE_4"})
+    void blockWithADynamicFeeTxWhoseMaxFeePerGasEqualsTheMgpIsValidAndPaysTheMgp(TransactionType type) {
         Block block = blockWithMinimumGasPrice(BLOCK_MGP);
-        Transaction tx = dynamicFeeTx(Coin.valueOf(5), BLOCK_MGP);
+        Transaction tx = dynamicFeeTx(type, Coin.valueOf(5), BLOCK_MGP);
         Mockito.when(block.getTransactionsList()).thenReturn(Collections.singletonList(tx));
 
         Assertions.assertTrue(new TxsMinGasPriceRule().isValid(block));
         Assertions.assertEquals(BLOCK_MGP, tx.effectiveGasPrice(BLOCK_MGP), "maxFeePerGas leaves no room for a tip");
     }
 
-    @Test
-    void blockWithADynamicFeeTxWhoseTipIsUnderTheMgpIsValid() {
+    @ParameterizedTest
+    @EnumSource(value = TransactionType.class, names = {"TYPE_2", "TYPE_4"})
+    void blockWithADynamicFeeTxWhoseTipIsUnderTheMgpIsValid(TransactionType type) {
         Block block = blockWithMinimumGasPrice(BLOCK_MGP);
-        Transaction tx = dynamicFeeTx(Coin.valueOf(1), BLOCK_MGP.add(Coin.valueOf(20)));
+        Transaction tx = dynamicFeeTx(type, Coin.valueOf(1), BLOCK_MGP.add(Coin.valueOf(20)));
         Mockito.when(block.getTransactionsList()).thenReturn(Collections.singletonList(tx));
 
         Assertions.assertTrue(new TxsMinGasPriceRule().isValid(block));
     }
 
-    private static Transaction dynamicFeeTx(Coin maxPriorityFeePerGas, Coin maxFeePerGas) {
+    private static Transaction dynamicFeeTx(TransactionType type, Coin maxPriorityFeePerGas, Coin maxFeePerGas) {
+        if (type == TransactionType.TYPE_4) {
+            return Rskip545TestSupport.unsignedType4(Rskip545TestSupport.DEFAULT_RECEIVER, maxPriorityFeePerGas, maxFeePerGas,
+                    new byte[0], Rskip545TestSupport.EMPTY_ACCESS_LIST);
+        }
         return Transaction.builder()
-                .type(TransactionType.TYPE_2)
+                .type(type)
                 .chainId((byte) 33)
                 .nonce(new byte[]{1})
                 .gasLimit(new byte[]{0x52, 0x08})
