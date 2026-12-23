@@ -64,6 +64,9 @@ class BlockToMineBuilderTest {
     private ActivationConfig activationConfig;
     private MinerUtils minerUtils;
 
+    /** What MinimumGasPriceCalculator derives for the block being built, distinct from the parent's own. */
+    private static final Coin BLOCK_MIN_GAS_PRICE = Coin.valueOf(42);
+
     @BeforeEach
     void setUp() {
         validationRules = mock(BlockValidationRule.class);
@@ -99,10 +102,10 @@ class BlockToMineBuilderTest {
         Repository snapshot = mock(Repository.class);
         GasLimitConfig gasLimitConfig = new GasLimitConfig(0,0,false);
 
-        when(minerUtils.getAllTransactions(any(), any(), any())).thenReturn(new ArrayList<>());
+        when(minerUtils.getAllTransactions(any(), any(), any(), any())).thenReturn(new ArrayList<>());
         when(minerUtils.filterTransactions(any(), any(), any(), any(), any(), any())).thenReturn(new ArrayList<>());
         when(repositoryLocator.snapshotAt(any())).thenReturn(snapshot);
-        when(minimumGasPriceCalculator.calculate(any())).thenReturn(mock(Coin.class));
+        when(minimumGasPriceCalculator.calculate(any())).thenReturn(BLOCK_MIN_GAS_PRICE);
         when(miningConfig.getGasLimit()).thenReturn(gasLimitConfig);
         when(miningConfig.getUncleListLimit()).thenReturn(10);
         when(miningConfig.getCoinbaseAddress()).thenReturn(TestUtils.generateAddress("coinbaseAddress"));
@@ -214,6 +217,25 @@ class BlockToMineBuilderTest {
         when(activationConfig.getHeaderVersion(501L)).thenReturn((byte) 0x1);
         Block actualBlock = this.prepareForActivationTest();
         assertEquals(1, actualBlock.getHeader().getVersion());
+    }
+
+
+    @Test
+    void transactionsAreSortedForTheMinimumGasPriceOfTheBlockBeingBuilt() {
+        Consumer<BlockHeader> test = (parent) -> {
+            when(validationRules.isValid(any())).thenReturn(true);
+            when(blockExecutor.executeAndFill(any(), any())).thenReturn(mock(BlockResult.class));
+
+            blockBuilder.build(new ArrayList<>(Collections.singletonList(parent)), new byte[0]);
+
+            ArgumentCaptor<Coin> baseFee = ArgumentCaptor.forClass(Coin.class);
+            verify(minerUtils).getAllTransactions(any(), baseFee.capture(), any(), any());
+
+            assertThat(baseFee.getValue(), is(BLOCK_MIN_GAS_PRICE));
+            assertThat(baseFee.getValue(), not(parent.getMinimumGasPrice()));
+        };
+
+        runMocked(test);
     }
 
     private void runMocked(Consumer<BlockHeader> task) {

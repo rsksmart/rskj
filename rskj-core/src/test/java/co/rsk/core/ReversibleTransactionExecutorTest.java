@@ -447,8 +447,8 @@ class ReversibleTransactionExecutorTest {
         assertArrayEquals(accessList, tx.getAccessListBytes());
         assertEquals(Coin.valueOf(2), tx.getMaxPriorityFeePerGas());
         assertEquals(Coin.valueOf(5), tx.getMaxFeePerGas());
-        // effective gas price = min(priority, maxFee)
-        assertEquals(Coin.valueOf(2), tx.getGasPrice());
+        // without a block, getGasPrice reports the maxFeePerGas ceiling
+        assertEquals(Coin.valueOf(5), tx.getGasPrice());
         assertNull(tx.getAuthorizationList());
     }
 

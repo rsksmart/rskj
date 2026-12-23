@@ -50,7 +50,7 @@ class EthSubscriptionNotificationTest {
                 EthSubscriptionNotification<BlockHeaderNotification> notification = new EthSubscriptionNotification<>(
                                 new EthSubscriptionParams<>(
                                                 subscription,
-                                                new BlockHeaderNotification(TEST_BLOCK)));
+                                                new BlockHeaderNotification(TEST_BLOCK, null)));
 
                 String expected = "{\"jsonrpc\":\"2.0\",\"method\":\"eth_subscription\",\"params\":{\"subscription\":\"0x7392\",\"result\":"
                                 + TEST_BLOCK_RESULT_JSON + "}}";
@@ -63,7 +63,7 @@ class EthSubscriptionNotificationTest {
                 EthSubscriptionNotification notification = new EthSubscriptionNotification(
                                 new EthSubscriptionParams(
                                                 subscription,
-                                                new BlockHeaderNotification(TEST_BLOCK_2)));
+                                                new BlockHeaderNotification(TEST_BLOCK_2, null)));
 
                 String expected = "{\"jsonrpc\":\"2.0\",\"method\":\"eth_subscription\",\"params\":{\"subscription\":\"0x7393\",\"result\":"
                                 + TEST_BLOCK_RESULT_JSON_2 + "}}";

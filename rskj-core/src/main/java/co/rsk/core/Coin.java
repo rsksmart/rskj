@@ -124,4 +124,8 @@ public class Coin implements Comparable<Coin> {
     public static Coin max(Coin a, Coin b) {
         return a.compareTo(b) > 0 ? a : b;
     }
+
+    public static Coin min(Coin a, Coin b) {
+        return a.compareTo(b) < 0 ? a : b;
+    }
 }

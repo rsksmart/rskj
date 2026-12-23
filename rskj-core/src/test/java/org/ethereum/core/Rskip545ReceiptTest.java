@@ -96,6 +96,7 @@ class Rskip545ReceiptTest {
         tx.sign(new ECKey().getPrivKeyBytes());
         TransactionReceipt receipt = receiptFor(tx);
         Block block = mock(Block.class);
+        when(block.getMinimumGasPrice()).thenReturn(Coin.valueOf(500_000_000L));
         Keccak256 hash = Keccak256.ZERO_HASH;
         when(block.getHash()).thenReturn(hash);
 
@@ -104,7 +105,8 @@ class Rskip545ReceiptTest {
                 block, txInfo, new BlockTxSignatureCache(new ReceivedTxSignatureCache()));
 
         assertEquals("0x4", dto.getType());
-        assertEquals(HexUtils.toQuantityJsonHex(tx.getGasPrice().getBytes()), dto.getEffectiveGasPrice());
+        // the base fee of the block it was mined in, plus the whole tip, under the fee cap: 0.5e9 + 1e9 < 2e9
+        assertEquals(HexUtils.toQuantityJsonHex(Coin.valueOf(1_500_000_000L).getBytes()), dto.getEffectiveGasPrice());
     }
 
     private static TransactionReceipt receiptForType4Transaction() {

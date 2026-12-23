@@ -20,6 +20,8 @@
         "$ref": "#/components/schemas/IntegerHex"
       },
       "gasPrice": {
+        "title": "txPoolTransactionGasPrice",
+        "description": "The gas price in Wei set by the sender. For a Type 2 or Type 4 transaction, its `maxFeePerGas`.",
         "$ref": "#/components/schemas/IntegerHex"
       },
       "hash": {

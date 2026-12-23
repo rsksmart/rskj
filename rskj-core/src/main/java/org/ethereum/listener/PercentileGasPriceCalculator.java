@@ -51,7 +51,7 @@ public class PercentileGasPriceCalculator implements GasPriceCalculator {
 
     @Override
     public synchronized void onBlock(Block block, List<TransactionReceipt> receipts) {
-       onBlock(block.getTransactionsList());
+       trackGasPrices(block, block.getTransactionsList());
     }
 
     @Override
@@ -59,20 +59,20 @@ public class PercentileGasPriceCalculator implements GasPriceCalculator {
         return GasCalculatorType.PLAIN_PERCENTILE;
     }
 
-    private void onBlock(List<Transaction> transactionList) {
+    private void trackGasPrices(Block block, List<Transaction> transactionList) {
         for (Transaction tx : transactionList) {
             if (!(tx instanceof RemascTransaction)) {
-                trackGasPrice(tx);
+                trackGasPrice(block, tx);
             }
         }
     }
 
-    private void trackGasPrice(Transaction tx) {
+    private void trackGasPrice(Block block, Transaction tx) {
         if (txIdx == -1) {
             txIdx = TX_WINDOW_SIZE - 1;
             lastVal = null;  // recalculate only 'sometimes'
         }
-        txWindow[txIdx--] = tx.getGasPrice();
+        txWindow[txIdx--] = tx.effectiveGasPrice(block.getMinimumGasPrice());
     }
 
 }

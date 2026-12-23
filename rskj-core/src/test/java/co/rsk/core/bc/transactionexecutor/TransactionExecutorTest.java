@@ -566,6 +566,7 @@ class TransactionExecutorTest {
         Transaction transaction = mock(Transaction.class);
         when(transaction.getSender()).thenReturn(sender);
         when(transaction.getGasPrice()).thenReturn(gasPrice);
+        when(transaction.effectiveGasPrice(any())).thenReturn(gasPrice);
         when(transaction.getGasLimit()).thenReturn(gasLimit);
         when(transaction.getSender(any())).thenCallRealMethod();
         when(transaction.getNonce()).thenReturn(txNonce);

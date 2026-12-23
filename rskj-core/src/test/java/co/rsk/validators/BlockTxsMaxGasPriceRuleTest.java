@@ -18,16 +18,21 @@
 
 package co.rsk.validators;
 
+import static org.mockito.ArgumentMatchers.any;
 import co.rsk.core.Coin;
 import com.google.common.collect.ImmutableList;
 import org.ethereum.config.blockchain.upgrades.ActivationConfig;
 import org.ethereum.config.blockchain.upgrades.ConsensusRule;
 import org.ethereum.core.Block;
+import org.ethereum.core.Rskip545TestSupport;
 import org.ethereum.core.Transaction;
+import org.ethereum.core.transaction.TransactionType;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.mockito.Mock;
 import org.mockito.Mockito;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -68,11 +73,11 @@ class BlockTxsMaxGasPriceRuleTest {
 
         Transaction txLessGasPriceThanCap = Mockito.mock(Transaction.class);
         // lenient to avoid "unnecessary Mockito stubbing", if ever called
-        lenient().when(txLessGasPriceThanCap.getGasPrice()).thenReturn(Coin.valueOf(GAS_PRICE_CAP - 1));
+        lenient().when(txLessGasPriceThanCap.effectiveGasPrice(any())).thenReturn(Coin.valueOf(GAS_PRICE_CAP - 1));
 
         Transaction txMoreGasPriceThanCap = Mockito.mock(Transaction.class);
         // lenient to avoid "unnecessary Mockito stubbing", if ever called
-        lenient().when(txMoreGasPriceThanCap.getGasPrice()).thenReturn(Coin.valueOf(GAS_PRICE_CAP + 1_000_000_000_000L));
+        lenient().when(txMoreGasPriceThanCap.effectiveGasPrice(any())).thenReturn(Coin.valueOf(GAS_PRICE_CAP + 1_000_000_000_000L));
 
         // lenient to avoid "unnecessary Mockito stubbing", if ever called
         lenient().when(block.getTransactionsList()).thenReturn(ImmutableList.of(txLessGasPriceThanCap, txMoreGasPriceThanCap));
@@ -86,16 +91,51 @@ class BlockTxsMaxGasPriceRuleTest {
 
         Transaction txLessGasPriceThanCap = Mockito.mock(Transaction.class);
         // lenient to avoid "unnecessary Mockito stubbing", if ever called
-        when(txLessGasPriceThanCap.getGasPrice()).thenReturn(Coin.valueOf(GAS_PRICE_CAP - 1));
+        when(txLessGasPriceThanCap.effectiveGasPrice(any())).thenReturn(Coin.valueOf(GAS_PRICE_CAP - 1));
         when(block.getTransactionsList()).thenReturn(ImmutableList.of(txLessGasPriceThanCap));
 
         Assertions.assertTrue(validator.isValid(block)); // valid up until here, no tx surpassing cap
 
         Transaction txMoreGasPriceThanCap = Mockito.mock(Transaction.class);
         // lenient to avoid "unnecessary Mockito stubbing", if ever called
-        when(txMoreGasPriceThanCap.getGasPrice()).thenReturn(Coin.valueOf(GAS_PRICE_CAP + 1_000_000_000_000L));
+        when(txMoreGasPriceThanCap.effectiveGasPrice(any())).thenReturn(Coin.valueOf(GAS_PRICE_CAP + 1_000_000_000_000L));
         when(block.getTransactionsList()).thenReturn(ImmutableList.of(txLessGasPriceThanCap, txMoreGasPriceThanCap));
 
         Assertions.assertFalse(validator.isValid(block)); // now invalid up due to txMoreGasPriceThanCap
+    }
+
+
+    @ParameterizedTest
+    @EnumSource(value = TransactionType.class, names = {"TYPE_2", "TYPE_4"})
+    void isValid_aDynamicFeeTxIsJudgedByThePriceItPaysNotByItsMaxFeePerGas(TransactionType type) {
+        when(activationConfig.isActive(ConsensusRule.RSKIP252, BEST_BLOCK_NUMBER)).thenReturn(true);
+        long tipThatLandsOnTheCap = GAS_PRICE_CAP - MIN_GAS_PRICE.asBigInteger().longValue();
+        long maxFeePerGasFarAboveTheCap = GAS_PRICE_CAP * 10;
+
+        when(block.getTransactionsList()).thenReturn(ImmutableList.of(
+                dynamicFeeTx(type, tipThatLandsOnTheCap, maxFeePerGasFarAboveTheCap)));
+        Assertions.assertTrue(validator.isValid(block));
+
+        when(block.getTransactionsList()).thenReturn(ImmutableList.of(
+                dynamicFeeTx(type, tipThatLandsOnTheCap + 1, maxFeePerGasFarAboveTheCap)));
+        Assertions.assertFalse(validator.isValid(block));
+    }
+
+    private static Transaction dynamicFeeTx(TransactionType type, long maxPriorityFeePerGas, long maxFeePerGas) {
+        if (type == TransactionType.TYPE_4) {
+            return Rskip545TestSupport.unsignedType4(Rskip545TestSupport.DEFAULT_RECEIVER, Coin.valueOf(maxPriorityFeePerGas), Coin.valueOf(maxFeePerGas),
+                    new byte[0], Rskip545TestSupport.EMPTY_ACCESS_LIST);
+        }
+        return Transaction.builder()
+                .type(type)
+                .chainId((byte) 33)
+                .nonce(new byte[]{1})
+                .gasLimit(new byte[]{0x52, 0x08})
+                .receiveAddress("0000000000000000000000000000000000000001")
+                .value(Coin.ZERO)
+                .data(new byte[0])
+                .maxPriorityFeePerGas(Coin.valueOf(maxPriorityFeePerGas))
+                .maxFeePerGas(Coin.valueOf(maxFeePerGas))
+                .build();
     }
 }

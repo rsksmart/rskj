@@ -50,7 +50,7 @@ public enum TxGasPriceCap {
         }
 
         Coin gasPriceCap = blockMinGasPrice.multiply(this.timesMinGasPrice);
-        return tx.getGasPrice().compareTo(gasPriceCap) > 0;
+        return tx.effectiveGasPrice(blockMinGasPrice).compareTo(gasPriceCap) > 0;
     }
 
 }

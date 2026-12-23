@@ -22,6 +22,8 @@ import co.rsk.test.builders.TransactionBuilder;
 import org.bouncycastle.util.encoders.Hex;
 import org.ethereum.core.Account;
 import org.ethereum.core.Transaction;
+import org.ethereum.core.transaction.TransactionType;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtensionContext;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
@@ -41,6 +43,8 @@ class TxVirtualGasCalculatorTest {
     private static final long BLOCK_AVG_GAS_PRICE = 65164000;
     private static final long BLOCK_GAS_LIMIT = 6800000;
     private static final long DEFAULT_NONCE = 100;
+    private static final long DYNAMIC_FEE_TX_GAS_LIMIT = 100_000;
+    private static final long DYNAMIC_FEE_TX_SIZE = 1024;
 
     @ParameterizedTest(name = "{index}: expect {0} consumed virtual gas to be txGasLimit * {4} * {5} * {6} * {7} * {8} * {9}")
     @ArgumentsSource(TransactionArgumentsProvider.class)
@@ -49,6 +53,49 @@ class TxVirtualGasCalculatorTest {
         double expected = newTransaction.getGasLimitAsInteger().longValue() * futureNonceFactor * lowGasPriceFactor * nonceFactor * sizeFactor * replacementFactor * gasLimitFactor;
         double actual = txVirtualGasCalculator.calculate(newTransaction, replacedTransaction);
         assertEquals(expected, actual, expected * 0.0000005 * 6);
+    }
+
+    @Test
+    void lowGasPriceFactorOfADynamicFeeTxIsMeasuredOnThePriceItPays() {
+        TxVirtualGasCalculator calculator = TxVirtualGasCalculator.createWithAllFactors(DEFAULT_NONCE, BLOCK_GAS_LIMIT, 10, 110);
+
+        // pays 10 + 50 = 60, halfway between the minimum and the average gas price
+        double actual = calculator.calculate(dynamicFeeTx(50, 1000), null);
+
+        assertEquals(2.5, actual / virtualGasWithNeutralPriceFactors(), 0.000001);
+    }
+
+    @Test
+    void replacementFactorOfADynamicFeeTxIsMeasuredOnThePricesPaid() {
+        TxVirtualGasCalculator calculator = TxVirtualGasCalculator.createSkippingGasPriceFactor(DEFAULT_NONCE, BLOCK_GAS_LIMIT, 10);
+
+        // the price doubles, from 10 + 10 = 20 to 10 + 30 = 40
+        double actual = calculator.calculate(dynamicFeeTx(30, 1000), dynamicFeeTx(10, 1000));
+
+        assertEquals(1.5, actual / virtualGasWithNeutralPriceFactors(), 0.000001);
+    }
+
+    /** What a {@link #dynamicFeeTx} consumes when neither its price nor a replacement adds to it. */
+    private static double virtualGasWithNeutralPriceFactors() {
+        double nonceFactor = 1 + 4d / (DEFAULT_NONCE + 1);
+        double sizeFactor = 1 + DYNAMIC_FEE_TX_SIZE / 25000d;
+        double gasLimitFactor = 1 + 4d * DYNAMIC_FEE_TX_GAS_LIMIT / BLOCK_GAS_LIMIT;
+        return DYNAMIC_FEE_TX_GAS_LIMIT * nonceFactor * sizeFactor * gasLimitFactor;
+    }
+
+    private static Transaction dynamicFeeTx(long maxPriorityFeePerGas, long maxFeePerGas) {
+        Transaction transaction = spy(new TransactionBuilder()
+                .nonce(DEFAULT_NONCE)
+                .gasLimit(BigInteger.valueOf(DYNAMIC_FEE_TX_GAS_LIMIT))
+                .transactionType(TransactionType.TYPE_2.getByteCode())
+                .maxPriorityFeePerGas(BigInteger.valueOf(maxPriorityFeePerGas))
+                .maxFeePerGas(BigInteger.valueOf(maxFeePerGas))
+                .receiver(new AccountBuilder().name("receiver").build())
+                .sender(new AccountBuilder().name("sender").build())
+                .value(BigInteger.TEN)
+                .build());
+        when(transaction.getSize()).thenReturn(DYNAMIC_FEE_TX_SIZE);
+        return transaction;
     }
 
     private static Transaction tx(long nonce, long gasLimit, long gasPrice, long size) {
