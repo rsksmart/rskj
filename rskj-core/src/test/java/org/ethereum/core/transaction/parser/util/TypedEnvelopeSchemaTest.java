@@ -34,23 +34,29 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 class TypedEnvelopeSchemaTest {
 
     private static final byte[] EMPTY_LIST = RLP.encodeList();
+    private static final String LEADING_ZERO_SUFFIX = " must not have leading zero bytes; zero is encoded as the empty string";
 
-    /** Appends the four signature fields every schema must declare. */
+    /** chainId at index 0, then the body, then yParity, r and s, as in every typed envelope. */
     private static TypedEnvelopeSchema schema(Field... body) {
-        Field[] signature = {
-                TypedEnvelopeSchema.chainId(), TypedEnvelopeSchema.yParity(),
-                TypedEnvelopeSchema.signatureR(), TypedEnvelopeSchema.signatureS()};
-        return TypedEnvelopeSchema.of("Type-9", Stream.concat(Arrays.stream(body), Arrays.stream(signature))
+        return TypedEnvelopeSchema.of("Type-9", Stream.of(
+                        Stream.of(TypedEnvelopeSchema.chainId()),
+                        Arrays.stream(body),
+                        Stream.of(TypedEnvelopeSchema.yParity(), TypedEnvelopeSchema.signatureR(),
+                                TypedEnvelopeSchema.signatureS()))
+                .flatMap(s -> s)
                 .toArray(Field[]::new));
     }
 
-    /** Appends an unsigned signature block for chain 1: chainId 0x01, then empty yParity, r and s. */
+    /** chainId 0x01 at index 0, then the body, then an unsigned signature: empty yParity, r and s. */
     private static RLPList envelope(byte[]... body) {
-        return envelopeWithSignature(body, item(1), item(), item(), item());
+        return fields(Stream.of(
+                        Stream.of(item(1)), Arrays.stream(body), Stream.of(item(), item(), item()))
+                .flatMap(s -> s)
+                .toArray(byte[][]::new));
     }
 
-    private static RLPList envelopeWithSignature(byte[][] body, byte[]... signature) {
-        byte[][] items = Stream.concat(Arrays.stream(body), Arrays.stream(signature)).toArray(byte[][]::new);
+    /** Exactly these framed items, in order. */
+    private static RLPList fields(byte[]... items) {
         return (RLPList) RLP.decode2(RLP.encodeList(items)).get(0);
     }
 
@@ -67,6 +73,18 @@ class TypedEnvelopeSchemaTest {
             throw new IllegalStateException(message);
         });
     }
+
+    private static TypedEnvelopeSchema.Field nonce() {
+        return TypedEnvelopeSchema.scalar("Nonce is not valid", "Nonce");
+    }
+
+    private static TypedEnvelopeSchema.Field gasLimit() {
+        return TypedEnvelopeSchema.scalar("Gas Limit is not valid", "Gas Limit");
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Field count and framing
+    // ---------------------------------------------------------------------------------------------
 
     @Test
     void validate_wrongFieldCount_isRejected() {
@@ -85,13 +103,13 @@ class TypedEnvelopeSchemaTest {
 
         IllegalArgumentException e = assertThrows(IllegalArgumentException.class, () -> schema.validate(txFields));
 
-        assertEquals("Transaction field at index 1 must be encoded as an RLP byte string", e.getMessage());
+        assertEquals("Transaction field at index 2 must be encoded as an RLP byte string", e.getMessage());
     }
 
     @Test
     void validate_listWhereSignatureFieldExpected_isRejectedWithFieldIndex() {
         TypedEnvelopeSchema schema = schema(TypedEnvelopeSchema.bytes());
-        RLPList txFields = envelopeWithSignature(new byte[][]{item(1)}, item(1), item(), EMPTY_LIST, item());
+        RLPList txFields = fields(item(1), item(1), item(), EMPTY_LIST, item());
 
         IllegalArgumentException e = assertThrows(IllegalArgumentException.class, () -> schema.validate(txFields));
 
@@ -118,14 +136,48 @@ class TypedEnvelopeSchemaTest {
         assertEquals("list", decoded);
     }
 
+    // ---------------------------------------------------------------------------------------------
+    // Envelope order: every check of one field before the next field
+    // ---------------------------------------------------------------------------------------------
+
     @Test
-    void validate_listCodecRunsAfterFraming() {
+    void validate_earlierFieldFraming_beatsLaterListCodec() {
         TypedEnvelopeSchema schema = schema(TypedEnvelopeSchema.bytes(), failingList("list codec ran"));
         RLPList txFields = envelope(EMPTY_LIST, EMPTY_LIST);
 
         IllegalArgumentException e = assertThrows(IllegalArgumentException.class, () -> schema.validate(txFields));
 
-        assertEquals("Transaction field at index 0 must be encoded as an RLP byte string", e.getMessage());
+        assertEquals("Transaction field at index 1 must be encoded as an RLP byte string", e.getMessage());
+    }
+
+    @Test
+    void validate_earlierListCodec_beatsLaterFieldFraming() {
+        TypedEnvelopeSchema schema = schema(failingList("list codec ran"), TypedEnvelopeSchema.bytes());
+        RLPList txFields = envelope(EMPTY_LIST, EMPTY_LIST);
+
+        IllegalStateException e = assertThrows(IllegalStateException.class, () -> schema.validate(txFields));
+
+        assertEquals("list codec ran", e.getMessage());
+    }
+
+    @Test
+    void validate_earlierListCodec_beatsLaterScalar() {
+        TypedEnvelopeSchema schema = schema(failingList("list codec ran"), nonce());
+        RLPList txFields = envelope(EMPTY_LIST, RLP.encodeElement(nonZeroBytes(33)));
+
+        IllegalStateException e = assertThrows(IllegalStateException.class, () -> schema.validate(txFields));
+
+        assertEquals("list codec ran", e.getMessage());
+    }
+
+    @Test
+    void validate_earlierScalar_beatsLaterListCodec() {
+        TypedEnvelopeSchema schema = schema(nonce(), failingList("list codec ran"));
+        RLPList txFields = envelope(item(0, 5), EMPTY_LIST);
+
+        IllegalArgumentException e = assertThrows(IllegalArgumentException.class, () -> schema.validate(txFields));
+
+        assertEquals("Nonce" + LEADING_ZERO_SUFFIX, e.getMessage());
     }
 
     @Test
@@ -139,23 +191,53 @@ class TypedEnvelopeSchemaTest {
     }
 
     @Test
-    void validate_listCodecRunsBeforeCrossFieldChecks() {
-        TypedEnvelopeSchema schema = schema(failingList("list codec ran"));
-        RLPList txFields = envelope(EMPTY_LIST);
+    void validate_earlierCanonicalCheck_beatsLaterDataWordCheck() {
+        TypedEnvelopeSchema schema = schema(nonce(), gasLimit());
+        RLPList txFields = envelope(item(0, 5), RLP.encodeElement(nonZeroBytes(33)));
 
-        IllegalStateException e = assertThrows(IllegalStateException.class,
-                () -> schema.validate(txFields, fields -> {
-                    throw new IllegalStateException("cross-field checks ran");
-                }));
+        IllegalArgumentException e = assertThrows(IllegalArgumentException.class, () -> schema.validate(txFields));
 
-        assertEquals("list codec ran", e.getMessage());
+        assertEquals("Nonce" + LEADING_ZERO_SUFFIX, e.getMessage());
     }
+
+    @Test
+    void validate_earlierDataWordCheck_beatsLaterCanonicalCheck() {
+        TypedEnvelopeSchema schema = schema(nonce(), gasLimit());
+        RLPList txFields = envelope(RLP.encodeElement(nonZeroBytes(33)), item(0, 5));
+
+        IllegalArgumentException e = assertThrows(IllegalArgumentException.class, () -> schema.validate(txFields));
+
+        assertEquals("Nonce is not valid", e.getMessage());
+    }
+
+    @Test
+    void validate_earlierScalar_beatsLaterFieldFraming() {
+        TypedEnvelopeSchema schema = schema(nonce(), TypedEnvelopeSchema.bytes());
+        RLPList txFields = envelope(item(0, 5), EMPTY_LIST);
+
+        IllegalArgumentException e = assertThrows(IllegalArgumentException.class, () -> schema.validate(txFields));
+
+        assertEquals("Nonce" + LEADING_ZERO_SUFFIX, e.getMessage());
+    }
+
+    @Test
+    void validate_earlierFieldFraming_beatsLaterScalar() {
+        TypedEnvelopeSchema schema = schema(TypedEnvelopeSchema.bytes(), nonce());
+        RLPList txFields = envelope(EMPTY_LIST, item(0, 5));
+
+        IllegalArgumentException e = assertThrows(IllegalArgumentException.class, () -> schema.validate(txFields));
+
+        assertEquals("Transaction field at index 1 must be encoded as an RLP byte string", e.getMessage());
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Address
+    // ---------------------------------------------------------------------------------------------
 
     @Test
     void validate_addressOfWrongLength_isRejected() {
         TypedEnvelopeSchema schema = schema(TypedEnvelopeSchema.address(), TypedEnvelopeSchema.bytes());
-        byte[] nineteenBytes = new byte[19];
-        RLPList txFields = envelope(RLP.encodeElement(nineteenBytes), item(1));
+        RLPList txFields = envelope(RLP.encodeElement(new byte[19]), item(1));
 
         InvalidRskAddressException e = assertThrows(InvalidRskAddressException.class, () -> schema.validate(txFields));
 
@@ -163,10 +245,9 @@ class TypedEnvelopeSchemaTest {
     }
 
     @Test
-    void validate_addressCheckRunsBeforeFraming() {
+    void validate_earlierAddress_beatsLaterFieldFraming() {
         TypedEnvelopeSchema schema = schema(TypedEnvelopeSchema.address(), TypedEnvelopeSchema.bytes());
-        byte[] nineteenBytes = new byte[19];
-        RLPList txFields = envelope(RLP.encodeElement(nineteenBytes), EMPTY_LIST);
+        RLPList txFields = envelope(RLP.encodeElement(new byte[19]), EMPTY_LIST);
 
         InvalidRskAddressException e = assertThrows(InvalidRskAddressException.class, () -> schema.validate(txFields));
 
@@ -174,7 +255,41 @@ class TypedEnvelopeSchemaTest {
     }
 
     @Test
-    void validate_nonNullAddressOnEmpty_isRejectedBeforeFraming() {
+    void validate_earlierFieldFraming_beatsLaterAddress() {
+        TypedEnvelopeSchema schema = schema(TypedEnvelopeSchema.bytes(), TypedEnvelopeSchema.address());
+        RLPList txFields = envelope(EMPTY_LIST, RLP.encodeElement(new byte[19]));
+
+        IllegalArgumentException e = assertThrows(IllegalArgumentException.class, () -> schema.validate(txFields));
+
+        assertEquals("Transaction field at index 1 must be encoded as an RLP byte string", e.getMessage());
+    }
+
+    /** A list with a 19-byte payload is 20 bytes once its header is counted, so only framing can reject it. */
+    @Test
+    void validate_addressFramedAsAListOfTwentyEncodedBytes_isRejectedByFraming() {
+        TypedEnvelopeSchema schema = schema(TypedEnvelopeSchema.address());
+        byte[] listOfNineteenBytePayload = new byte[20];
+        listOfNineteenBytePayload[0] = (byte) 0xd3;
+        Arrays.fill(listOfNineteenBytePayload, 1, 20, (byte) 1);
+        RLPList txFields = envelope(listOfNineteenBytePayload);
+
+        IllegalArgumentException e = assertThrows(IllegalArgumentException.class, () -> schema.validate(txFields));
+
+        assertEquals("Transaction field at index 1 must be encoded as an RLP byte string", e.getMessage());
+    }
+
+    @Test
+    void validate_addressFramedAsAnEmptyList_isRejectedByFraming() {
+        TypedEnvelopeSchema schema = schema(TypedEnvelopeSchema.address());
+        RLPList txFields = envelope(EMPTY_LIST);
+
+        IllegalArgumentException e = assertThrows(IllegalArgumentException.class, () -> schema.validate(txFields));
+
+        assertEquals("Transaction field at index 1 must be encoded as an RLP byte string", e.getMessage());
+    }
+
+    @Test
+    void validate_nonNullAddressOnEmpty_isRejected() {
         TypedEnvelopeSchema schema = schema(
                 TypedEnvelopeSchema.nonNullAddress("Type-9 needs a destination"), TypedEnvelopeSchema.bytes());
         RLPList txFields = envelope(item(), EMPTY_LIST);
@@ -182,6 +297,16 @@ class TypedEnvelopeSchemaTest {
         IllegalArgumentException e = assertThrows(IllegalArgumentException.class, () -> schema.validate(txFields));
 
         assertEquals("Type-9 needs a destination", e.getMessage());
+    }
+
+    @Test
+    void validate_nonNullAddressFramedAsAnEmptyList_isRejectedByFraming() {
+        TypedEnvelopeSchema schema = schema(TypedEnvelopeSchema.nonNullAddress("Type-9 needs a destination"));
+        RLPList txFields = envelope(EMPTY_LIST);
+
+        IllegalArgumentException e = assertThrows(IllegalArgumentException.class, () -> schema.validate(txFields));
+
+        assertEquals("Transaction field at index 1 must be encoded as an RLP byte string", e.getMessage());
     }
 
     @Test
@@ -193,11 +318,24 @@ class TypedEnvelopeSchemaTest {
         assertEquals(new UnsignedSignature((byte) 1), validated.signature());
     }
 
+    // ---------------------------------------------------------------------------------------------
+    // Scalars
+    // ---------------------------------------------------------------------------------------------
+
+    @Test
+    void validate_scalarFramedAsAList_isRejectedByFraming() {
+        TypedEnvelopeSchema schema = schema(nonce());
+        RLPList txFields = envelope(EMPTY_LIST);
+
+        IllegalArgumentException e = assertThrows(IllegalArgumentException.class, () -> schema.validate(txFields));
+
+        assertEquals("Transaction field at index 1 must be encoded as an RLP byte string", e.getMessage());
+    }
+
     @Test
     void validate_rawScalarWiderThanDataWord_isRejected() {
-        TypedEnvelopeSchema schema = schema(TypedEnvelopeSchema.scalar(0, "Nonce is not valid", "Nonce"));
-        byte[] thirtyThreeBytes = nonZeroBytes(33);
-        RLPList txFields = envelope(RLP.encodeElement(thirtyThreeBytes));
+        TypedEnvelopeSchema schema = schema(nonce());
+        RLPList txFields = envelope(RLP.encodeElement(nonZeroBytes(33)));
 
         IllegalArgumentException e = assertThrows(IllegalArgumentException.class, () -> schema.validate(txFields));
 
@@ -206,7 +344,7 @@ class TypedEnvelopeSchemaTest {
 
     @Test
     void validate_rawScalarOfExactlyDataWord_isAccepted() {
-        TypedEnvelopeSchema schema = schema(TypedEnvelopeSchema.scalar(0, "Nonce is not valid", "Nonce"));
+        TypedEnvelopeSchema schema = schema(nonce());
 
         TypedEnvelopeSchema.ValidatedEnvelope validated = schema.validate(envelope(RLP.encodeElement(nonZeroBytes(32))));
 
@@ -214,8 +352,20 @@ class TypedEnvelopeSchemaTest {
     }
 
     @Test
+    void validate_rawScalarOfThirtyThreeBytesWithLeadingZero_failsDataWord() {
+        TypedEnvelopeSchema schema = schema(nonce());
+        byte[] leadingZero = nonZeroBytes(33);
+        leadingZero[0] = 0;
+        RLPList txFields = envelope(RLP.encodeElement(leadingZero));
+
+        IllegalArgumentException e = assertThrows(IllegalArgumentException.class, () -> schema.validate(txFields));
+
+        assertEquals("Nonce is not valid", e.getMessage());
+    }
+
+    @Test
     void validate_coinScalarWiderThanDataWord_isRejected() {
-        TypedEnvelopeSchema schema = schema(TypedEnvelopeSchema.coinScalar(0, "Value is not valid", "Value"));
+        TypedEnvelopeSchema schema = schema(TypedEnvelopeSchema.coinScalar("Value is not valid", "Value"));
         RLPList txFields = envelope(RLP.encodeElement(nonZeroBytes(33)));
 
         IllegalArgumentException e = assertThrows(IllegalArgumentException.class, () -> schema.validate(txFields));
@@ -225,92 +375,88 @@ class TypedEnvelopeSchemaTest {
 
     @Test
     void validate_leadingZeroCoinScalarOfThirtyThreeBytes_passesDataWordAndFailsCanonical() {
-        TypedEnvelopeSchema schema = schema(TypedEnvelopeSchema.coinScalar(0, "Value is not valid", "Value"));
+        TypedEnvelopeSchema schema = schema(TypedEnvelopeSchema.coinScalar("Value is not valid", "Value"));
         byte[] leadingZero = nonZeroBytes(33);
         leadingZero[0] = 0;
         RLPList txFields = envelope(RLP.encodeElement(leadingZero));
 
         IllegalArgumentException e = assertThrows(IllegalArgumentException.class, () -> schema.validate(txFields));
 
-        assertEquals("Value must not have leading zero bytes; zero is encoded as the empty string", e.getMessage());
+        assertEquals("Value" + LEADING_ZERO_SUFFIX, e.getMessage());
     }
 
     @Test
     void validate_rawScalarWithLeadingZero_isRejectedAsNonCanonical() {
-        TypedEnvelopeSchema schema = schema(TypedEnvelopeSchema.scalar(0, "Nonce is not valid", "Nonce"));
+        TypedEnvelopeSchema schema = schema(nonce());
         RLPList txFields = envelope(item(0, 5));
 
         IllegalArgumentException e = assertThrows(IllegalArgumentException.class, () -> schema.validate(txFields));
 
-        assertEquals("Nonce must not have leading zero bytes; zero is encoded as the empty string", e.getMessage());
+        assertEquals("Nonce" + LEADING_ZERO_SUFFIX, e.getMessage());
     }
 
+    // ---------------------------------------------------------------------------------------------
+    // chainId and the signature step
+    // ---------------------------------------------------------------------------------------------
+
     @Test
-    void validate_dataWordChecksOfAllScalarsRunBeforeAnyCanonicalCheck() {
-        TypedEnvelopeSchema schema = schema(
-                TypedEnvelopeSchema.scalar(0, "Nonce is not valid", "Nonce"),
-                TypedEnvelopeSchema.scalar(1, "Gas Limit is not valid", "Gas Limit"));
-        RLPList txFields = envelope(item(0, 5), RLP.encodeElement(nonZeroBytes(33)));
+    void validate_chainIdIsCheckedAtItsPosition_beforeLaterFields() {
+        TypedEnvelopeSchema schema = schema(nonce());
+        RLPList txFields = fields(item(), RLP.encodeElement(nonZeroBytes(33)), item(), item(), item());
 
         IllegalArgumentException e = assertThrows(IllegalArgumentException.class, () -> schema.validate(txFields));
 
-        assertEquals("Gas Limit is not valid", e.getMessage());
+        assertEquals("Typed transaction chainId must not be zero or absent", e.getMessage());
     }
 
     @Test
-    void validate_crossFieldChecksRunBeforeScalarChecks() {
-        TypedEnvelopeSchema schema = schema(TypedEnvelopeSchema.scalar(0, "Nonce is not valid", "Nonce"));
-        RLPList txFields = envelope(RLP.encodeElement(nonZeroBytes(33)));
-
-        IllegalStateException e = assertThrows(IllegalStateException.class,
-                () -> schema.validate(txFields, fields -> {
-                    throw new IllegalStateException("cross-field checks ran");
-                }));
-
-        assertEquals("cross-field checks ran", e.getMessage());
-    }
-
-    @Test
-    void validate_crossFieldChecksRunAfterFraming() {
+    void validate_chainIdIsChecked_beforeTheSignatureStep() {
         TypedEnvelopeSchema schema = schema(TypedEnvelopeSchema.bytes());
-        RLPList txFields = envelope(EMPTY_LIST);
+        RLPList txFields = fields(item(1, 0), item(1), item(2), item(), item());
 
-        IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
-                () -> schema.validate(txFields, fields -> {
-                    throw new IllegalStateException("cross-field checks ran");
-                }));
+        IllegalArgumentException e = assertThrows(IllegalArgumentException.class, () -> schema.validate(txFields));
+
+        assertEquals("Typed transaction chainId must be between 1 and 255, got: 256", e.getMessage());
+    }
+
+    @Test
+    void validate_chainIdFramedAsAList_isRejectedByFraming() {
+        TypedEnvelopeSchema schema = schema(TypedEnvelopeSchema.bytes());
+        RLPList txFields = fields(EMPTY_LIST, item(1), item(), item(), item());
+
+        IllegalArgumentException e = assertThrows(IllegalArgumentException.class, () -> schema.validate(txFields));
 
         assertEquals("Transaction field at index 0 must be encoded as an RLP byte string", e.getMessage());
     }
 
+    /** The list's encoded bytes, c2 01 02, would read as chainId 12714242, so only framing first gives this error. */
     @Test
-    void validate_dataWordChecksFollowCheckRankNotEnvelopeIndex() {
-        TypedEnvelopeSchema schema = schema(
-                TypedEnvelopeSchema.scalar(1, "Second is not valid", "Second"),
-                TypedEnvelopeSchema.coinScalar(0, "First is not valid", "First"));
-        RLPList txFields = envelope(RLP.encodeElement(nonZeroBytes(33)), RLP.encodeElement(nonZeroBytes(33)));
+    void validate_chainIdFramedAsAListOfOutOfRangeBytes_isRejectedByFraming() {
+        TypedEnvelopeSchema schema = schema(TypedEnvelopeSchema.bytes());
+        RLPList txFields = fields(RLP.encodeList(item(1), item(2)), item(1), item(), item(), item());
 
         IllegalArgumentException e = assertThrows(IllegalArgumentException.class, () -> schema.validate(txFields));
 
-        assertEquals("First is not valid", e.getMessage());
+        assertEquals("Transaction field at index 0 must be encoded as an RLP byte string", e.getMessage());
     }
 
+    /** A list of 33 encoded bytes is too wide for a data word, so only framing first gives this error. */
     @Test
-    void validate_canonicalChecksFollowCheckRankNotEnvelopeIndex() {
-        TypedEnvelopeSchema schema = schema(
-                TypedEnvelopeSchema.scalar(1, "Second is not valid", "Second"),
-                TypedEnvelopeSchema.coinScalar(0, "First is not valid", "First"));
-        RLPList txFields = envelope(item(0, 5), item(0, 5));
+    void validate_scalarFramedAsAListWiderThanADataWord_isRejectedByFraming() {
+        TypedEnvelopeSchema schema = schema(nonce());
+        byte[][] thirtyTwoItems = new byte[32][];
+        Arrays.fill(thirtyTwoItems, item(1));
+        RLPList txFields = envelope(RLP.encodeList(thirtyTwoItems));
 
         IllegalArgumentException e = assertThrows(IllegalArgumentException.class, () -> schema.validate(txFields));
 
-        assertEquals("First must not have leading zero bytes; zero is encoded as the empty string", e.getMessage());
+        assertEquals("Transaction field at index 1 must be encoded as an RLP byte string", e.getMessage());
     }
 
     @Test
     void validate_signatureFieldsAreChecked() {
         TypedEnvelopeSchema schema = schema(TypedEnvelopeSchema.bytes());
-        RLPList txFields = envelopeWithSignature(new byte[][]{item(1)}, item(1), item(2), item(), item());
+        RLPList txFields = fields(item(1), item(1), item(2), item(), item());
 
         IllegalArgumentException e = assertThrows(IllegalArgumentException.class, () -> schema.validate(txFields));
 
@@ -318,13 +464,26 @@ class TypedEnvelopeSchemaTest {
     }
 
     @Test
-    void validate_signatureFieldsRunAfterCanonicalChecks() {
-        TypedEnvelopeSchema schema = schema(TypedEnvelopeSchema.scalar(0, "Nonce is not valid", "Nonce"));
-        RLPList txFields = envelopeWithSignature(new byte[][]{item(0, 5)}, item(1), item(2), item(), item());
+    void validate_signatureFieldFraming_beatsTheSignatureStep() {
+        TypedEnvelopeSchema schema = schema(TypedEnvelopeSchema.bytes());
+        RLPList txFields = fields(item(1), item(1), item(2), item(), EMPTY_LIST);
 
         IllegalArgumentException e = assertThrows(IllegalArgumentException.class, () -> schema.validate(txFields));
 
-        assertEquals("Nonce must not have leading zero bytes; zero is encoded as the empty string", e.getMessage());
+        assertEquals("Transaction field at index 4 must be encoded as an RLP byte string", e.getMessage());
+    }
+
+    /** The signature step is the final step, even when a field is declared after the signature fields. */
+    @Test
+    void validate_signatureStepRunsAfterEveryField() {
+        TypedEnvelopeSchema schema = TypedEnvelopeSchema.of("Type-9",
+                TypedEnvelopeSchema.chainId(), TypedEnvelopeSchema.yParity(),
+                TypedEnvelopeSchema.signatureR(), TypedEnvelopeSchema.signatureS(), failingList("list codec ran"));
+        RLPList txFields = fields(item(1), item(2), item(), item(), EMPTY_LIST);
+
+        IllegalStateException e = assertThrows(IllegalStateException.class, () -> schema.validate(txFields));
+
+        assertEquals("list codec ran", e.getMessage());
     }
 
     @Test
@@ -333,11 +492,14 @@ class TypedEnvelopeSchemaTest {
                 TypedEnvelopeSchema.signatureS(), TypedEnvelopeSchema.signatureR(),
                 TypedEnvelopeSchema.yParity(), TypedEnvelopeSchema.chainId());
 
-        TypedEnvelopeSchema.ValidatedEnvelope validated = schema.validate(
-                envelopeWithSignature(new byte[0][], item(), item(), item(), item(0x21)));
+        TypedEnvelopeSchema.ValidatedEnvelope validated = schema.validate(fields(item(), item(), item(), item(0x21)));
 
         assertEquals(new UnsignedSignature((byte) 0x21), validated.signature());
     }
+
+    // ---------------------------------------------------------------------------------------------
+    // Results and declaration
+    // ---------------------------------------------------------------------------------------------
 
     @Test
     void validate_returnsWhatEachListCodecReturned() {
