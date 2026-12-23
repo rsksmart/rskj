@@ -18,6 +18,7 @@
 
 package co.rsk.net.handler.quota;
 
+import co.rsk.core.Coin;
 import org.ethereum.core.Transaction;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -103,8 +104,13 @@ class TxVirtualGasCalculator {
         return result;
     }
 
+    // The price {@code tx} pays per unit of gas at the minimum gas price this calculator was built with.
+    private Coin effectiveGasPrice(Transaction tx) {
+        return tx.effectiveGasPrice(Coin.valueOf(blockMinGasPrice));
+    }
+
     private double calculateLowGasPriceFactor(Transaction newTx) {
-        long txGasPrice = newTx.getGasPrice().asBigInteger().longValue();
+        long txGasPrice = effectiveGasPrice(newTx).asBigInteger().longValue();
 
         if (txGasPrice < this.avgGasPrice) {
             double factor = (this.avgGasPrice - txGasPrice) / (this.avgGasPrice - (double) this.blockMinGasPrice);
@@ -115,9 +121,9 @@ class TxVirtualGasCalculator {
     }
 
     private double calculateReplacementFactor(Transaction newTx, @Nullable Transaction replacedTx) {
-        double newTxGasPrice = newTx.getGasPrice().asBigInteger().doubleValue();
+        double newTxGasPrice = effectiveGasPrice(newTx).asBigInteger().doubleValue();
         double replacementRatio = Optional.ofNullable(replacedTx)
-                .map(Transaction::getGasPrice)
+                .map(this::effectiveGasPrice)
                 .map(rtxGasPrice -> rtxGasPrice.asBigInteger().doubleValue())
                 .map(rtxGasPrice -> newTxGasPrice / rtxGasPrice)
                 .orElse(0.0);

@@ -52,13 +52,40 @@ class TxValidatorMinimumGasPriceValidatorTest {
 
         Mockito.when(tx1.getGasPrice()).thenReturn(Coin.valueOf(9));
         Mockito.when(tx2.getGasPrice()).thenReturn(Coin.valueOf(0));
-        Mockito.when(tx3.getGasPrice()).thenReturn(null);
+        // a transaction carrying fee caps: its ceiling is what the floor is read against
+        Mockito.when(tx3.getGasPrice()).thenReturn(Coin.valueOf(5));
+        Mockito.when(tx3.getMaxFeePerGas()).thenReturn(Coin.valueOf(5));
 
         TxValidatorMinimuGasPriceValidator tvmgpv = new TxValidatorMinimuGasPriceValidator();
 
         Assertions.assertFalse(tvmgpv.validate(tx1, null, null, Coin.valueOf(10L), Long.MAX_VALUE, false).transactionIsValid());
         Assertions.assertFalse(tvmgpv.validate(tx2, null, null, Coin.valueOf(10L), Long.MAX_VALUE, false).transactionIsValid());
         Assertions.assertFalse(tvmgpv.validate(tx3, null, null, Coin.valueOf(10L), Long.MAX_VALUE, false).transactionIsValid());
+    }
+
+    @Test
+    void rejectionNamesTheGasPriceOfALegacyTransaction() {
+        Transaction tx = Mockito.mock(Transaction.class);
+        Mockito.when(tx.getGasPrice()).thenReturn(Coin.valueOf(9));
+
+        TxValidatorMinimuGasPriceValidator tvmgpv = new TxValidatorMinimuGasPriceValidator();
+
+        Assertions.assertEquals(
+                "transaction's gas price lower than block's minimum",
+                tvmgpv.validate(tx, null, null, Coin.valueOf(10L), Long.MAX_VALUE, false).getErrorMessage());
+    }
+
+    @Test
+    void rejectionNamesTheMaxFeePerGasOfATransactionCarryingFeeCaps() {
+        Transaction tx = Mockito.mock(Transaction.class);
+        Mockito.when(tx.getGasPrice()).thenReturn(Coin.valueOf(9));
+        Mockito.when(tx.getMaxFeePerGas()).thenReturn(Coin.valueOf(9));
+
+        TxValidatorMinimuGasPriceValidator tvmgpv = new TxValidatorMinimuGasPriceValidator();
+
+        Assertions.assertEquals(
+                "transaction's maxFeePerGas lower than block's minimum gas price",
+                tvmgpv.validate(tx, null, null, Coin.valueOf(10L), Long.MAX_VALUE, false).getErrorMessage());
     }
 
 }

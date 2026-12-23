@@ -701,6 +701,7 @@ class Type4TransactionExecutorTests extends Type4TransactionExecutorHelperTest {
         when(invalidReceiver.getBytes()).thenReturn(invalidReceiverBytes);
         when(tx.getGasLimit()).thenReturn(BigInteger.valueOf(600_000).toByteArray());
         when(tx.getGasPrice()).thenReturn(Coin.valueOf(1));
+        when(tx.effectiveGasPrice(any())).thenReturn(Coin.valueOf(1));
         when(tx.getValue()).thenReturn(Coin.valueOf(2));
         when(tx.getNonce()).thenReturn(ONE_NONCE.toByteArray());
         when(tx.getSender(any())).thenReturn(sender);
@@ -1048,6 +1049,7 @@ class Type4TransactionExecutorTests extends Type4TransactionExecutorHelperTest {
         when(tx.getNonce()).thenReturn(ONE_NONCE.toByteArray());
         when(tx.getValue()).thenReturn(Coin.ZERO);
         when(tx.getGasPrice()).thenReturn(Coin.valueOf(1));
+        when(tx.effectiveGasPrice(any())).thenReturn(Coin.valueOf(1));
         when(tx.getSender(any())).thenReturn(sender);
         when(tx.getReceiveAddress()).thenReturn(receiver);
         when(tx.acceptTransactionSignature(anyByte())).thenReturn(true);

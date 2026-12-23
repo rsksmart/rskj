@@ -28,10 +28,14 @@ import java.util.List;
 import java.util.Map;
 
 import org.ethereum.core.*;
+import org.ethereum.core.transaction.TransactionType;
+import org.ethereum.crypto.ECKey;
 import org.ethereum.rpc.Web3Mocks;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
@@ -164,6 +168,42 @@ class TxPoolModuleImplTest {
         JsonNode senderNode = checkFieldIsObject(pendingNode, tx.getSender().toString());
         JsonNode nonceNode = checkFieldIsArray(senderNode, tx.getNonceAsInteger().toString());
         nonceNode.elements().forEachRemaining(item -> assertSummaryTransaction(tx, item));
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = TransactionType.class, names = {"TYPE_2", "TYPE_4"})
+    void txpool_content_dynamicFeeTxReportsMaxFeePerGasAsItsGasPrice(TransactionType type) {
+        Transaction tx = signedDynamicFeeTransaction(type);
+        when(transactionPool.getPendingTransactions()).thenReturn(Collections.singletonList(tx));
+
+        JsonNode txNode = onlyPendingNode(txPoolModule.content(), tx);
+
+        Assertions.assertEquals("0x64", txNode.get("gasPrice").asText());
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = TransactionType.class, names = {"TYPE_2", "TYPE_4"})
+    void txpool_inspect_dynamicFeeTxReportsMaxFeePerGasAsItsGasPrice(TransactionType type) {
+        Transaction tx = signedDynamicFeeTransaction(type);
+        when(transactionPool.getPendingTransactions()).thenReturn(Collections.singletonList(tx));
+
+        String summary = onlyPendingNode(txPoolModule.inspect(), tx).asText();
+
+        Assertions.assertTrue(summary.contains("x 100 gas"), summary);
+    }
+
+    /** A signed transaction with maxPriorityFeePerGas 10 and maxFeePerGas 100. */
+    private static Transaction signedDynamicFeeTransaction(TransactionType type) {
+        Transaction tx = Rskip545TestSupport.typedTransaction(type);
+        tx.sign(new ECKey().getPrivKeyBytes());
+        return tx;
+    }
+
+    private JsonNode onlyPendingNode(JsonNode node, Transaction tx) {
+        JsonNode senderNode = checkFieldIsObject(checkFieldIsObject(node, "pending"), tx.getSender().toString());
+        JsonNode nonceNode = checkFieldIsArray(senderNode, tx.getNonceAsInteger().toString());
+        Assertions.assertEquals(1, nonceNode.size());
+        return nonceNode.get(0);
     }
 
     @Test

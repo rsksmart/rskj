@@ -155,7 +155,7 @@ class BlockToMineBuilderEvictionEndToEndTest {
 
         // The included tx's execution is intercepted by the throwing factory, so it need not be funded.
         includedTx = buildSignedTransaction();
-        when(minerUtils.getAllTransactions(any(), any(), any())).thenReturn(new ArrayList<>());
+        when(minerUtils.getAllTransactions(any(), any(), any(), any())).thenReturn(new ArrayList<>());
     }
 
     @Test

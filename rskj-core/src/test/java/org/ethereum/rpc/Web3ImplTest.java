@@ -1558,6 +1558,7 @@ class Web3ImplTest {
         when(transaction.getReceiveAddress()).thenReturn(address);
         when(transaction.getNonce()).thenReturn(BigInteger.ZERO.toByteArray());
         when(transaction.getGasLimit()).thenReturn(BigInteger.valueOf(21000).toByteArray());
+        // these are pending transactions, so the DTO reports the cap rather than an effective price
         when(transaction.getGasPrice()).thenReturn(Coin.valueOf(50_000_000_000L));
         when(transaction.getValue()).thenReturn(Coin.ZERO);
         when(transaction.getData()).thenReturn(new byte[0]);
@@ -4395,6 +4396,7 @@ class Web3ImplTest {
         when(tx.getSender(any(SignatureCache.class))).thenReturn(RskAddress.nullAddress());
         when(tx.getReceiveAddress()).thenReturn(RskAddress.nullAddress());
         when(tx.getGasPrice()).thenReturn(Coin.valueOf(1));
+        when(tx.effectiveGasPrice(any())).thenReturn(Coin.valueOf(1));
         when(tx.getContractAddress()).thenReturn(null);
         return tx;
     }

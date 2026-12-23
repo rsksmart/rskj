@@ -63,6 +63,7 @@ class TxPendingValidatorTest {
         when(tx.getNonce()).thenReturn(BigInteger.valueOf(1L).toByteArray());
         when(tx.getNonceAsInteger()).thenReturn(BigInteger.valueOf(1L));
         when(tx.getGasPrice()).thenReturn(Coin.valueOf(1L));
+        when(tx.effectiveGasPrice(any())).thenReturn(Coin.valueOf(1L));
         when(tx.getTypePrefix()).thenReturn(TransactionTypePrefix.legacy());
 
         AccountState state = mock(AccountState.class);
@@ -97,6 +98,7 @@ class TxPendingValidatorTest {
         when(tx.getNonce()).thenReturn(BigInteger.valueOf(1L).toByteArray());
         when(tx.getNonceAsInteger()).thenReturn(BigInteger.valueOf(1L));
         when(tx.getGasPrice()).thenReturn(Coin.valueOf(1L));
+        when(tx.effectiveGasPrice(any())).thenReturn(Coin.valueOf(1L));
         when(tx.getTypePrefix()).thenReturn(TransactionTypePrefix.legacy());
 
         AccountState state = mock(AccountState.class);
@@ -133,6 +135,7 @@ class TxPendingValidatorTest {
         when(tx.getNonce()).thenReturn(BigInteger.valueOf(1L).toByteArray());
         when(tx.getNonceAsInteger()).thenReturn(BigInteger.valueOf(1L));
         when(tx.getGasPrice()).thenReturn(Coin.valueOf(1L));
+        when(tx.effectiveGasPrice(any())).thenReturn(Coin.valueOf(1L));
         when(tx.getTypePrefix()).thenReturn(TransactionTypePrefix.legacy());
 
         AccountState state = mock(AccountState.class);
@@ -169,6 +172,7 @@ class TxPendingValidatorTest {
         when(tx.getNonce()).thenReturn(BigInteger.valueOf(1L).toByteArray());
         when(tx.getNonceAsInteger()).thenReturn(BigInteger.valueOf(1L));
         when(tx.getGasPrice()).thenReturn(Coin.valueOf(1L));
+        when(tx.effectiveGasPrice(any())).thenReturn(Coin.valueOf(1L));
         when(tx.getTypePrefix()).thenReturn(TransactionTypePrefix.legacy());
 
         AccountState state = mock(AccountState.class);
@@ -340,6 +344,7 @@ class TxPendingValidatorTest {
         when(tx.getNonce()).thenReturn(BigInteger.ONE.toByteArray());
         when(tx.getNonceAsInteger()).thenReturn(BigInteger.ONE);
         when(tx.getGasPrice()).thenReturn(Coin.valueOf(1L));
+        when(tx.effectiveGasPrice(any())).thenReturn(Coin.valueOf(1L));
         when(tx.transactionCost(any(), any(), any())).thenReturn(21_000L);
 
         AccountState state = mock(AccountState.class);
@@ -386,6 +391,7 @@ class TxPendingValidatorTest {
         when(tx.getNonce()).thenReturn(BigInteger.ONE.toByteArray());
         when(tx.getNonceAsInteger()).thenReturn(BigInteger.ONE);
         when(tx.getGasPrice()).thenReturn(Coin.valueOf(1L));
+        when(tx.effectiveGasPrice(any())).thenReturn(Coin.valueOf(1L));
         when(tx.transactionCost(any(), any(), any())).thenReturn(totalIntrinsicCost);
 
         AccountState state = mock(AccountState.class);
@@ -423,6 +429,7 @@ class TxPendingValidatorTest {
         when(tx.getNonce()).thenReturn(new byte[9]);
         when(tx.getNonceAsInteger()).thenReturn(BigInteger.ZERO);
         when(tx.getGasPrice()).thenReturn(Coin.valueOf(1L));
+        when(tx.effectiveGasPrice(any())).thenReturn(Coin.valueOf(1L));
 
         AccountState state = mock(AccountState.class);
         when(state.getNonce()).thenReturn(BigInteger.ZERO);
@@ -451,6 +458,7 @@ class TxPendingValidatorTest {
         when(tx.getNonce()).thenReturn(new byte[]{0x00, 0x01});
         when(tx.getNonceAsInteger()).thenReturn(BigInteger.ONE);
         when(tx.getGasPrice()).thenReturn(Coin.valueOf(1L));
+        when(tx.effectiveGasPrice(any())).thenReturn(Coin.valueOf(1L));
 
         AccountState state = mock(AccountState.class);
         when(state.getNonce()).thenReturn(BigInteger.ONE);

@@ -18,10 +18,17 @@
 package co.rsk.rpc.modules.eth.subscribe;
 
 import co.rsk.blockchain.utils.BlockGenerator;
+import co.rsk.rpc.JacksonBasedRpcSerializer;
 import co.rsk.rpc.JsonRpcSerializer;
+import co.rsk.util.HexUtils;
 import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import io.netty.channel.Channel;
 import io.netty.handler.codec.http.websocketx.TextWebSocketFrame;
+import org.ethereum.config.blockchain.upgrades.ActivationConfig;
+import org.ethereum.config.blockchain.upgrades.ConsensusRule;
+import org.ethereum.config.blockchain.upgrades.NetworkUpgrade;
 import org.ethereum.core.Block;
 import org.ethereum.facade.Ethereum;
 import org.ethereum.listener.EthereumListener;
@@ -29,8 +36,13 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 
+import java.util.EnumMap;
+import java.util.Map;
+
 import static org.hamcrest.Matchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.mockito.Mockito.*;
 
 class BlockHeaderNotificationEmitterTest {
@@ -44,7 +56,7 @@ class BlockHeaderNotificationEmitterTest {
     void setUp() {
         Ethereum ethereum = mock(Ethereum.class);
         serializer = mock(JsonRpcSerializer.class);
-        emitter = new BlockHeaderNotificationEmitter(ethereum, serializer);
+        emitter = new BlockHeaderNotificationEmitter(ethereum, serializer, null);
 
         ArgumentCaptor<EthereumListener> listenerCaptor = ArgumentCaptor.forClass(EthereumListener.class);
         verify(ethereum).addListener(listenerCaptor.capture());
@@ -84,5 +96,44 @@ class BlockHeaderNotificationEmitterTest {
 
         listener.onBlock(TEST_BLOCK, null);
         verifyNoMoreInteractions(channel);
+    }
+
+    @Test
+    void theHeaderSentCarriesBaseFeePerGasFromTheRskip546ActivationBlockOn() throws JsonProcessingException {
+        long activationHeight = 12;
+        Block lastBlockBefore = new BlockGenerator().createBlock(activationHeight - 1, 0);
+        Block activationBlock = new BlockGenerator().createBlock(activationHeight, 0);
+
+        JsonNode before = headerSentFor(lastBlockBefore, rskip546ActiveFrom(activationHeight));
+        JsonNode after = headerSentFor(activationBlock, rskip546ActiveFrom(activationHeight));
+
+        assertFalse(before.has("baseFeePerGas"));
+        assertEquals(HexUtils.toQuantityJsonHex(activationBlock.getMinimumGasPrice().getBytes()),
+                after.get("baseFeePerGas").asText());
+    }
+
+    private static JsonNode headerSentFor(Block block, ActivationConfig activationConfig) throws JsonProcessingException {
+        Ethereum ethereum = mock(Ethereum.class);
+        BlockHeaderNotificationEmitter emitter =
+                new BlockHeaderNotificationEmitter(ethereum, new JacksonBasedRpcSerializer(), activationConfig);
+        ArgumentCaptor<EthereumListener> listenerCaptor = ArgumentCaptor.forClass(EthereumListener.class);
+        verify(ethereum).addListener(listenerCaptor.capture());
+        Channel channel = mock(Channel.class);
+        emitter.subscribe(new SubscriptionId(), channel);
+
+        listenerCaptor.getValue().onBlock(block, null);
+
+        ArgumentCaptor<TextWebSocketFrame> frameCaptor = ArgumentCaptor.forClass(TextWebSocketFrame.class);
+        verify(channel).writeAndFlush(frameCaptor.capture());
+        return new ObjectMapper().readTree(frameCaptor.getValue().text()).get("params").get("result");
+    }
+
+    private static ActivationConfig rskip546ActiveFrom(long height) {
+        Map<ConsensusRule, Long> heights = new EnumMap<>(ConsensusRule.class);
+        for (ConsensusRule rule : ConsensusRule.values()) {
+            heights.put(rule, 0L);
+        }
+        heights.put(ConsensusRule.RSKIP546, height);
+        return new ActivationConfig(heights, new EnumMap<>(NetworkUpgrade.class));
     }
 }

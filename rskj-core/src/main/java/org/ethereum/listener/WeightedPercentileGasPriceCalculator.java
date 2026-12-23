@@ -56,7 +56,7 @@ public class WeightedPercentileGasPriceCalculator implements GasPriceCalculator 
     public synchronized void onBlock(Block block, List<TransactionReceipt> receipts) {
         for (TransactionReceipt receipt : receipts) {
             if (!(receipt.getTransaction() instanceof RemascTransaction)) {
-                addTx(receipt.getTransaction(), new Coin(receipt.getGasUsed()).asBigInteger().longValue());
+                addTx(block, receipt.getTransaction(), new Coin(receipt.getGasUsed()).asBigInteger().longValue());
             }
         }
     }
@@ -66,14 +66,14 @@ public class WeightedPercentileGasPriceCalculator implements GasPriceCalculator 
         return GasCalculatorType.WEIGHTED_PERCENTILE;
     }
 
-    private void addTx(Transaction tx, long gasUsed) {
+    private void addTx(Block block, Transaction tx, long gasUsed) {
         if (gasUsed == 0) {
             return;
         }
 
         txCount++;
 
-        Coin gasPrice = tx.getGasPrice();
+        Coin gasPrice = tx.effectiveGasPrice(block.getMinimumGasPrice());
 
         if (gasWindow.size() == WINDOW_SIZE) {
             gasWindow.removeFirst();

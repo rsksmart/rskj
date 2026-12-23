@@ -128,10 +128,7 @@ public class Transaction {
     @Nullable
     private final List<SetCodeAuthorization> authorizationList;
 
-    /**
-     * RSKIP-546 / RSKIP-545: EIP-1559 fee fields for standard Type 2 and Type 4 ({@code null} for legacy, Type 1,
-     * Type 3). Effective gas price is {@code min(maxPriorityFeePerGas, maxFeePerGas)}.
-     */
+    // RSKIP-546 and RSKIP-545: EIP-1559 fee caps, carried by Type 2 and Type 4 only ({@code null} for the rest)
     private final Coin maxPriorityFeePerGas;
     private final Coin maxFeePerGas;
 
@@ -198,13 +195,6 @@ public class Transaction {
         return parsed.accept(new ParsedRawTransactionToTransaction(isLocalCall));
     }
 
-    // Rootstock has no EIP-1559 base fee. The effective gas price is therefore
-    // min(maxPriorityFeePerGas, maxFeePerGas). For valid transactions,
-    // maxPriorityFeePerGas <= maxFeePerGas, so this resolves to the priority fee.
-    private static Coin effectiveGasPrice(Coin maxPriorityFeePerGas, Coin maxFeePerGas) {
-        return maxPriorityFeePerGas.compareTo(maxFeePerGas) <= 0 ? maxPriorityFeePerGas : maxFeePerGas;
-    }
-
     private static final class ParsedRawTransactionToTransaction implements ParsedRawTransactionVisitor<Transaction> {
 
         private final boolean isLocalCall;
@@ -225,14 +215,12 @@ public class Transaction {
 
         @Override
         public Transaction visitType2(ParsedType2Transaction parsed) {
-            Coin maxPriorityFeePerGas = parsed.maxPriorityFeePerGas();
-            Coin maxFeePerGas = parsed.maxFeePerGas();
             return assemble(
                     parsed,
-                    effectiveGasPrice(maxPriorityFeePerGas, maxFeePerGas),
+                    null,
                     parsed.accessListBytes(),
-                    maxPriorityFeePerGas,
-                    maxFeePerGas,
+                    parsed.maxPriorityFeePerGas(),
+                    parsed.maxFeePerGas(),
                     parsed.chainId(),
                     null
             );
@@ -240,14 +228,12 @@ public class Transaction {
 
         @Override
         public Transaction visitType4(ParsedType4Transaction parsed) {
-            Coin maxPriorityFeePerGas = parsed.maxPriorityFeePerGas();
-            Coin maxFeePerGas = parsed.maxFeePerGas();
             return assemble(
                     parsed,
-                    effectiveGasPrice(maxPriorityFeePerGas, maxFeePerGas),
+                    null,
                     parsed.accessListBytes(),
-                    maxPriorityFeePerGas,
-                    maxFeePerGas,
+                    parsed.maxPriorityFeePerGas(),
+                    parsed.maxFeePerGas(),
                     parsed.chainId(),
                     parsed.authorizationList()
             );
@@ -255,7 +241,7 @@ public class Transaction {
 
         private Transaction assemble(
                 ParsedRawTransaction parsed,
-                Coin effectiveGasPrice,
+                @Nullable Coin gasPrice,
                 byte[] accessListBytes,
                 Coin maxPriorityFeePerGas,
                 Coin maxFeePerGas,
@@ -264,7 +250,7 @@ public class Transaction {
         ) {
             Transaction tx = new Transaction(
                     parsed.nonce(),
-                    effectiveGasPrice,
+                    gasPrice,
                     parsed.gasLimit(),
                     parsed.receiveAddress(),
                     parsed.value(),
@@ -283,16 +269,16 @@ public class Transaction {
         }
     }
 
-    public Transaction(byte[] nonce, Coin gasPriceRaw, byte[] gasLimit, RskAddress receiveAddress, Coin valueRaw, byte[] data,
+    public Transaction(byte[] nonce, Coin gasPrice, byte[] gasLimit, RskAddress receiveAddress, Coin valueRaw, byte[] data,
                           byte chainId, final boolean localCall, TransactionTypePrefix typePrefix, byte[] accessListBytes,
                           @Nullable Coin maxPriorityFeePerGas, @Nullable Coin maxFeePerGas,
                           @Nullable List<SetCodeAuthorization> authorizationList) {
-        this(nonce, gasPriceRaw, gasLimit, receiveAddress, valueRaw, data, chainId, localCall, typePrefix,
+        this(nonce, gasPrice, gasLimit, receiveAddress, valueRaw, data, chainId, localCall, typePrefix,
                 accessListBytes, maxPriorityFeePerGas, maxFeePerGas, authorizationList, true);
     }
 
     /** {@code checkTypedFields} is false only for fields a parser or an existing transaction already validated. */
-    private Transaction(byte[] nonce, Coin gasPriceRaw, byte[] gasLimit, RskAddress receiveAddress, Coin valueRaw, byte[] data,
+    private Transaction(byte[] nonce, Coin gasPrice, byte[] gasLimit, RskAddress receiveAddress, Coin valueRaw, byte[] data,
                         byte chainId, boolean localCall, TransactionTypePrefix typePrefix, byte[] accessListBytes,
                         @Nullable Coin maxPriorityFeePerGas, @Nullable Coin maxFeePerGas,
                         @Nullable List<SetCodeAuthorization> authorizationList, boolean checkTypedFields) {
@@ -305,7 +291,7 @@ public class Transaction {
         }
 
         this.nonce = ByteUtil.cloneBytes(nonce);
-        this.gasPrice = gasPriceRaw;
+        this.gasPrice = gasPrice;
         this.gasLimit = ByteUtil.cloneBytes(gasLimit);
         this.receiveAddress = receiveAddress;
         this.value = valueRaw;
@@ -481,24 +467,41 @@ public class Transaction {
         return receiveAddress;
     }
 
+    /**
+     * The most this transaction can pay per unit of gas: {@code maxFeePerGas} for Type 2 and Type 4, gasPrice otherwise.
+     * Use it for balance and minimum price checks, or when there is no block. For the price actually paid, use
+     * {@link #effectiveGasPrice(Coin)}.
+     */
     public Coin getGasPrice() {
-        if (usesRskip546FeeFields() && maxPriorityFeePerGas != null && maxFeePerGas != null) {
-            return effectiveGasPrice(maxPriorityFeePerGas, maxFeePerGas);
+        if (hasFeeCaps()){
+            return maxFeePerGas;
         }
-        if (gasPrice == null) {
-            return Coin.ZERO;
-        }
-
-        return gasPrice;
+        return gasPrice == null ? Coin.ZERO : gasPrice;
     }
 
     /**
-     * The gasPrice field as decoded, for encoders: {@code null} when it was received as the RLP empty string
-     * ({@code 0x80}), as opposed to {@link Coin#ZERO} for a single zero byte ({@code 0x00}). Unlike
-     * {@link #getGasPrice()}, it keeps the two apart, so a legacy transaction re-encodes to the bytes that were signed.
+     * What this transaction pays per unit of gas at a base fee of {@code minimumGasPrice}, Rootstock's base fee being
+     * the minimum gas price of the block it runs in, which a header may carry as absent and which then counts as zero.
+     */
+    public Coin effectiveGasPrice(@Nullable Coin minimumGasPrice) {
+        if (hasFeeCaps()) {
+            Coin baseFee = minimumGasPrice == null ? Coin.ZERO : minimumGasPrice;
+            Coin priceWithWholeTip = baseFee.add(maxPriorityFeePerGas);
+            return Coin.min(priceWithWholeTip, maxFeePerGas);
+        }
+        return gasPrice == null ? Coin.ZERO : gasPrice;
+    }
+
+    private boolean hasFeeCaps() {
+        return usesRskip546FeeFields() && maxPriorityFeePerGas != null && maxFeePerGas != null;
+    }
+
+    /**
+     * The gasPrice field as decoded, for encoders: {@code null} when the payload carries none (Type 2 and Type 4) or
+     * for a legacy {@code 0x80}, kept apart from {@link Coin#ZERO} ({@code 0x00}) so signed bytes re-encode unchanged.
      */
     @Nullable
-    public Coin getEncodableGasPrice() {
+    public Coin getDecodedGasPrice() {
         return gasPrice;
     }
 
@@ -738,7 +741,7 @@ public class Transaction {
         return "TransactionData [" + "hash=" + ByteUtil.toHexStringOrEmpty(getHash().getBytes()) +
                 ", type=" + typePrefix +
                 ", nonce=" + ByteUtil.toHexStringOrEmpty(nonce) +
-                ", gasPrice=" + gasPrice +
+                (hasFeeCaps() ? "" : ", gasPrice=" + getGasPrice()) +
                 ", gas=" + ByteUtil.toHexStringOrEmpty(gasLimit) +
                 ", receiveAddress=" + receiveAddress +
                 ", value=" + value +

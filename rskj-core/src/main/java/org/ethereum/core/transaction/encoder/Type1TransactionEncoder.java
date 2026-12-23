@@ -58,7 +58,7 @@ public class Type1TransactionEncoder  implements TransactionEncoder {
         return new byte[][]{
                 RLP.encodeByte(tx.getChainId()),
                 encodeNonce(tx.getNonce()),
-                encodeFeeScalar(tx.getGasPrice()),
+                encodeFeeScalar(tx.getDecodedGasPrice()),
                 RLP.encodeElement(tx.getGasLimit()),
                 RLP.encodeRskAddress(tx.getReceiveAddress()),
                 RLP.encodeCoinNullZero(tx.getValue()),

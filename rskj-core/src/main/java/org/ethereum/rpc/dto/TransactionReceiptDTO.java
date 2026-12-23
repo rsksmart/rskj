@@ -90,7 +90,7 @@ public class TransactionReceiptDTO {
         transactionIndex = HexUtils.toQuantityJsonHex(txInfo.getIndex());
         logsBloom = HexUtils.toUnformattedJsonHex(txInfo.getReceipt().getBloomFilter().getData());
         type = receipt.getTransaction().getTypeAsHex();
-        effectiveGasPrice = HexUtils.toQuantityJsonHex(txInfo.getReceipt().getTransaction().getGasPrice().getBytes());
+        effectiveGasPrice = HexUtils.toQuantityJsonHex(receipt.getTransaction().effectiveGasPrice(block.getMinimumGasPrice()).getBytes());
     }
     public TransactionReceiptDTO(Block block, TransactionInfo txInfo, SignatureCache signatureCache) {
         this(block, txInfo, signatureCache, 0, null);

@@ -54,12 +54,14 @@ public class PendingState implements AccountInformationProvider {
     private final TransactionSet pendingTransactions;
     private boolean executed = false;
     private final SignatureCache signatureCache;
+    private final Coin baseFee;
 
-    public PendingState(RepositorySnapshot repository, TransactionSet pendingTransactions, TransactionExecutorFactory transactionExecutorFactory, SignatureCache signatureCache) {
+    public PendingState(RepositorySnapshot repository, TransactionSet pendingTransactions, TransactionExecutorFactory transactionExecutorFactory, SignatureCache signatureCache, Coin baseFee) {
         this.pendingRepository = repository.startTracking();
         this.pendingTransactions = pendingTransactions;
         this.transactionExecutorFactory = transactionExecutorFactory;
         this.signatureCache = signatureCache;
+        this.baseFee = baseFee == null ? Coin.ZERO : baseFee;
     }
 
     @Override
@@ -125,18 +127,18 @@ public class PendingState implements AccountInformationProvider {
 
     // Note that this sort doesn't return the best solution, it is an approximation algorithm to find approximate
     // solution. (No trivial solution)
-    public static List<Transaction> sortByPriceTakingIntoAccountSenderAndNonce(List<Transaction> transactions, SignatureCache signatureCache) {
-        return sortByPriceTakingIntoAccountSenderAndNonce(transactions, signatureCache, null);
+    public static List<Transaction> sortByPriceTakingIntoAccountSenderAndNonce(List<Transaction> transactions, Coin baseFee, SignatureCache signatureCache) {
+        return sortByPriceTakingIntoAccountSenderAndNonce(transactions, baseFee, signatureCache, null);
     }
 
-    public static List<Transaction> sortByPriceTakingIntoAccountSenderAndNonce(List<Transaction> transactions, SignatureCache signatureCache, List<Transaction> discardedTxs) {
+    public static List<Transaction> sortByPriceTakingIntoAccountSenderAndNonce(List<Transaction> transactions, Coin baseFee, SignatureCache signatureCache, List<Transaction> discardedTxs) {
 
         // Pre-validate each transaction before sorting. Every field the sort
         // comparator touches is exercised here so that a single malformed
         // transaction cannot crash the entire sort (and therefore block production).
         List<Transaction> validTxs = new ArrayList<>();
         for (Transaction tx : transactions) {
-            if (isSortSafe(tx, signatureCache)) {
+            if (isSortSafe(tx, baseFee, signatureCache)) {
                 validTxs.add(tx);
             } else {
                 LOGGER.warn("Discarding tx {} from sort due to non-canonical or unreadable fields", tx.getHash());
@@ -147,7 +149,7 @@ public class PendingState implements AccountInformationProvider {
         }
 
         //Priority heap, and list of transactions are ordered by descending gas price.
-        Comparator<Transaction> gasPriceComparator = reverseOrder(Comparator.comparing(Transaction::getGasPrice));
+        Comparator<Transaction> gasPriceComparator = reverseOrder(Comparator.comparing(tx -> tx.effectiveGasPrice(baseFee)));
 
         //First create a map to separate txs by each sender.
         Map<RskAddress, List<Transaction>> senderTxs = validTxs.stream().collect(Collectors.groupingBy(transaction -> transaction.getSender(signatureCache)));
@@ -190,13 +192,13 @@ public class PendingState implements AccountInformationProvider {
         return sortedTxs;
     }
 
-    private static boolean isSortSafe(Transaction tx, SignatureCache signatureCache) {
+    private static boolean isSortSafe(Transaction tx, Coin baseFee, SignatureCache signatureCache) {
         if (!TxValidatorNonceEncodingValidator.hasCanonicalEncoding(tx.getNonce())) {
             return false;
         }
         try {
             tx.getSender(signatureCache);
-            tx.getGasPrice();
+            tx.effectiveGasPrice(baseFee);
             tx.getHash();
             return true;
         } catch (Throwable e) {
@@ -213,7 +215,7 @@ public class PendingState implements AccountInformationProvider {
     }
 
     private void executeTransactions(Repository currentRepository, List<Transaction> pendingTransactions) {
-        PendingState.sortByPriceTakingIntoAccountSenderAndNonce(pendingTransactions, signatureCache)
+        PendingState.sortByPriceTakingIntoAccountSenderAndNonce(pendingTransactions, baseFee, signatureCache)
                 .forEach(pendingTransaction -> executeTransaction(currentRepository, pendingTransaction));
     }
 
