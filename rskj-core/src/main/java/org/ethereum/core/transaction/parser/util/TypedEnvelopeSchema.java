@@ -23,19 +23,27 @@ import org.ethereum.util.RLP;
 import org.ethereum.util.RLPElement;
 import org.ethereum.util.RLPList;
 
-import java.util.Comparator;
-import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.stream.IntStream;
 
 /**
  * Declarative description of a typed transaction envelope, validated in one call.
  *
- * <p>{@link #validate} reproduces the order the typed parsers have always checked in, so the first
- * failing check decides the error: field count, {@code to} address, byte-string framing, each list
- * field's codec in envelope order, the caller's cross-field checks, data-word size of every scalar,
- * canonical encoding of every scalar, then the signature fields together. Scalars are checked in
- * {@code checkRank} order, which need not match envelope order.
+ * <p>{@link #validate} checks the field count, then every field in envelope order, running all of
+ * one field's checks before the next field's, then yParity, r and s together. The first failing
+ * check decides the error. Per field:
+ * <ul>
+ *   <li>{@link #chainId()}: byte-string framing, then non-empty, canonical and at most 255</li>
+ *   <li>{@link #scalar} and {@link #coinScalar}: framing, data-word size, then canonical encoding</li>
+ *   <li>{@link #address()} and {@link #nonNullAddress}: framing, the 20-byte address, then the empty
+ *       address when it is not allowed</li>
+ *   <li>{@link #bytes()}, {@link #yParity()}, {@link #signatureR()} and {@link #signatureS()}: framing</li>
+ *   <li>{@link #list}: its codec, which checks its own framing</li>
+ * </ul>
+ * The signature step (yParity, the unsigned rule, the r/s pair) runs after the last field, because
+ * whether r and s are present decides which yParity is valid. Typed envelopes declare yParity, r and
+ * s last, so the step also sits in envelope order. Checks that relate two fields, such as the fee cap,
+ * belong to the caller and run after {@code validate}.
  *
  * <p>Every schema declares exactly one each of {@link #chainId()}, {@link #yParity()},
  * {@link #signatureR()} and {@link #signatureS()}, and every {@link #list} field carries the codec
@@ -50,7 +58,6 @@ public final class TypedEnvelopeSchema {
 
     private final String typeName;
     private final Field[] fields;
-    private final int[] scalarIndicesByRank;
     private final int chainIdIndex;
     private final int yParityIndex;
     private final int rIndex;
@@ -59,12 +66,6 @@ public final class TypedEnvelopeSchema {
     private TypedEnvelopeSchema(String typeName, Field[] fields) {
         this.typeName = typeName;
         this.fields = fields;
-        this.scalarIndicesByRank = IntStream.range(0, fields.length)
-                .filter(i -> fields[i].kind == Kind.SCALAR || fields[i].kind == Kind.COIN_SCALAR)
-                .boxed()
-                .sorted(Comparator.comparingInt(i -> fields[i].checkRank))
-                .mapToInt(Integer::intValue)
-                .toArray();
         this.chainIdIndex = soleIndexOf(fields, Kind.CHAIN_ID);
         this.yParityIndex = soleIndexOf(fields, Kind.Y_PARITY);
         this.rIndex = soleIndexOf(fields, Kind.SIGNATURE_R);
@@ -87,7 +88,7 @@ public final class TypedEnvelopeSchema {
 
     /** A byte-string field with no further checks. */
     public static Field bytes() {
-        return new Field(Kind.BYTES, null, 0, null, null);
+        return new Field(Kind.BYTES, null, null, null);
     }
 
     /**
@@ -101,91 +102,94 @@ public final class TypedEnvelopeSchema {
 
     /** The {@code to} field: a non-empty payload must be a valid address, empty means contract creation. */
     public static Field address() {
-        return new Field(Kind.ADDRESS, null, 0, null, null);
+        return new Field(Kind.ADDRESS, null, null, null);
     }
 
     /** Like {@link #address()}, but an empty address is rejected with {@code emptyMessage}. */
     public static Field nonNullAddress(String emptyMessage) {
-        return new Field(Kind.ADDRESS, emptyMessage, 0, null, null);
+        return new Field(Kind.ADDRESS, emptyMessage, null, null);
     }
 
     /** A scalar measured on its raw byte length (nonce, gas limit). */
-    public static Field scalar(int checkRank, String dataWordMessage, String canonicalLabel) {
-        return new Field(Kind.SCALAR, null, checkRank, dataWordMessage, canonicalLabel);
+    public static Field scalar(String dataWordMessage, String canonicalLabel) {
+        return new Field(Kind.SCALAR, null, dataWordMessage, canonicalLabel);
     }
 
     /** A scalar measured on {@link co.rsk.core.Coin#getBytes()}, signed two's complement so the sign byte counts (value, fees). */
-    public static Field coinScalar(int checkRank, String dataWordMessage, String canonicalLabel) {
-        return new Field(Kind.COIN_SCALAR, null, checkRank, dataWordMessage, canonicalLabel);
+    public static Field coinScalar(String dataWordMessage, String canonicalLabel) {
+        return new Field(Kind.COIN_SCALAR, null, dataWordMessage, canonicalLabel);
     }
 
-    /** The chainId field, checked with the other signature fields by {@link TypedTransactionCodec}. */
+    /** The chainId field, checked at its own position by {@link TypedTransactionCodec#parseTypedTxChainId}. */
     public static Field chainId() {
-        return new Field(Kind.CHAIN_ID, null, 0, null, null);
+        return new Field(Kind.CHAIN_ID, null, null, null);
     }
 
     /** The yParity field, checked with the other signature fields by {@link TypedTransactionCodec}. */
     public static Field yParity() {
-        return new Field(Kind.Y_PARITY, null, 0, null, null);
+        return new Field(Kind.Y_PARITY, null, null, null);
     }
 
     /** The signature r field, checked with the other signature fields by {@link TypedTransactionCodec}. */
     public static Field signatureR() {
-        return new Field(Kind.SIGNATURE_R, null, 0, null, null);
+        return new Field(Kind.SIGNATURE_R, null, null, null);
     }
 
     /** The signature s field, checked with the other signature fields by {@link TypedTransactionCodec}. */
     public static Field signatureS() {
-        return new Field(Kind.SIGNATURE_S, null, 0, null, null);
+        return new Field(Kind.SIGNATURE_S, null, null, null);
     }
 
-    /** Validates an envelope that has no cross-field checks. */
+    /** Runs every check of the envelope and returns the list values and the signature state. */
     public ValidatedEnvelope validate(RLPList txFields) {
-        return validate(txFields, fields -> { });
+        CommonParsingUtils.requireFieldCount(txFields, fields.length, typeName);
+        Object[] values = new Object[fields.length];
+        for (int i = 0; i < fields.length; i++) {
+            values[i] = checkField(fields[i], txFields.get(i), i);
+        }
+        SignatureState signature = TypedTransactionCodec.parseTypedSignatureState(
+                txFields, (byte) values[chainIdIndex], yParityIndex, rIndex, sIndex);
+        return new ValidatedEnvelope(fields, values, signature);
     }
 
     /**
-     * Runs the envelope checks around {@code crossFieldChecks}, which runs after the list codecs and
-     * before the scalar checks, and returns the list values and the signature state.
+     * Runs all of one field's checks and returns its decoded value: the codec's result for a list
+     * field, the chainId for the chainId field, and null for every other field. The switch is an
+     * expression, so the compiler rejects it unless every {@link Kind} has an arm.
      */
-    public ValidatedEnvelope validate(RLPList txFields, Consumer<RLPList> crossFieldChecks) {
-        CommonParsingUtils.requireFieldCount(txFields, fields.length, typeName);
-        for (int i = 0; i < fields.length; i++) {
-            if (fields[i].kind == Kind.ADDRESS) {
-                RskAddress address = RLP.parseRskAddress(txFields.get(i).getRLPData());
-                if (fields[i].emptyAddressMessage != null && address.equals(RskAddress.nullAddress())) {
-                    throw new IllegalArgumentException(fields[i].emptyAddressMessage);
-                }
+    private static Object checkField(Field field, RLPElement element, int index) {
+        byte[] data = null;
+        if (field.kind != Kind.LIST) {
+            CommonParsingUtils.requireByteStringFramed(element, "Transaction field at index " + index);
+            data = element.getRLPData();
+        }
+        return switch (field.kind) {
+            case LIST -> ((ListField<?>) field).codec.apply(element);
+            case CHAIN_ID -> TypedTransactionCodec.parseTypedTxChainId(data);
+            case ADDRESS -> {
+                requireAddress(data, field.emptyAddressMessage);
+                yield null;
             }
-        }
-        for (int i = 0; i < fields.length; i++) {
-            if (fields[i].kind != Kind.LIST) {
-                CommonParsingUtils.requireByteStringFramed(txFields.get(i), "Transaction field at index " + i);
+            case SCALAR -> {
+                CommonParsingUtils.requireDataWordBytes(CommonParsingUtils.nullToEmpty(data), field.dataWordMessage);
+                CommonParsingUtils.requireCanonicalScalar(data, field.canonicalLabel);
+                yield null;
             }
-        }
-        Object[] listValues = new Object[fields.length];
-        for (int i = 0; i < fields.length; i++) {
-            if (fields[i] instanceof ListField<?> listField) {
-                listValues[i] = listField.codec.apply(txFields.get(i));
+            case COIN_SCALAR -> {
+                CommonParsingUtils.requireDataWordCoin(RLP.parseCoinNullZero(data), field.dataWordMessage);
+                CommonParsingUtils.requireCanonicalScalar(data, field.canonicalLabel);
+                yield null;
             }
+            // Framing only. yParity, r and s are checked together after the last field.
+            case BYTES, Y_PARITY, SIGNATURE_R, SIGNATURE_S -> null;
+        };
+    }
+
+    private static void requireAddress(byte[] data, String emptyAddressMessage) {
+        RskAddress address = RLP.parseRskAddress(data);
+        if (emptyAddressMessage != null && address.equals(RskAddress.nullAddress())) {
+            throw new IllegalArgumentException(emptyAddressMessage);
         }
-        crossFieldChecks.accept(txFields);
-        for (int index : scalarIndicesByRank) {
-            Field field = fields[index];
-            if (field.kind == Kind.SCALAR) {
-                CommonParsingUtils.requireDataWordBytes(
-                        CommonParsingUtils.nullToEmpty(txFields.get(index).getRLPData()), field.dataWordMessage);
-            } else {
-                CommonParsingUtils.requireDataWordCoin(
-                        RLP.parseCoinNullZero(txFields.get(index).getRLPData()), field.dataWordMessage);
-            }
-        }
-        for (int index : scalarIndicesByRank) {
-            CommonParsingUtils.requireCanonicalScalar(txFields.get(index).getRLPData(), fields[index].canonicalLabel);
-        }
-        SignatureState signature = TypedTransactionCodec.parseTypedSignatureState(
-                txFields, chainIdIndex, yParityIndex, rIndex, sIndex);
-        return new ValidatedEnvelope(fields, listValues, signature);
     }
 
     private enum Kind { BYTES, LIST, ADDRESS, SCALAR, COIN_SCALAR, CHAIN_ID, Y_PARITY, SIGNATURE_R, SIGNATURE_S }
@@ -194,14 +198,12 @@ public final class TypedEnvelopeSchema {
     public static class Field {
         private final Kind kind;
         private final String emptyAddressMessage;
-        private final int checkRank;
         private final String dataWordMessage;
         private final String canonicalLabel;
 
-        private Field(Kind kind, String emptyAddressMessage, int checkRank, String dataWordMessage, String canonicalLabel) {
+        private Field(Kind kind, String emptyAddressMessage, String dataWordMessage, String canonicalLabel) {
             this.kind = kind;
             this.emptyAddressMessage = emptyAddressMessage;
-            this.checkRank = checkRank;
             this.dataWordMessage = dataWordMessage;
             this.canonicalLabel = canonicalLabel;
         }
@@ -212,7 +214,7 @@ public final class TypedEnvelopeSchema {
         private final Function<RLPElement, V> codec;
 
         private ListField(Function<RLPElement, V> codec) {
-            super(Kind.LIST, null, 0, null, null);
+            super(Kind.LIST, null, null, null);
             this.codec = codec;
         }
     }
@@ -220,12 +222,12 @@ public final class TypedEnvelopeSchema {
     /** The outcome of a successful {@link #validate}: the decoded list values and the signature state. */
     public static final class ValidatedEnvelope {
         private final Field[] fields;
-        private final Object[] listValues;
+        private final Object[] values;
         private final SignatureState signature;
 
-        private ValidatedEnvelope(Field[] fields, Object[] listValues, SignatureState signature) {
+        private ValidatedEnvelope(Field[] fields, Object[] values, SignatureState signature) {
             this.fields = fields;
-            this.listValues = listValues;
+            this.values = values;
             this.signature = signature;
         }
 
@@ -234,7 +236,7 @@ public final class TypedEnvelopeSchema {
         public <V> V get(ListField<V> field) {
             for (int i = 0; i < fields.length; i++) {
                 if (fields[i] == field) {
-                    return (V) listValues[i];
+                    return (V) values[i];
                 }
             }
             throw new IllegalArgumentException("List field is not declared in this schema");
