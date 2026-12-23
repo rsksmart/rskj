@@ -119,7 +119,7 @@ public class Type4RawTransactionParser implements RawTransactionTypeParser<Parse
         }
         byte[] data = CommonParsingUtils.nullToEmpty(input.data());
         byte[] accessListBytes = AccessListCodec.defaultAccessListBytes(input.accessListBytes());
-        byte chainId = TransactionInput.resolveTypedChainId(input.chainId());
+        byte chainId = TransactionInput.resolveTypedChainId(input.chainId(), defaultChainId);
         Coin maxPriorityFeePerGas = parseRequiredCoin(
                 input.maxPriorityFeePerGas(),
                 "Type 4 transaction requires maxPriorityFeePerGas"

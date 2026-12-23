@@ -106,7 +106,7 @@ public class Type2RawTransactionParser implements RawTransactionTypeParser<Parse
         RskAddress receiveAddress = CommonParsingUtils.defaultAddress(input.receiveAddress());
         byte[] data = CommonParsingUtils.nullToEmpty(input.data());
         byte[] accessListBytes = AccessListCodec.defaultAccessListBytes(input.accessListBytes());
-        byte chainId = TransactionInput.resolveTypedChainId(input.chainId());
+        byte chainId = TransactionInput.resolveTypedChainId(input.chainId(), defaultChainId);
         Coin maxPriorityFeePerGas = parseRequiredCoin(
                 input.maxPriorityFeePerGas(),
                 "Type 2 transaction requires maxPriorityFeePerGas"
