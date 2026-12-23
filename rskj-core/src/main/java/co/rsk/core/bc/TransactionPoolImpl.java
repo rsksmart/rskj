@@ -1,4 +1,3 @@
-
 /*
  * This file is part of RskJ
  * Copyright (C) 2017 RSK Labs Ltd.
@@ -181,7 +180,14 @@ public class TransactionPoolImpl implements TransactionPool {
 
     private PendingState getPendingState(RepositorySnapshot currentRepository) {
         removeObsoleteTransactions(this.outdatedThreshold, this.outdatedTimeout);
-        return new PendingState(currentRepository, new TransactionSet(pendingTransactions, signatureCache), (repository, tx) -> transactionExecutorFactory.newInstance(tx, 0, bestBlock.getCoinbase(), repository, createFakePendingBlock(bestBlock), 0), signatureCache, bestBlock.getMinimumGasPrice());
+        // the view executes lazily, so it must keep the block it was created with even if a new best block arrives
+        Block best = bestBlock;
+        return new PendingState(
+                currentRepository,
+                new TransactionSet(pendingTransactions, signatureCache),
+                (repository, tx) -> transactionExecutorFactory.newInstance(tx, 0, best.getCoinbase(), repository, createFakePendingBlock(best), 0),
+                signatureCache,
+                best.getMinimumGasPrice());
     }
 
     private RepositorySnapshot getCurrentRepository() {

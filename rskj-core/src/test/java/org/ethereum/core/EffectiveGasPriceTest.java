@@ -22,6 +22,7 @@ import org.ethereum.config.blockchain.upgrades.ActivationConfigsForTest;
 import org.ethereum.core.transaction.TransactionType;
 import org.ethereum.crypto.ECKey;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.api.Test;
 
@@ -83,6 +84,20 @@ class EffectiveGasPriceTest {
         Transaction tx = feeCapped(TransactionType.TYPE_4, Coin.valueOf(100), Coin.valueOf(300));
 
         assertEquals(Coin.valueOf(110), tx.effectiveGasPrice(BASE_FEE));
+    }
+
+    /** The fee table of RSKIP-546, which RSKIP-545 applies to Type 4 as well. */
+    @ParameterizedTest
+    @CsvSource({
+            "TYPE_2,   60000000, 1060000000",
+            "TYPE_2, 1500000000, 2000000000",
+            "TYPE_4,   60000000, 1060000000",
+            "TYPE_4, 1500000000, 2000000000"
+    })
+    void feeCappedTypesPayThePricesOfTheRskip546FeeTable(TransactionType type, long minimumGasPrice, long expectedPrice) {
+        Transaction tx = feeCapped(type, Coin.valueOf(1_000_000_000L), Coin.valueOf(2_000_000_000L));
+
+        assertEquals(Coin.valueOf(expectedPrice), tx.effectiveGasPrice(Coin.valueOf(minimumGasPrice)));
     }
 
     @Test

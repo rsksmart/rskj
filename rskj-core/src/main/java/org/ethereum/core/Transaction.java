@@ -468,8 +468,9 @@ public class Transaction {
     }
 
     /**
-     * The most this transaction can pay per unit of gas: {@code maxFeePerGas} for Type 2 and Type 4, the stated
-     * gasPrice otherwise. A ceiling, not a price: call it only where there is no base fee to resolve the caps.
+     * The most this transaction can pay per unit of gas: {@code maxFeePerGas} for Type 2 and Type 4, gasPrice otherwise.
+     * Use it for balance and minimum price checks, or when there is no block. For the price actually paid, use
+     * {@link #effectiveGasPrice(Coin)}.
      */
     public Coin getGasPrice() {
         if (hasFeeCaps()){

@@ -976,6 +976,21 @@ class TransactionPoolImplTest {
         executions.verify(transactionExecutorFactory).newInstance(eq(higherTip), anyInt(), any(), any(), any(), anyLong());
     }
 
+    @Test
+    void pendingStateKeepsTheBestBlockItWasCreatedWithWhenANewOneArrivesBeforeItExecutes() {
+        Coin balance = Coin.valueOf(10_000_000);
+        createTestAccounts(2, balance);
+        processBestWithMinimumGasPrice(10);
+        Assertions.assertTrue(transactionPool.addTransaction(dynamicFeeTx(0, 1, 30)).pendingTransactionsWereAdded());
+        PendingState pendingState = transactionPool.getPendingState();
+
+        processBestWithMinimumGasPrice(50);
+
+        // base fee 10 plus the tip of 1, where the new best block would charge the maxFeePerGas of 30
+        Coin charged = Coin.valueOf(11).multiply(BigInteger.valueOf(21000));
+        Assertions.assertEquals(balance.subtract(charged), pendingState.getBalance(createAccount(1).getAddress()));
+    }
+
     private void processBestWithMinimumGasPrice(long minimumGasPrice) {
         transactionPool.processBest(new BlockBuilder(null, null, null)
                 .parent(blockChain.getBestBlock())

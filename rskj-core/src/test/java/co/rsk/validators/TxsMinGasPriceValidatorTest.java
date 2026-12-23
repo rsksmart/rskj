@@ -129,6 +129,17 @@ class TxsMinGasPriceValidatorTest {
         Assertions.assertTrue(new TxsMinGasPriceRule().isValid(block));
     }
 
+    /** The last row of the fee table of RSKIP-546, which RSKIP-545 applies to Type 4 as well. */
+    @ParameterizedTest
+    @EnumSource(value = TransactionType.class, names = {"TYPE_2", "TYPE_4"})
+    void blockCannotIncludeTheRskip546FeeTableTxAtAMgpOverItsMaxFeePerGas(TransactionType type) {
+        Block block = blockWithMinimumGasPrice(Coin.valueOf(2_500_000_000L));
+        Transaction tx = dynamicFeeTx(type, Coin.valueOf(1_000_000_000L), Coin.valueOf(2_000_000_000L));
+        Mockito.when(block.getTransactionsList()).thenReturn(Collections.singletonList(tx));
+
+        Assertions.assertFalse(new TxsMinGasPriceRule().isValid(block));
+    }
+
     private static Transaction dynamicFeeTx(TransactionType type, Coin maxPriorityFeePerGas, Coin maxFeePerGas) {
         if (type == TransactionType.TYPE_4) {
             return Rskip545TestSupport.unsignedType4(Rskip545TestSupport.DEFAULT_RECEIVER, maxPriorityFeePerGas, maxFeePerGas,
