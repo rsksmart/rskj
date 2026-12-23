@@ -21,6 +21,7 @@ package co.rsk.core.bc;
 import co.rsk.blockchain.utils.BlockGenerator;
 import co.rsk.config.RskSystemProperties;
 import co.rsk.core.Coin;
+import co.rsk.core.TransactionExecutorFactory;
 import co.rsk.core.genesis.TestGenesisLoader;
 import co.rsk.db.RepositoryLocator;
 import co.rsk.net.handler.quota.TxQuotaChecker;
@@ -41,6 +42,7 @@ import org.ethereum.core.Repository;
 import org.ethereum.core.Transaction;
 import org.ethereum.core.TransactionPoolAddResult;
 import org.ethereum.core.TransactionTypePrefix;
+import org.ethereum.core.transaction.TransactionType;
 import org.ethereum.core.genesis.GenesisLoader;
 import org.ethereum.listener.GasPriceTracker;
 import org.ethereum.util.RskTestContext;
@@ -51,6 +53,7 @@ import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.mockito.InOrder;
 import org.mockito.Mockito;
 
 import java.math.BigInteger;
@@ -65,9 +68,12 @@ import static org.ethereum.util.TransactionFactoryHelper.createSampleTransaction
 import static org.ethereum.util.TransactionFactoryHelper.createSampleTransactionWithGasPrice;
 import static org.ethereum.util.TransactionFactoryHelper.withZeroNonceSpelledAsZeroByte;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.eq;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.isNull;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -93,6 +99,7 @@ class TransactionPoolImplTest {
     private Repository repository;
     private ReceivedTxSignatureCache signatureCache;
     private TxQuotaChecker quotaChecker;
+    private TransactionExecutorFactory transactionExecutorFactory;
 
     @BeforeEach
     void setUp() {
@@ -116,13 +123,15 @@ class TransactionPoolImplTest {
         RskSystemProperties rskSystemProperties = spy(rskTestContext.getRskSystemProperties());
         when(rskSystemProperties.isAccountTxRateLimitEnabled()).thenReturn(true);
 
+        transactionExecutorFactory = spy(rskTestContext.getTransactionExecutorFactory());
+
         transactionPool = new TransactionPoolImpl(
                 rskSystemProperties,
                 repositoryLocator,
                 rskTestContext.getBlockStore(),
                 rskTestContext.getBlockFactory(),
                 rskTestContext.getCompositeEthereumListener(),
-                rskTestContext.getTransactionExecutorFactory(),
+                transactionExecutorFactory,
                 signatureCache,
                 10,
                 100,
@@ -872,6 +881,148 @@ class TransactionPoolImplTest {
 
         Assertions.assertEquals(1, transactionPool.getPendingTransactions().size());
         Assertions.assertTrue(transactionPool.getQueuedTransactions().isEmpty());
+    }
+
+    @Test
+    void pendingCostOfFeeCappedTxsAccumulatesAtTheMaxFeePerGasCeiling() {
+        createTestAccounts(2, Coin.valueOf(1_000_000));
+
+        Transaction tx1 = feeCappedTx(0);
+        Transaction tx2 = feeCappedTx(1);
+
+        Assertions.assertTrue(transactionPool.addTransaction(tx1).transactionsWereAdded(),
+                "one transaction at the ceiling fits in the balance");
+
+        TransactionPoolAddResult result = transactionPool.addTransaction(tx2);
+
+        Assertions.assertFalse(result.transactionsWereAdded());
+        Assertions.assertEquals("insufficient funds to pay for pending and new transactions", result.getErrorMessage());
+        Assertions.assertEquals(1, transactionPool.getPendingTransactions().size());
+    }
+
+    @Test
+    void pendingStateChargesFeeCappedTxsAtTheBestBlocksMinimumGasPrice() {
+        Coin balance = Coin.valueOf(1_000_000);
+        createTestAccounts(2, balance);
+        Block best = new BlockBuilder(null, null, null)
+                .parent(blockChain.getBestBlock())
+                .minGasPrice(BigInteger.TEN)
+                .build();
+        transactionPool.processBest(best);
+
+        Assertions.assertTrue(transactionPool.addTransaction(feeCappedTx(0)).transactionsWereAdded());
+
+        // base fee 10 plus the whole tip of 1, under the fee cap of 30
+        Coin charged = Coin.valueOf(11).multiply(BigInteger.valueOf(21000));
+        Assertions.assertEquals(balance.subtract(charged),
+                transactionPool.getPendingState().getBalance(createAccount(1).getAddress()),
+                "the pending block must carry the best block's minimum gas price as its base fee");
+    }
+
+
+    @Test
+    void aDynamicFeeTxIsReplacedOnlyWhenThePriceItPaysIsBumped() {
+        createTestAccounts(2, Coin.valueOf(10_000_000));
+        Block best = new BlockBuilder(null, null, null)
+                .parent(blockChain.getBestBlock())
+                .minGasPrice(BigInteger.TEN)
+                .build();
+        transactionPool.processBest(best);
+        Transaction pending = dynamicFeeTx(0, 1, 30);
+        Transaction sameTipHigherMaxFeePerGas = dynamicFeeTx(0, 1, 100);
+        Transaction higherTip = dynamicFeeTx(0, 6, 30);
+        Assertions.assertTrue(transactionPool.addTransaction(pending).transactionsWereAdded());
+
+        TransactionPoolAddResult rejected = transactionPool.addTransaction(sameTipHigherMaxFeePerGas);
+
+        // both pay 10 + 1 = 11
+        Assertions.assertFalse(rejected.transactionsWereAdded());
+        Assertions.assertEquals("gas price not enough to bump transaction", rejected.getErrorMessage());
+
+        TransactionPoolAddResult replaced = transactionPool.addTransaction(higherTip);
+
+        // 10 + 6 = 16 clears the 40% bump over 11
+        Assertions.assertTrue(replaced.transactionsWereAdded(), replaced.getErrorMessage());
+        List<Transaction> pendingTransactions = transactionPool.getPendingTransactions();
+        Assertions.assertEquals(1, pendingTransactions.size());
+        Assertions.assertEquals(higherTip.getHash(), pendingTransactions.get(0).getHash());
+    }
+
+    @Test
+    void theBumpOfADynamicFeeTxIsMeasuredOverAPriceThatIncludesTheBaseFee() {
+        createTestAccounts(2, Coin.valueOf(10_000_000));
+        processBestWithMinimumGasPrice(10);
+        Transaction pending = dynamicFeeTx(0, 1, 30);
+        Assertions.assertTrue(transactionPool.addTransaction(pending).transactionsWereAdded());
+
+        TransactionPoolAddResult result = transactionPool.addTransaction(dynamicFeeTx(0, 4, 30));
+
+        // the price goes from 11 to 14 and the 40% bump needs 15, while the tips alone would clear it
+        Assertions.assertFalse(result.transactionsWereAdded());
+        Assertions.assertEquals("gas price not enough to bump transaction", result.getErrorMessage());
+        Assertions.assertEquals(List.of(pending), transactionPool.getPendingTransactions());
+    }
+
+    @Test
+    void pendingStateExecutesDynamicFeeTxsByThePriceTheyPayAtTheBestBlocksMinimumGasPrice() {
+        createTestAccounts(2, Coin.valueOf(10_000_000));
+        processBestWithMinimumGasPrice(50);
+        // at a base fee of 0 they pay 100 and 90, at a base fee of 50 they pay 120 and 140
+        Transaction higherTip = dynamicFeeTx(createAccount(1), 0, 100, 120);
+        Transaction higherMaxFeePerGas = dynamicFeeTx(createAccount(2), 0, 90, 200);
+        Assertions.assertTrue(transactionPool.addTransaction(higherTip).pendingTransactionsWereAdded());
+        Assertions.assertTrue(transactionPool.addTransaction(higherMaxFeePerGas).pendingTransactionsWereAdded());
+        clearInvocations(transactionExecutorFactory);
+
+        // reading a balance is what executes the pending transactions
+        transactionPool.getPendingState().getBalance(createAccount(1).getAddress());
+
+        InOrder executions = inOrder(transactionExecutorFactory);
+        executions.verify(transactionExecutorFactory).newInstance(eq(higherMaxFeePerGas), anyInt(), any(), any(), any(), anyLong());
+        executions.verify(transactionExecutorFactory).newInstance(eq(higherTip), anyInt(), any(), any(), any(), anyLong());
+    }
+
+    @Test
+    void pendingStateKeepsTheBestBlockItWasCreatedWithWhenANewOneArrivesBeforeItExecutes() {
+        Coin balance = Coin.valueOf(10_000_000);
+        createTestAccounts(2, balance);
+        processBestWithMinimumGasPrice(10);
+        Assertions.assertTrue(transactionPool.addTransaction(dynamicFeeTx(0, 1, 30)).pendingTransactionsWereAdded());
+        PendingState pendingState = transactionPool.getPendingState();
+
+        processBestWithMinimumGasPrice(50);
+
+        // base fee 10 plus the tip of 1, where the new best block would charge the maxFeePerGas of 30
+        Coin charged = Coin.valueOf(11).multiply(BigInteger.valueOf(21000));
+        Assertions.assertEquals(balance.subtract(charged), pendingState.getBalance(createAccount(1).getAddress()));
+    }
+
+    private void processBestWithMinimumGasPrice(long minimumGasPrice) {
+        transactionPool.processBest(new BlockBuilder(null, null, null)
+                .parent(blockChain.getBestBlock())
+                .minGasPrice(BigInteger.valueOf(minimumGasPrice))
+                .build());
+    }
+
+    private static Transaction feeCappedTx(int nonce) {
+        return dynamicFeeTx(nonce, 1, 30);
+    }
+
+    private static Transaction dynamicFeeTx(int nonce, long maxPriorityFeePerGas, long maxFeePerGas) {
+        return dynamicFeeTx(createAccount(1), nonce, maxPriorityFeePerGas, maxFeePerGas);
+    }
+
+    private static Transaction dynamicFeeTx(Account sender, int nonce, long maxPriorityFeePerGas, long maxFeePerGas) {
+        return new TransactionBuilder()
+                .sender(sender)
+                .receiver(createAccount(2))
+                .nonce(nonce)
+                .value(BigInteger.ZERO)
+                .gasLimit(BigInteger.valueOf(21000))
+                .transactionType(TransactionType.TYPE_2.getByteCode())
+                .maxPriorityFeePerGas(BigInteger.valueOf(maxPriorityFeePerGas))
+                .maxFeePerGas(BigInteger.valueOf(maxFeePerGas))
+                .build();
     }
 
     @Test

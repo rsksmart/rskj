@@ -18,6 +18,7 @@
 package org.ethereum.rpc.dto;
 
 import co.rsk.core.BlockDifficulty;
+import co.rsk.core.Coin;
 import co.rsk.core.genesis.TestGenesisLoader;
 import co.rsk.remasc.RemascTransaction;
 import co.rsk.test.builders.BlockBuilder;
@@ -186,16 +187,34 @@ class BlockResultDTOTest {
                 .collect(Collectors.toList());
     }
 
+
     @Test
-    void getBlockResultDTO_returnsBaseFeePerGasAsZeroWhenRskip546Active() {
+    void getBlockResultDTO_baseFeePerGasEqualsMinimumGasPriceWhenRskip546Active() {
         ActivationConfig activationConfig = mock(ActivationConfig.class);
         when(activationConfig.isActive(eq(ConsensusRule.RSKIP546), anyLong())).thenReturn(true);
+        Block spyBlock = spy(block);
+        when(spyBlock.getMinimumGasPrice()).thenReturn(Coin.valueOf(10));
 
-        BlockResultDTO blockResultDTO = BlockResultDTO.fromBlock(block, false, blockStore, false, false,
+        BlockResultDTO blockResultDTO = BlockResultDTO.fromBlock(spyBlock, false, blockStore, false, false,
+                new BlockTxSignatureCache(new ReceivedTxSignatureCache()), activationConfig);
+
+        Assertions.assertEquals("0xa", blockResultDTO.getBaseFeePerGas());
+        Assertions.assertEquals(blockResultDTO.getMinimumGasPrice(), blockResultDTO.getBaseFeePerGas(),
+                "baseFeePerGas and minimumGasPrice name the same value");
+    }
+
+    @Test
+    void getBlockResultDTO_reportsZeroBaseFeePerGasForABlockWithoutAMinimumGasPrice() {
+        ActivationConfig activationConfig = mock(ActivationConfig.class);
+        when(activationConfig.isActive(eq(ConsensusRule.RSKIP546), anyLong())).thenReturn(true);
+        Block spyBlock = spy(block);
+        when(spyBlock.getMinimumGasPrice()).thenReturn(null);
+
+        BlockResultDTO blockResultDTO = BlockResultDTO.fromBlock(spyBlock, false, blockStore, false, false,
                 new BlockTxSignatureCache(new ReceivedTxSignatureCache()), activationConfig);
 
         Assertions.assertEquals("0x0", blockResultDTO.getBaseFeePerGas(),
-                "post-RSKIP546 baseFeePerGas must be 0x0: RSK has no dynamic base fee");
+                "a header carrying no minimum gas price means a zero base fee, not an absent field");
     }
 
     @Test

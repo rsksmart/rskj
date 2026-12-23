@@ -192,7 +192,6 @@ public class TransactionExecutor {
         Coin totalCost = tx.getValue();
 
         if (basicTxCost > 0 ) {
-            // add gas cost only for priced transactions
             Coin txGasCost = tx.getGasPrice().multiply(BigInteger.valueOf(txGasLimit));
             totalCost = totalCost.add(txGasCost);
         }
@@ -342,10 +341,11 @@ public class TransactionExecutor {
 
         if (!localCall) {
             long txGasLimit = GasCost.toGas(tx.getGasLimit());
-            Coin txGasCost = tx.getGasPrice().multiply(BigInteger.valueOf(txGasLimit));
+            Coin gasPrice = effectiveGasPrice();
+            Coin txGasCost = gasPrice.multiply(BigInteger.valueOf(txGasLimit));
             track.addBalance(tx.getSender(signatureCache), txGasCost.negate());
 
-            logger.trace("Paying: txGasCost: [{}], gasPrice: [{}], gasLimit: [{}]", txGasCost, tx.getGasPrice(), txGasLimit);
+            logger.trace("Paying: txGasCost: [{}], gasPrice: [{}], gasLimit: [{}]", txGasCost, gasPrice, txGasLimit);
         }
 
         if(tx.isType4()){
@@ -773,19 +773,24 @@ public class TransactionExecutor {
         return precompileExecutionFailed && !activations.isActive(ConsensusRule.RSKIP692);
     }
 
+    // The price the transaction pays per unit of gas in the block being executed
+    private Coin effectiveGasPrice() {
+        return tx.effectiveGasPrice(executionBlock.getMinimumGasPrice());
+    }
+
     private Coin calculateFee() {
         if (chargesFullGasLimit()) {
-            return tx.getGasPrice().multiply(toBI(tx.getGasLimit()));
+            return effectiveGasPrice().multiply(toBI(tx.getGasLimit()));
         }
         BigInteger chargedGas = toBI(tx.getGasLimit()).subtract(BigInteger.valueOf(gasLeftover));
-        return tx.getGasPrice().multiply(chargedGas);
+        return effectiveGasPrice().multiply(chargedGas);
     }
 
     private Coin calculateRefund() {
         if (chargesFullGasLimit()) {
             return Coin.ZERO;
         }
-        return tx.getGasPrice().multiply(BigInteger.valueOf(gasLeftover));
+        return effectiveGasPrice().multiply(BigInteger.valueOf(gasLeftover));
     }
 
     private void refundGas() {

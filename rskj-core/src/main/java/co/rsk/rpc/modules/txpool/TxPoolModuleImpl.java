@@ -95,6 +95,8 @@ public class TxPoolModuleImpl implements TxPoolModule {
 
         txNode.put("from", HexUtils.toJsonHex(tx.getSender(signatureCache).getBytes()));
         txNode.put("gas", HexUtils.toQuantityJsonHex(tx.getGasLimitAsInteger()));
+        // Every transaction here is pending, so there is no block whose base fee could price a Type 2 or Type 4 fee cap.
+        // So we report the cap itself: the one figure the sender committed to.
         txNode.put("gasPrice", HexUtils.toJsonHex(tx.getGasPrice().getBytes()));
         txNode.put("hash", HexUtils.toJsonHex(tx.getHash().toHexString()));
         txNode.put("input", HexUtils.toUnformattedJsonHex(tx.getData()));

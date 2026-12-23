@@ -62,7 +62,7 @@ import static org.mockito.Mockito.when;
  *   <li>Type 4 encoding and receipt prefix {@code 0x04}</li>
  *   <li>Authorization list processing (self-auth, external authority, revoke, chainId 0)</li>
  *   <li>Delegation indicator {@code 0xef0100 || address} written to authority code</li>
- *   <li>Effective gas price = min(maxPriorityFeePerGas, maxFeePerGas)</li>
+ *   <li>Effective gas price = min(maxFeePerGas, baseFee + maxPriorityFeePerGas)</li>
  *   <li>Gas intrinsic cost and execution consumption (PER_EMPTY_ACCOUNT_COST / refund)</li>
  *   <li>Mixed blocks with legacy and Type 4 transactions</li>
  *   <li>Block encode/decode preserves Type 4 transactions</li>
@@ -148,11 +148,11 @@ class Rskip545DslTest {
     }
 
     @Test
-    void type4_effectiveGasPrice_isMinOfFeeFields() {
+    void type4_gasPriceReportsTheMaxFeePerGasCeiling() {
         Transaction tx = world.getTransactionByName("txType4SelfAuth");
 
-        assertEquals(Coin.valueOf(1_000_000_000L), tx.getGasPrice(),
-                "Effective gas price must be min(maxPriority, maxFee)");
+        assertEquals(Coin.valueOf(2_000_000_000L), tx.getGasPrice(),
+                "Without a block, getGasPrice must report the maxFeePerGas ceiling");
         assertEquals(Coin.valueOf(1_000_000_000L), tx.getMaxPriorityFeePerGas());
         assertEquals(Coin.valueOf(2_000_000_000L), tx.getMaxFeePerGas());
     }

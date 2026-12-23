@@ -190,7 +190,7 @@ class RawTransactionEnvelopeParserTest {
         assertFalse(tx.getTypePrefix().isRskNamespace());
         assertEquals(Coin.valueOf(10), tx.getMaxPriorityFeePerGas());
         assertEquals(Coin.valueOf(100), tx.getMaxFeePerGas());
-        assertEquals(Coin.valueOf(10), tx.getGasPrice());
+        assertEquals(Coin.valueOf(100), tx.getGasPrice());
     }
 
     @Test

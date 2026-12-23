@@ -100,6 +100,14 @@ class LegacyZeroGasPriceEncodingTest {
     }
 
     @Test
+    void emptyGasPriceHasAnEffectivePriceOfZeroWhateverTheBaseFee() {
+        Transaction empty = new ImmutableTransaction(Hex.decode(LEGACY_GAS_PRICE_EMPTY));
+
+        assertEquals(Coin.ZERO, empty.effectiveGasPrice(Coin.valueOf(10)));
+        assertEquals(Coin.ZERO, empty.effectiveGasPrice(null));
+    }
+
+    @Test
     void remascTransactionKeepsItsSingleZeroByteGasPrice() {
         byte[] encoded = new RemascTransaction(10).getEncoded();
 

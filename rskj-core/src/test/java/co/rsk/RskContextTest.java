@@ -32,6 +32,7 @@ import co.rsk.net.SnapshotProcessor;
 import co.rsk.net.SyncProcessor;
 import co.rsk.net.discovery.KnownPeersHandler;
 import co.rsk.peg.constants.BridgeConstants;
+import co.rsk.rpc.modules.eth.subscribe.BlockHeaderNotificationEmitter;
 import co.rsk.trie.MultiTrieStore;
 import co.rsk.trie.TrieStore;
 import co.rsk.trie.TrieStoreImpl;
@@ -59,6 +60,7 @@ import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.mockito.MockedConstruction;
 
 import java.io.IOException;
 import java.lang.reflect.InvocationTargetException;
@@ -67,6 +69,7 @@ import java.lang.reflect.Modifier;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashSet;
@@ -92,6 +95,7 @@ import static org.mockito.Mockito.anyLong;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockConstruction;
 import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -230,6 +234,22 @@ class RskContextTest {
 
         assertNotNull(rskContext.getPeerScoringReporterService());
         Assertions.assertTrue(rskContext.getPeerScoringReporterService().initialized());
+    }
+
+    @Test
+    void theNewHeadsEmitterIsBuiltWithTheActivationConfigOfTheNode() {
+        doReturn(true).when(testProperties).isRpcWebSocketEnabled();
+        List<Object> emitterArguments = new ArrayList<>();
+
+        try (RskContext context = makeRskContextWithRealInternalServices();
+             MockedConstruction<BlockHeaderNotificationEmitter> ignored = mockConstruction(
+                     BlockHeaderNotificationEmitter.class,
+                     (emitter, construction) -> emitterArguments.addAll(construction.arguments()))) {
+            context.buildInternalServices();
+        }
+
+        assertEquals(3, emitterArguments.size(), "the emitter must be built exactly once");
+        assertSame(testProperties.getActivationConfig(), emitterArguments.get(2));
     }
 
     @Test
@@ -515,6 +535,20 @@ class RskContextTest {
         List<BlockParentDependantValidationRule> rules = TestUtils.getInternalState(composite, "rules");
 
         return rules.stream().map(Object::getClass).toList();
+    }
+
+    private RskContext makeRskContextWithRealInternalServices() {
+        return new RskContext(new String[0]) {
+            @Override
+            public RskSystemProperties getRskSystemProperties() {
+                return testProperties;
+            }
+
+            @Override
+            public Genesis getGenesis() {
+                return new BlockGenerator().getGenesisBlock();
+            }
+        };
     }
 
     private RskContext makeRskContext() {

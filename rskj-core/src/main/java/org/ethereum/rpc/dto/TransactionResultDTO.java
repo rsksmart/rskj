@@ -99,7 +99,7 @@ public class TransactionResultDTO {
         to = tx.getReceiveAddress().toJsonString();
         gas = HexUtils.toQuantityJsonHex(tx.getGasLimit());
 
-        gasPrice = HexUtils.toQuantityJsonHex(tx.getGasPrice().getBytes());
+        gasPrice = HexUtils.toQuantityJsonHex((b != null ? tx.effectiveGasPrice(b.getMinimumGasPrice()) : tx.getGasPrice()).getBytes());
 
         if (Coin.ZERO.equals(tx.getValue())) {
             value = "0x0";
