@@ -53,6 +53,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class Rskip545DelegationStateEndToEndTest {
 
     private static final byte CHAIN_ID = Constants.REGTEST_CHAIN_ID;
+    // Both deployments of the look-alike test land in the blocks before this one
+    private static final long DELEGATION_ACTIVATION_BLOCK = 3;
     // slot0 += 1
     private static final byte[] COUNTER_RUNTIME = Hex.decode("60005460010160005500");
     private static final long CALL_GAS_LIMIT = 100_000L;
@@ -96,9 +98,15 @@ class Rskip545DelegationStateEndToEndTest {
         assertEquals(BigInteger.ONE, state.getNonce(authority.getAddress()));
     }
 
+    /**
+     * RSKIP-545 requires RSKIP-544, so both activate after the deployments, as for a contract created before
+     * vetiver.
+     */
     @Test
     void codeOnlyDesignatorWithoutAuthorityFlag_isNotExecutedAsDelegation() {
-        World world = newWorld(-1);
+        // RSKIP-544 and RSKIP-545 activate at the block of the call, after the two deployments: before that, as
+        // before vetiver, a contract can still be created with 0xEF-prefixed code
+        World world = newWorld(DELEGATION_ACTIVATION_BLOCK);
         Account sponsor = world.getAccountByName("sponsor");
 
         RskAddress counter = deploy(world, sponsor, 0, COUNTER_RUNTIME);
@@ -108,6 +116,8 @@ class Rskip545DelegationStateEndToEndTest {
         assertArrayEquals(DelegationCodeResolver.createDelegatedCode(counter), before.getCode(lookalike));
         assertFalse(before.hasDelegationAuthority(lookalike), "the lookalike never signed an authorization");
 
+        assertEquals(DELEGATION_ACTIVATION_BLOCK - 1, world.getBlockChain().getBestBlock().getNumber(),
+                "both deployments precede the activation");
         Transaction call = legacyCall(sponsor, 2, lookalike);
         Block block = connect(world, call);
 
@@ -225,8 +235,8 @@ class Rskip545DelegationStateEndToEndTest {
         return traces.get(0).get("error").asText();
     }
 
-    private static World newWorld(long rskip544Activation) {
-        return newWorld(rskip544Activation, 0);
+    private static World newWorld(long delegationActivation) {
+        return newWorld(delegationActivation, delegationActivation);
     }
 
     private static World newWorld(long rskip544Activation, long aaActivation) {
