@@ -17,6 +17,7 @@
  */
 package co.rsk.peg;
 
+import static co.rsk.peg.BridgeEventsTestUtils.*;
 import static co.rsk.peg.BridgeSupportTestUtil.*;
 import static co.rsk.peg.bitcoin.BitcoinTestUtils.MIN_NON_DUST_VALUE_FOR_P2SH_OUTPUT_SCRIPT;
 import static co.rsk.peg.bitcoin.BitcoinTestUtils.createHash;
@@ -26,18 +27,24 @@ import static org.mockito.Mockito.*;
 
 import co.rsk.RskTestUtils;
 import co.rsk.bitcoinj.core.*;
+import co.rsk.bitcoinj.crypto.TransactionSignature;
 import co.rsk.bitcoinj.script.Script;
 import co.rsk.bitcoinj.script.ScriptBuilder;
+import co.rsk.bitcoinj.store.BlockStoreException;
 import co.rsk.core.RskAddress;
 import co.rsk.core.bc.transactionexecutor.DelegatedEoaTestSupport;
 import co.rsk.crypto.Keccak256;
 import co.rsk.peg.bitcoin.BitcoinTestUtils;
 import co.rsk.peg.constants.BridgeConstants;
+import co.rsk.peg.btcLockSender.BtcLockSenderProvider;
 import co.rsk.peg.constants.BridgeMainNetConstants;
+import co.rsk.peg.constants.BridgeTestNetConstants;
 import co.rsk.peg.federation.*;
 import co.rsk.peg.federation.constants.FederationConstants;
 import co.rsk.peg.feeperkb.FeePerKbSupport;
+import co.rsk.peg.feeperkb.FeePerKbStorageProviderImpl;
 import co.rsk.peg.feeperkb.FeePerKbSupportImpl;
+import co.rsk.peg.pegininstructions.PeginInstructionsProvider;
 import co.rsk.peg.storage.BridgeStorageAccessorImpl;
 import co.rsk.peg.storage.StorageAccessor;
 import co.rsk.peg.utils.*;
@@ -72,6 +79,9 @@ class BridgeSupportReleaseBtcTest {
     private static final FederationConstants FEDERATION_CONSTANTS = BRIDGE_CONSTANTS.getFederationConstants();
     private static final NetworkParameters NETWORK_PARAMETERS = BRIDGE_CONSTANTS.getBtcParams();
     private static final ActivationConfig.ForBlock ACTIVATIONS_ALL = ActivationConfigsForTest.all().forBlock(0L);
+    private static final RskAddress SENDER_ADDRESS = new RskAddress(SENDER.getAddress());
+    // the btc address the pegouts are sent to, derived from the sender public key
+    private static final Address SENDER_BTC_ADDRESS = BtcECKey.fromPublicOnly(SENDER.getPubKey(true)).toAddress(NETWORK_PARAMETERS);
 
     private Federation activeFederation;
     private Repository repository;
@@ -261,12 +271,7 @@ class BridgeSupportReleaseBtcTest {
         verify(bridgeEventLogger, times(1)).logUpdateCollections(any());
         verify(bridgeEventLogger, times(1)).logBatchPegoutCreated(any(), any());
 
-        LogInfo firstLog = logInfo.get(0);
-        CallTransaction.Function event = BridgeEvents.RELEASE_REQUEST_RECEIVED_LEGACY.getEvent();
-        assertArrayEquals(event.encodeSignatureLong(), firstLog.getTopics().get(0).getData());
-
-        Object btcDestinationAddress = event.decodeEventData(firstLog.getData())[0];
-        assertInstanceOf(byte[].class, btcDestinationAddress);
+        assertLogReleaseRequestReceivedLegacy(logInfo, SENDER_ADDRESS, SENDER_BTC_ADDRESS, value);
     }
 
     @Test
@@ -303,13 +308,7 @@ class BridgeSupportReleaseBtcTest {
         verify(bridgeEventLogger, times(1)).logUpdateCollections(any());
         verify(bridgeEventLogger, times(1)).logBatchPegoutCreated(any(), any());
 
-        LogInfo firstLog = logInfo.get(0);
-        CallTransaction.Function event = BridgeEvents.RELEASE_REQUEST_RECEIVED.getEvent();
-        Object btcDestinationAddress = event.decodeEventData(firstLog.getData())[0];
-        BigInteger amount = (BigInteger) event.decodeEventData(firstLog.getData())[1];
-
-        assertInstanceOf(String.class, btcDestinationAddress);
-        assertEquals(pegoutRequestValue.toBitcoin().longValue(), amount.longValue());
+        assertLogReleaseRequestReceivedBeforeLovell(logInfo, SENDER_ADDRESS, SENDER_BTC_ADDRESS, pegoutRequestValue.toBitcoin());
     }
 
     @Test
@@ -345,13 +344,7 @@ class BridgeSupportReleaseBtcTest {
         verify(bridgeEventLogger, times(1)).logBatchPegoutCreated(any(), any());
         verify(bridgeEventLogger, times(1)).logPegoutTransactionCreated(any(), any());
 
-        LogInfo firstLog = logInfo.get(0);
-        CallTransaction.Function event = BridgeEvents.RELEASE_REQUEST_RECEIVED.getEvent();
-        Object btcDestinationAddress = event.decodeEventData(firstLog.getData())[0];
-        BigInteger amount = (BigInteger) event.decodeEventData(firstLog.getData())[1];
-
-        assertInstanceOf(String.class, btcDestinationAddress);
-        assertEquals(pegoutRequestValue.asBigInteger(), amount);
+        assertLogReleaseRequestReceived(logInfo, SENDER_ADDRESS, SENDER_BTC_ADDRESS, pegoutRequestValue);
     }
 
     @Test
@@ -482,12 +475,7 @@ class BridgeSupportReleaseBtcTest {
         assertEquals(1, logInfo.size());
         verify(bridgeEventLogger, times(1)).logReleaseBtcRequestReceived(any(), any(), any());
 
-        LogInfo firstLog = logInfo.get(0);
-        CallTransaction.Function event = BridgeEvents.RELEASE_REQUEST_RECEIVED.getEvent();
-        assertArrayEquals(event.encodeSignatureLong(), firstLog.getTopics().get(0).getData());
-
-        Object btcDestinationAddress = event.decodeEventData(firstLog.getData())[0];
-        assertInstanceOf(String.class, btcDestinationAddress);
+        assertLogReleaseRequestReceived(logInfo, SENDER_ADDRESS, SENDER_BTC_ADDRESS, co.rsk.core.Coin.fromBitcoin(value));
     }
 
     @Test
@@ -571,12 +559,7 @@ class BridgeSupportReleaseBtcTest {
         assertEquals(1, logInfo.size());
         verify(bridgeEventLogger, times(1)).logReleaseBtcRequestReceived(any(), any(), any());
 
-        LogInfo firstLog = logInfo.get(0);
-        CallTransaction.Function event = BridgeEvents.RELEASE_REQUEST_RECEIVED_LEGACY.getEvent();
-        assertArrayEquals(event.encodeSignatureLong(), firstLog.getTopics().get(0).getData());
-
-        Object btcDestinationAddress = event.decodeEventData(firstLog.getData())[0];
-        assertInstanceOf(byte[].class, btcDestinationAddress);
+        assertLogReleaseRequestReceivedLegacy(logInfo, SENDER_ADDRESS, SENDER_BTC_ADDRESS, value);
     }
 
     @Test
@@ -603,12 +586,7 @@ class BridgeSupportReleaseBtcTest {
         assertEquals(1, logInfo.size());
         verify(bridgeEventLogger, times(1)).logReleaseBtcRequestReceived(any(), any(), any());
 
-        LogInfo firstLog = logInfo.get(0);
-        CallTransaction.Function event = BridgeEvents.RELEASE_REQUEST_RECEIVED.getEvent();
-        assertArrayEquals(event.encodeSignatureLong(), firstLog.getTopics().get(0).getData());
-
-        Object btcDestinationAddress = event.decodeEventData(firstLog.getData())[0];
-        assertInstanceOf(String.class, btcDestinationAddress);
+        assertLogReleaseRequestReceived(logInfo, SENDER_ADDRESS, SENDER_BTC_ADDRESS, co.rsk.core.Coin.fromBitcoin(value));
     }
 
     @Test
@@ -1379,14 +1357,8 @@ class BridgeSupportReleaseBtcTest {
             RejectedPegoutReason.LOW_AMOUNT
         );
 
-        LogInfo firstLog = logInfo.get(0);
-        CallTransaction.Function event = BridgeEvents.RELEASE_REQUEST_REJECTED.getEvent();
-        assertArrayEquals(event.encodeSignatureLong(), firstLog.getTopics().get(0).getData());
-
         // Same case in the log, the value should be rounded down to the nearest satoshi.
-        BigInteger amount = (BigInteger) event.decodeEventData(firstLog.getData())[0];
-        long expectedAmountLogged = expectedRefundValue.toBitcoin().longValue();
-        assertEquals(expectedAmountLogged, amount.longValue());
+        assertLogReleaseRequestRejectedBeforeLovell(logInfo, senderAddress, expectedRefundValue.toBitcoin(), RejectedPegoutReason.LOW_AMOUNT);
     }
 
     /**
@@ -1451,12 +1423,7 @@ class BridgeSupportReleaseBtcTest {
             RejectedPegoutReason.LOW_AMOUNT
         );
 
-        LogInfo firstLog = logInfo.get(0);
-        CallTransaction.Function event = BridgeEvents.RELEASE_REQUEST_REJECTED.getEvent();
-        assertArrayEquals(event.encodeSignatureLong(), firstLog.getTopics().get(0).getData());
-
-        BigInteger amount = (BigInteger) event.decodeEventData(firstLog.getData())[0];
-        assertEquals(pegoutRequestValue.asBigInteger(), amount);
+        assertLogReleaseRequestRejected(logInfo, senderAddress, pegoutRequestValue, RejectedPegoutReason.LOW_AMOUNT);
     }
 
     @Test
@@ -1497,15 +1464,9 @@ class BridgeSupportReleaseBtcTest {
             RejectedPegoutReason.CALLER_CONTRACT
         );
 
-        LogInfo firstLog = logInfo.get(0);
-        CallTransaction.Function event = BridgeEvents.RELEASE_REQUEST_REJECTED.getEvent();
-        assertArrayEquals(event.encodeSignatureLong(), firstLog.getTopics().get(0).getData());
-
-        BigInteger amount = (BigInteger) event.decodeEventData(firstLog.getData())[0];
         // Pre lovell, the logged value should be rounded down to the nearest satoshi.
         co.rsk.core.Coin expectedLoggedValue = pegoutRequestValue.subtract(extraWeis);
-        long expectedAmountLogged = expectedLoggedValue.toBitcoin().longValue();
-        assertEquals(expectedAmountLogged, amount.longValue());
+        assertLogReleaseRequestRejectedBeforeLovell(logInfo, senderAddress, expectedLoggedValue.toBitcoin(), RejectedPegoutReason.CALLER_CONTRACT);
     }
 
     @Test
@@ -1544,12 +1505,7 @@ class BridgeSupportReleaseBtcTest {
             RejectedPegoutReason.CALLER_CONTRACT
         );
 
-        LogInfo firstLog = logInfo.get(0);
-        CallTransaction.Function event = BridgeEvents.RELEASE_REQUEST_REJECTED.getEvent();
-        assertArrayEquals(event.encodeSignatureLong(), firstLog.getTopics().get(0).getData());
-
-        BigInteger amount = (BigInteger) event.decodeEventData(firstLog.getData())[0];
-        assertEquals(pegoutRequestValue.asBigInteger(), amount);
+        assertLogReleaseRequestRejected(logInfo, senderAddress, pegoutRequestValue, RejectedPegoutReason.CALLER_CONTRACT);
     }
 
     @Test
@@ -1607,14 +1563,8 @@ class BridgeSupportReleaseBtcTest {
             RejectedPegoutReason.FEE_ABOVE_VALUE
         );
 
-        LogInfo firstLog = logInfo.get(0);
-        CallTransaction.Function event = BridgeEvents.RELEASE_REQUEST_REJECTED.getEvent();
-        assertArrayEquals(event.encodeSignatureLong(), firstLog.getTopics().get(0).getData());
-
-        // Same case in the log, the value should be rounded down to the nearest satoshi.
-        BigInteger amount = (BigInteger) event.decodeEventData(firstLog.getData())[0];
-        long expectedAmountLogged = expectedRefundValue.toBitcoin().longValue();
-        assertEquals(expectedAmountLogged, amount.longValue());
+        // Pre lovell, the logged value should be rounded down to the nearest satoshi.
+        assertLogReleaseRequestRejectedBeforeLovell(logInfo, senderAddress, expectedRefundValue.toBitcoin(), RejectedPegoutReason.FEE_ABOVE_VALUE);
     }
 
     @Test
@@ -1668,12 +1618,7 @@ class BridgeSupportReleaseBtcTest {
             RejectedPegoutReason.FEE_ABOVE_VALUE
         );
 
-        LogInfo firstLog = logInfo.get(0);
-        CallTransaction.Function event = BridgeEvents.RELEASE_REQUEST_REJECTED.getEvent();
-        assertArrayEquals(event.encodeSignatureLong(), firstLog.getTopics().get(0).getData());
-
-        BigInteger amount = (BigInteger) event.decodeEventData(firstLog.getData())[0];
-        assertEquals(pegoutRequestValue.asBigInteger(), amount);
+        assertLogReleaseRequestRejected(logInfo, senderAddress, pegoutRequestValue, RejectedPegoutReason.FEE_ABOVE_VALUE);
     }
 
     @Nested
@@ -1959,6 +1904,42 @@ class BridgeSupportReleaseBtcTest {
             assertAmountBurnt(DUST_BUMP);
         }
 
+        @Test
+        void processPegoutsInBatch_withoutChange_afterRSKIP643_shouldSettleReleaseWithoutStoringFederationsPendingBtcUTXOs() throws IOException {
+            // arrange
+            setUp(ACTIVATIONS_ALL);
+            // recipients pay the fees, so requesting the whole federation balance leaves no change output
+            Coin federationBalance = Coin.COIN;
+            int pegoutRequests = 1;
+            ReleaseRequestQueue releaseRequestQueue = bridgeStorageProvider.getReleaseRequestQueue();
+            addPegoutRequestsToQueue(
+                releaseRequestQueue,
+                pegoutRequests,
+                federationBalance,
+                NETWORK_PARAMETERS
+            );
+            UTXO federationUtxo = UTXOBuilder.builder()
+                .withScriptPubKey(activeFederation.getP2SHScript())
+                .withValue(federationBalance)
+                .build();
+            federationStorageProvider.getNewFederationBtcUTXOs(NETWORK_PARAMETERS, ACTIVATIONS_ALL).add(federationUtxo);
+
+            // act
+            bridgeSupport.updateCollections(rskTx);
+
+            // assert
+            int expectedRemainingRequests = 0;
+            assertRemainingRequests(expectedRemainingRequests);
+            assertReleaseRequested(federationBalance, ACTIVATIONS_ALL);
+
+            BtcTransaction releaseTransaction = getReleaseFromPegoutsWFC(bridgeStorageProvider);
+            // only the output to the pegout receiver, no change output to the federation
+            assertEquals(pegoutRequests, releaseTransaction.getOutputs().size());
+
+            assertPegoutTxSigHashWasNotSaved(bridgeStorageProvider, releaseTransaction);
+            assertFederationsPendingBtcUTXOsWereNotSaved(federationSupport, releaseTransaction);
+        }
+
         private void assertRemainingRequests(int expectedRemainingRequests) throws IOException {
             ReleaseRequestQueue releaseRequestQueue = bridgeStorageProvider.getReleaseRequestQueue();
             int remainingRequests = releaseRequestQueue.getEntries().size();
@@ -1992,6 +1973,299 @@ class BridgeSupportReleaseBtcTest {
     /**********************************
      *  -------     UTILS     ------- *
      *********************************/
+
+    private static void assertLogReleaseRequestReceivedLegacy(
+        List<LogInfo> logs,
+        RskAddress sender,
+        Address btcDestinationAddress,
+        Coin amountInSatoshis
+    ) {
+        // Before fingerroot, the btc destination address is logged as its hash160
+        CallTransaction.Function event = BridgeEvents.RELEASE_REQUEST_RECEIVED_LEGACY.getEvent();
+        List<DataWord> expectedTopics = getEncodedTopics(event, sender.toHexString());
+        byte[] expectedData = getEncodedData(event, btcDestinationAddress.getHash160(), amountInSatoshis.getValue());
+
+        assertFirstLog(logs, expectedTopics, expectedData);
+    }
+
+    private static void assertLogReleaseRequestReceivedBeforeLovell(
+        List<LogInfo> logs,
+        RskAddress sender,
+        Address btcDestinationAddress,
+        Coin amountInSatoshis
+    ) {
+        // Before lovell, the amount is logged in satoshis
+        CallTransaction.Function event = BridgeEvents.RELEASE_REQUEST_RECEIVED.getEvent();
+        List<DataWord> expectedTopics = getEncodedTopics(event, sender.toHexString());
+        byte[] expectedData = getEncodedData(event, btcDestinationAddress.toString(), amountInSatoshis.getValue());
+
+        assertFirstLog(logs, expectedTopics, expectedData);
+    }
+
+    private static void assertLogReleaseRequestRejectedBeforeLovell(
+        List<LogInfo> logs,
+        RskAddress sender,
+        Coin amountInSatoshis,
+        RejectedPegoutReason reason
+    ) {
+        // Before lovell, the amount is logged in satoshis
+        CallTransaction.Function event = BridgeEvents.RELEASE_REQUEST_REJECTED.getEvent();
+        List<DataWord> expectedTopics = getEncodedTopics(event, sender.toHexString());
+        byte[] expectedData = getEncodedData(event, amountInSatoshis.getValue(), reason.getValue());
+
+        assertFirstLog(logs, expectedTopics, expectedData);
+    }
+
+    private static void assertFirstLog(List<LogInfo> logs, List<DataWord> expectedTopics, byte[] expectedData) {
+        LogInfo firstLog = logs.get(0);
+        assertEquals(expectedTopics, firstLog.getTopics());
+        assertArrayEquals(expectedData, firstLog.getData());
+    }
+
+    @Nested
+    class PegoutWithCoinbaseUtxo {
+        private static final int COINBASE_MATURITY_IN_BTC_BLOCKS = 100;
+        private static final BridgeConstants TESTNET_BRIDGE_CONSTANTS = BridgeTestNetConstants.getInstance();
+        private static final ActivationConfig.ForBlock VETIVER_ACTIVATIONS = ActivationConfigsForTest.vetiver900().forBlock(0L);
+
+        private final List<BtcECKey> activeFederationKeys = BitcoinTestUtils.getBtcEcKeys(20, "active");
+        private final BtcECKey senderKey = BitcoinTestUtils.getBtcEcKeyFromSeed("coinbaseSender");
+        private final Coin valueToFed = Coin.COIN.multiply(2);
+
+        private BridgeConstants bridgeConstants;
+        private int btcTxHeight;
+        private BtcBlockStoreWithCache btcBlockStore;
+        private BtcTransaction coinbaseTx;
+
+        private void setUpBridgeSupport(BridgeConstants bridgeConstantsForNetwork, ActivationConfig.ForBlock activations) {
+            bridgeConstants = bridgeConstantsForNetwork;
+            NetworkParameters networkParameters = bridgeConstants.getBtcParams();
+            FederationConstants federationConstants = bridgeConstants.getFederationConstants();
+            btcTxHeight = bridgeConstants.getBtcHeightWhenPegoutTxIndexActivates() + bridgeConstants.getPegoutTxIndexGracePeriodInBtcBlocks();
+
+            activeFederation = P2shP2wshErpFederationBuilder.builder()
+                .withNetworkParameters(networkParameters)
+                .withMembersBtcPublicKeys(activeFederationKeys)
+                .build();
+            StorageAccessor bridgeStorageAccessor = new BridgeStorageAccessorImpl(repository);
+            federationStorageProvider = new FederationStorageProviderImpl(bridgeStorageAccessor);
+            federationStorageProvider.setNewFederation(activeFederation);
+            bridgeStorageProvider = new BridgeStorageProvider(repository, networkParameters, activations);
+
+            Block executionBlock = RskTestUtils.createRskBlock(
+                activeFederation.getCreationBlockNumber() + federationConstants.getFederationActivationAge(activations)
+            );
+            federationSupport = FederationSupportBuilder.builder()
+                .withFederationConstants(federationConstants)
+                .withFederationStorageProvider(federationStorageProvider)
+                .withRskExecutionBlock(executionBlock)
+                .withActivations(activations)
+                .build();
+
+            BtcBlockStoreWithCache.Factory btcBlockStoreFactory = new RepositoryBtcBlockStoreWithCache.Factory(networkParameters, 100, 100);
+            btcBlockStore = btcBlockStoreFactory.newInstance(repository, bridgeConstants, bridgeStorageProvider, activations);
+
+            bridgeSupport = BridgeSupportBuilder.builder()
+                .withBridgeConstants(bridgeConstants)
+                .withProvider(bridgeStorageProvider)
+                .withRepository(repository)
+                .withEventLogger(new BridgeEventLoggerImpl(bridgeConstants, activations, new ArrayList<>()))
+                .withActivations(activations)
+                .withExecutionBlock(executionBlock)
+                .withSignatureCache(signatureCache)
+                .withFederationSupport(federationSupport)
+                .withFeePerKbSupport(new FeePerKbSupportImpl(
+                    bridgeConstants.getFeePerKbConstants(),
+                    new FeePerKbStorageProviderImpl(bridgeStorageAccessor)
+                ))
+                .withBtcBlockStoreFactory(btcBlockStoreFactory)
+                .withBtcLockSenderProvider(new BtcLockSenderProvider())
+                .withPeginInstructionsProvider(new PeginInstructionsProvider())
+                .build();
+        }
+
+        @Test
+        void updateCollections_onTestnet_withImmatureCoinbaseUtxo_shouldNotCreatePegout() throws Exception {
+            // arrange
+            // on testnet a coinbase is registered with fewer confirmations than it needs to mature
+            setUpBridgeSupport(TESTNET_BRIDGE_CONSTANTS, ACTIVATIONS_ALL);
+            coinbaseTx = BitcoinTestUtils.createCoinbaseTransactionWithP2pkhSender(bridgeConstants.getBtcParams(), btcTxHeight, senderKey);
+            coinbaseTx.addOutput(valueToFed, activeFederation.getAddress());
+            registerPegin(coinbaseTx);
+
+            // act
+            requestPegoutAndUpdateCollections();
+
+            // assert
+            assertPegoutWasNotCreated();
+        }
+
+        @Test
+        void updateCollections_onTestnet_withImmatureCoinbaseUtxoAndAnotherUtxo_shouldCreatePegoutSpendingTheOtherUtxo() throws Exception {
+            // arrange
+            setUpBridgeSupport(TESTNET_BRIDGE_CONSTANTS, ACTIVATIONS_ALL);
+            BtcTransaction pegin = new BtcTransaction(bridgeConstants.getBtcParams());
+            TransactionSignature senderSignature = new TransactionSignature(senderKey.sign(createHash(2)), BtcTransaction.SigHash.ALL, false);
+            pegin.addInput(createHash(1), 0, ScriptBuilder.createInputScript(senderSignature, senderKey));
+            pegin.addOutput(valueToFed, activeFederation.getAddress());
+            registerPegin(pegin);
+
+            coinbaseTx = BitcoinTestUtils.createCoinbaseTransactionWithP2pkhSender(bridgeConstants.getBtcParams(), btcTxHeight, senderKey);
+            coinbaseTx.addOutput(valueToFed, activeFederation.getAddress());
+            registerPegin(coinbaseTx);
+
+            // act
+            requestPegoutAndUpdateCollections();
+
+            // assert
+            BtcTransaction pegout = getSinglePegoutWaitingForConfirmations();
+            assertEquals(1, pegout.getInputs().size());
+            assertEquals(pegin.getHash(), pegout.getInput(0).getOutpoint().getHash());
+        }
+
+        @Test
+        void updateCollections_onTestnet_withCoinbaseUtxoThatMatured_shouldCreatePegoutSpendingIt() throws Exception {
+            // arrange
+            setUpBridgeSupport(TESTNET_BRIDGE_CONSTANTS, ACTIVATIONS_ALL);
+            coinbaseTx = BitcoinTestUtils.createCoinbaseTransactionWithP2pkhSender(bridgeConstants.getBtcParams(), btcTxHeight, senderKey);
+            coinbaseTx.addOutput(valueToFed, activeFederation.getAddress());
+            registerPegin(coinbaseTx);
+            setBtcChainHead(btcBlockStore, btcTxHeight + COINBASE_MATURITY_IN_BTC_BLOCKS - 1, bridgeConstants.getBtcParams());
+
+            // act
+            requestPegoutAndUpdateCollections();
+
+            // assert
+            assertPegoutSpendsOnlyCoinbaseUtxo();
+        }
+
+        @Test
+        void updateCollections_preRSKIP643_withCoinbaseUtxo_shouldNotCreatePegout() throws Exception {
+            // arrange
+            setUpBridgeSupport(BRIDGE_CONSTANTS, VETIVER_ACTIVATIONS);
+            coinbaseTx = BitcoinTestUtils.createCoinbaseTransactionWithP2pkhSender(bridgeConstants.getBtcParams(), btcTxHeight, senderKey);
+            coinbaseTx.addOutput(valueToFed, activeFederation.getAddress());
+            registerPegin(coinbaseTx);
+
+            // act
+            requestPegoutAndUpdateCollections();
+
+            // assert
+            assertPegoutWasNotCreated();
+        }
+
+        @Test
+        void updateCollections_postRSKIP643_withCoinbaseUtxoRegisteredBeforeActivation_shouldCreatePegoutSpendingIt() throws Exception {
+            // arrange
+            setUpBridgeSupport(BRIDGE_CONSTANTS, VETIVER_ACTIVATIONS);
+            coinbaseTx = BitcoinTestUtils.createCoinbaseTransactionWithP2pkhSender(bridgeConstants.getBtcParams(), btcTxHeight, senderKey);
+            coinbaseTx.addOutput(valueToFed, activeFederation.getAddress());
+            registerPegin(coinbaseTx);
+
+            setUpBridgeSupport(BRIDGE_CONSTANTS, ACTIVATIONS_ALL);
+
+            // act
+            requestPegoutAndUpdateCollections();
+
+            // assert
+            assertPegoutSpendsOnlyCoinbaseUtxo();
+        }
+
+        @Test
+        void updateCollections_whenBtcChainHeadCannotBeRead_shouldThrowIllegalStateException() throws Exception {
+            // arrange
+            activeFederation = P2shP2wshErpFederationBuilder.builder().build();
+            federationStorageProvider.setNewFederation(activeFederation);
+            BlockStoreException blockStoreException = new BlockStoreException("block store error");
+            BtcBlockStoreWithCache failingBtcBlockStore = mock(BtcBlockStoreWithCache.class);
+            when(failingBtcBlockStore.getChainHead()).thenThrow(blockStoreException);
+            useBtcBlockStore(failingBtcBlockStore);
+            bridgeSupport = initBridgeSupport(eventLogger, ACTIVATIONS_ALL);
+            bridgeSupport.releaseBtc(releaseTx);
+            Transaction updateCollectionsTx = buildUpdateTx();
+
+            // act
+            IllegalStateException exception = assertThrows(
+                IllegalStateException.class,
+                () -> bridgeSupport.updateCollections(updateCollectionsTx)
+            );
+
+            // assert
+            assertSame(blockStoreException, exception.getCause());
+        }
+
+        @Test
+        void updateCollections_preRSKIP643_shouldNotReadBtcChainHead() throws Exception {
+            // arrange
+            activeFederation = P2shP2wshErpFederationBuilder.builder().build();
+            federationStorageProvider.setNewFederation(activeFederation);
+            UTXO activeFederationUtxo = UTXOBuilder.builder()
+                .withValue(valueToFed)
+                .withScriptPubKey(activeFederation.getP2SHScript())
+                .build();
+            List<UTXO> activeFederationUtxos = federationStorageProvider.getNewFederationBtcUTXOs(NETWORK_PARAMETERS, VETIVER_ACTIVATIONS);
+            activeFederationUtxos.clear();
+            activeFederationUtxos.add(activeFederationUtxo);
+            BtcBlockStoreWithCache unreadBtcBlockStore = mock(BtcBlockStoreWithCache.class);
+            useBtcBlockStore(unreadBtcBlockStore);
+            bridgeSupport = initBridgeSupport(eventLogger, VETIVER_ACTIVATIONS);
+
+            // act
+            requestPegoutAndUpdateCollections();
+
+            // assert
+            verify(unreadBtcBlockStore, never()).getChainHead();
+            assertEquals(1, bridgeStorageProvider.getPegoutsWaitingForConfirmations().getEntries(VETIVER_ACTIVATIONS).size());
+        }
+
+        private void registerPegin(BtcTransaction pegin) throws Exception {
+            PartialMerkleTree pmtWithTransactions = buildPMTAndRecreateChainForTransactionRegistration(
+                bridgeStorageProvider,
+                bridgeConstants,
+                btcTxHeight,
+                pegin,
+                btcBlockStore
+            );
+
+            bridgeSupport.registerBtcTransaction(
+                buildUpdateTx(),
+                pegin.bitcoinSerialize(),
+                btcTxHeight,
+                pmtWithTransactions.bitcoinSerialize()
+            );
+            bridgeSupport.save();
+        }
+
+        private void useBtcBlockStore(BtcBlockStoreWithCache btcBlockStoreToUse) {
+            BtcBlockStoreWithCache.Factory btcBlockStoreFactory = mock(BtcBlockStoreWithCache.Factory.class);
+            when(btcBlockStoreFactory.newInstance(any(), any(), any(), any())).thenReturn(btcBlockStoreToUse);
+            bridgeSupportBuilder.withBtcBlockStoreFactory(btcBlockStoreFactory);
+        }
+
+        private void requestPegoutAndUpdateCollections() throws IOException {
+            bridgeSupport.releaseBtc(releaseTx);
+            bridgeSupport.updateCollections(buildUpdateTx());
+        }
+
+        private void assertPegoutWasNotCreated() throws IOException {
+            assertTrue(bridgeStorageProvider.getPegoutsWaitingForConfirmations().getEntries(ACTIVATIONS_ALL).isEmpty());
+            assertEquals(1, bridgeStorageProvider.getReleaseRequestQueue().getEntries().size());
+        }
+
+        private void assertPegoutSpendsOnlyCoinbaseUtxo() throws IOException {
+            BtcTransaction pegout = getSinglePegoutWaitingForConfirmations();
+            assertEquals(1, pegout.getInputs().size());
+            assertEquals(coinbaseTx.getHash(), pegout.getInput(0).getOutpoint().getHash());
+            assertTrue(bridgeStorageProvider.getReleaseRequestQueue().getEntries().isEmpty());
+        }
+
+        private BtcTransaction getSinglePegoutWaitingForConfirmations() throws IOException {
+            Collection<PegoutsWaitingForConfirmations.Entry> entries =
+                bridgeStorageProvider.getPegoutsWaitingForConfirmations().getEntries(ACTIVATIONS_ALL);
+            assertEquals(1, entries.size());
+            return entries.iterator().next().getBtcTransaction();
+        }
+    }
 
     private Transaction buildReleaseRskTx(co.rsk.core.Coin coin) {
         return buildPegoutRequestTransaction(coin, NONCE.longValue(), SENDER);

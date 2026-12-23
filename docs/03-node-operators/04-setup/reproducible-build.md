@@ -5,9 +5,9 @@ This is a deterministic build process used to build Rootstock node JAR file. It 
 
 It's highly recommended to follow the steps by yourself to avoid contamination of the process.
 
-:::warning[Important]
+:::info[Info]
 
-Starting with [v6.4.0](/changelog/), the minimum supported Java LTS version is Java 17. Previous Java versions will no longer be supported. The following example for Linux OS is showing instructions for v6.3.1, and thus uses jdk 8, this must be replaced by jdk 17 for v6.4.0 and up.
+Each RSKj release has its own `Dockerfile` in the [reproducible-builds repository](https://github.com/rsksmart/reproducible-builds/tree/master/rskj). The steps below build [CARDAMOM-10.0.0](https://github.com/rsksmart/rskj/releases/tag/CARDAMOM-10.0.0). To build another release, use the directory named after that release.
 
 :::
 
@@ -28,78 +28,29 @@ Depending on your OS, you can install Docker following the official Docker guide
 See how to [Setup and Run RSKj using Java](/node-operators/setup/installation/java/).
 :::
 
-## Build Container
+## Get the Dockerfile
 
-Create a ```Dockerfile``` to setup the build environment.
-
-<Tabs>
-  <TabItem value="linux" label="Linux" default>
-      ```bash
-        // FROM ubuntu:16.04
-        apt-get update -y && \
-          apt-get install -y git curl gnupg-curl openjdk-8-jdk && \
-          rm -rf /var/lib/apt/lists/* && \
-          apt-get autoremove -y && \
-          apt-get clean
-        gpg --keyserver https://secchannel.rsk.co/release.asc --recv-keys 1A92D8942171AFA951A857365DECF4415E3B8FA4
-        gpg --finger 1A92D8942171AFA951A857365DECF4415E3B8FA4
-        git clone --single-branch --depth 1 --branch LOVELL-7.0.0 https://github.com/rsksmart/rskj.git /code/rskj
-        git clone https://github.com/rsksmart/reproducible-builds
-        CP /Users/{$USER}/reproducible-builds/rskj/7.0.0-lovell/Dockerfile  /Users/{$USER}/code/rskj
-        WORKDIR /code/rskj
-        gpg --verify SHA256SUMS.asc
-        sha256sum --check SHA256SUMS.asc
-        ./configure.sh
-        ./gradlew clean build -x test
-    ```
-  </TabItem>
-  <TabItem value="mac" label="Mac OSX">
-      ```bash
-        brew update && \
-        brew install git gnupg openjdk@8 && \
-          rm -rf /var/lib/apt/lists/* && \
-          brew autoremove && \
-          brew cleanup
-        gpg --keyserver https://secchannel.rsk.co/release.asc --recv-keys 1A92D8942171AFA951A857365DECF4415E3B8FA4
-        gpg --finger 1A92D8942171AFA951A857365DECF4415E3B8FA4
-        git clone --single-branch --depth 1 --branch LOVELL-7.0.0 https://github.com/rsksmart/rskj.git ./code/rskj
-        git clone https://github.com/rsksmart/reproducible-builds
-        CP /Users/{$USER}/reproducible-builds/rskj/7.0.0-lovell/Dockerfile  /Users/{$USER}/code/rskj
-        cd ./code/rskj
-        gpg --verify SHA256SUMS.asc
-        sha256sum --check SHA256SUMS.asc
-        ./configure.sh
-        ./gradlew clean build -x test
-      ```
-  </TabItem>
-</Tabs>
-
-**Response:**
-
-You should get the following as the final response,
-after running the above steps:
+Clone the reproducible-builds repository, and go to the directory of the release to build:
 
 ```bash
-BUILD SUCCESSFUL in 55s
-14 actionable tasks: 13 executed, 1 up-to-date
+git clone https://github.com/rsksmart/reproducible-builds
+cd reproducible-builds/rskj/10.0.0-cardamom
 ```
 
-:::tip[command not found: sha256sum]
+The `Dockerfile` in that directory does the following:
 
-If you get the error: zsh: command not found: sha256sum
-
-Run the command  `brew install coreutils`
-:::
-
-If you are not familiar with Docker or the ```Dockerfile``` format: what this does is use the Ubuntu 16.04 base image and install ```git```, ```curl```, ```gnupg-curl``` and ```openjdk-8-jdk```, required for building the Rootstock node.
-
+- Starts from the `eclipse-temurin:17-jdk` image, pinned by digest, and installs `git`, `curl` and `gnupg`.
+- Fetches the `CARDAMOM-10.0.0` tag of the RSKj repository.
+- Runs the [secure chain verification process](/node-operators/setup/security-chain/). It imports the release signing key, verifies the signature of `SHA256SUMS.asc`, and checks the hashes that file lists.
+- Builds RSKj with Gradle, without running the tests.
+- Copies the built files into an `eclipse-temurin:17-jre` image.
 
 ## Run build
 
 To create a reproducible build, run the command below in the same directory:
 
 ```bash
-docker build -t rskj/7.0.0-lovell .
+docker build -t rskj/10.0.0-cardamom .
 ```
 
 :::danger[Error]
@@ -108,33 +59,28 @@ if you run into any problems, ensure you're running the commands on the right fo
 
 :::
 
-This may take several minutes to complete. What is done is:
-- Place in the RSKj repository root because we need Gradle and the project
-- Runs the [secure chain verification process](/node-operators/setup/security-chain/)
-- Compile a reproducible RSKj node
-- `./gradlew clean build -x test` builds without running tests
-
+This may take several minutes to complete.
 
 ## Verify Build
 
-The last step of the build prints the `sha256sum` of the files, to obtain `SHA-256` checksums, run the following command in the same directory as shown above:
+To obtain the `SHA-256` checksums of the built files, run the following command in the same directory:
 
 ```bash
-docker run --rm rskj/7.0.0-lovell sh -c 'sha256sum * | grep -v javadoc.jar'
+docker run --rm rskj/10.0.0-cardamom sh -c 'sha256sum * | grep -v javadoc.jar'
 ```
 
 ## Check Results
 
-After running the build process, a JAR file will be created in ```/rskj/rskj-core/build/libs/```, into the docker container.
+Compare the checksums with the ones Rootstock publishes for that version. They are in the `README.md` of the release directory in the reproducible-builds repository. The release notes on the [releases page](https://github.com/rsksmart/rskj/releases) list the checksum of the `-all.jar` file.
 
-You can check the SHA256 sum of the result file and compare it to the one published by Rootstock for that version.
+For `CARDAMOM-10.0.0`, the checksums are:
 
 ```bash
-604b75665d9750da216ddc9849cb2276a06192321b3c6829685600e1f2d534fb  rskj-core-7.0.0-LOVELL-all.jar
-05fb616708088a6c65326c01d7e79b2c332d5f2ca83246c9075f65e5fa2781fe  rskj-core-7.0.0-LOVELL-sources.jar
-8d131bbc8d1d346ec4a91ce4eb9db59f6c7649bb7698b11bc1abbaf33f75caaa  rskj-core-7.0.0-LOVELL.jar
-e85d0783b39ef93fda5f98588f7e4ae5d57784096ce9b3a1f43eb3d99a49d275  rskj-core-7.0.0-LOVELL.module
-d651adc77b82046a976bf5c7e858b741443bc8ffa8372b8e5bac9b92dc8c294d  rskj-core-7.0.0-LOVELL.pom
+6198c19e5dccac3d459f722fc4af73b730a58d8f99d42d2501c8767d098e51ea  rskj-core-10.0.0-CARDAMOM-all.jar
+7ef477c4fe0b98df006051a693a6c2e9dd064d7cd941a84f70b35a7a39b82355  rskj-core-10.0.0-CARDAMOM-sources.jar
+d40f3c9d3ddc342a0c5bec03d6a20b109a3ac373d7db6bf82a84f8959f97fce1  rskj-core-10.0.0-CARDAMOM.jar
+fe945097c824dff2ba01ffe94350e74ca63f1785530cde5671a74b7b2f253cfe  rskj-core-10.0.0-CARDAMOM.module
+77d4c7f0c56c437b622358390a091ef3cf423c3f448759fab8440da080ab9534  rskj-core-10.0.0-CARDAMOM.pom
 ```
 
 For SHA256 sum of older versions check the [releases page](https://github.com/rsksmart/rskj/releases).

@@ -166,6 +166,8 @@ public class TransactionExecutor {
      * set readyToExecute = true
      */
     private boolean init() {
+        // Anything added between here and the local-call early return below also runs during block execution and
+        // is consensus-critical.
         basicTxCost = tx.transactionCost(constants, activations, signatureCache);
 
         if (!transactionTypeIsValid()) {
@@ -175,7 +177,6 @@ public class TransactionExecutor {
         if (localCall) {
             return localCallGasIsValid();
         }
-
 
         long txGasLimit = GasCost.toGas(tx.getGasLimit());
         long gasLimit = (activations.isActive(RSKIP351) && activations.isActive(RSKIP144)) ? sublistGasLimit : GasCost.toGas(executionBlock.getGasLimit());
@@ -232,7 +233,11 @@ public class TransactionExecutor {
         }else{
             if (tx.isInitCodeSizeInvalidForTx(activations)) {
                 String errorMessage = String.format("Initcode size for contract is invalid, it exceed the max limit size: initcode size = %d | maxAllowed = %d |  tx = %s", getLength(tx.getData()), Constants.getMaxInitCodeSize(), tx.getHash());
-                logger.warn(errorMessage);
+                if (localCall) {
+                    logger.debug(errorMessage);
+                } else {
+                    logger.warn(errorMessage);
+                }
                 execError(errorMessage);
                 return false;
             }
@@ -528,7 +533,12 @@ public class TransactionExecutor {
     private void execError(Throwable err) {
         logger.error("execError: ", err);
         String message = err.getMessage();
-        executionError = message != null && !message.isEmpty() ? message : err.getClass().getSimpleName();
+        boolean hasMessage = message != null && !message.isEmpty();
+        // Before RSKIP692 the message is kept as is, so an exception with an empty message still leaves
+        // a successful receipt status, as it always did
+        executionError = hasMessage || !activations.isActive(ConsensusRule.RSKIP692)
+                ? message
+                : err.getClass().getName();
     }
 
     private void execError(String err) {
@@ -683,6 +693,11 @@ public class TransactionExecutor {
 
         refundGas();
 
+        if (result.getException() != null) {
+            // A failed transaction rejects the internal transactions it created
+            result.rejectInternalTransactions();
+        }
+
         Coin refund = calculateRefund();
         Coin fee = calculateFee();
 
@@ -816,13 +831,17 @@ public class TransactionExecutor {
 
             // A failed transaction must not trace as a success. These failed with no program: a precompiled
             // contract out of gas or throwing (RSKIP-692), and a delegation resolution that could not be paid.
-            if (!executionError.isEmpty()) {
+            if (executionError != null && !executionError.isEmpty()) {
                 Exception error = result.getException() != null ? result.getException() : new Program.OutOfGasException("%s", executionError);
                 trace.error(error);
             }
 
             programTraceProcessor.processProgramTrace(trace, tx.getHash());
         }
+    }
+
+    public String getExecutionError() {
+        return executionError;
     }
 
     public TransactionExecutor setLocalCall(boolean localCall) {
@@ -837,10 +856,6 @@ public class TransactionExecutor {
 
     public ProgramResult getResult() {
         return result;
-    }
-
-    public String getExecutionError() {
-        return executionError;
     }
 
     public long getGasConsumed() {

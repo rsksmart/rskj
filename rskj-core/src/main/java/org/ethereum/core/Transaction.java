@@ -545,10 +545,15 @@ public class Transaction {
     }
 
     public boolean acceptTransactionSignature(byte currentChainId) {
-        if (!hasAcceptableSignatureComponents()) {
-            return false;
-        }
+        return hasAcceptableSignatureComponents() && acceptsChainId(currentChainId);
+    }
 
+    /**
+     * Checks the chain id alone, ignoring the signature: the transaction carries {@code currentChainId}, or it
+     * is of a type that may omit the chain id and carries none. Use {@link #acceptTransactionSignature(byte)}
+     * for the full acceptance decision.
+     */
+    public boolean acceptsChainId(byte currentChainId) {
         if (typePrefix.type() == TransactionType.TYPE_1
                 || isType2()
                 || isType4()) {
@@ -556,6 +561,16 @@ public class Transaction {
         }
 
         return this.getChainId() == 0 || this.getChainId() == currentChainId;
+    }
+
+    /**
+     * Checks the signature alone, ignoring the chain id: the signature is present, its components are in
+     * range and its s value is in the lower half of the curve order. Use
+     * {@link #acceptTransactionSignature(byte)} for the full acceptance decision.
+     */
+    public boolean hasAcceptableSignatureComponents() {
+        ECDSASignature signature = getSignature();
+        return signature != null && signature.validateComponents() && signature.getS().compareTo(SECP256K1N_HALF) < 0;
     }
 
     public void sign(byte[] privKeyBytes) throws MissingPrivateKeyException {
@@ -709,10 +724,6 @@ public class Transaction {
         return this.chainId == 0
                 ? this.signature.getV()
                 : (byte) (this.signature.getV() - LOWER_REAL_V + CHAIN_ID_INC + this.chainId * 2);
-    }
-
-    private boolean hasAcceptableSignatureComponents() {
-        return signature != null && signature.validateComponents() && signature.getS().compareTo(SECP256K1N_HALF) < 0;
     }
 
     public void checkInvalidChain(Constants constants) {

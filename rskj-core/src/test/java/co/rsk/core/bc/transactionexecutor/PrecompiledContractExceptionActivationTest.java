@@ -30,8 +30,16 @@ import org.bouncycastle.util.encoders.Hex;
 import org.ethereum.config.Constants;
 import org.ethereum.config.blockchain.upgrades.ActivationConfig;
 import org.ethereum.config.blockchain.upgrades.ConsensusRule;
-import org.ethereum.config.blockchain.upgrades.NetworkUpgrade;
-import org.ethereum.core.*;
+import org.ethereum.core.Account;
+import org.ethereum.core.Block;
+import org.ethereum.core.BlockFactory;
+import org.ethereum.core.BlockTxSignatureCache;
+import org.ethereum.core.DelegationCodeResolver;
+import org.ethereum.core.ReceivedTxSignatureCache;
+import org.ethereum.core.Repository;
+import org.ethereum.core.Transaction;
+import org.ethereum.core.TransactionExecutor;
+import org.ethereum.core.TransactionReceipt;
 import org.ethereum.core.transaction.SetCodeAuthorization;
 import org.ethereum.db.BlockStoreDummy;
 import org.ethereum.vm.PrecompiledContracts;
@@ -45,9 +53,6 @@ import org.junit.jupiter.params.provider.ValueSource;
 import java.math.BigInteger;
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.EnumMap;
-import java.util.HashMap;
-import java.util.Map;
 
 import static co.rsk.RskTestUtils.createRepository;
 import static co.rsk.core.bc.BlockExecutorTest.createAccount;
@@ -67,7 +72,7 @@ class PrecompiledContractExceptionActivationTest {
     @ParameterizedTest(name = "rskip692Active={0}")
     @ValueSource(booleans = {true, false})
     void bridgeCallThatThrowsBehavesPerActivation(boolean rskip692Active) {
-        TestSystemProperties config = configWith(withRskip692(new TestSystemProperties().getActivationConfig(), rskip692Active));
+        TestSystemProperties config = configWith(GenesisActivations.withRule(new TestSystemProperties().getActivationConfig(), ConsensusRule.RSKIP692, rskip692Active));
         TransactionExecutorFactory transactionExecutorFactory = newTransactionExecutorFactory(config);
 
         Repository track = createRepository().startTracking();
@@ -114,7 +119,7 @@ class PrecompiledContractExceptionActivationTest {
     @ParameterizedTest(name = "rskip692Active={0}")
     @ValueSource(booleans = {true, false})
     void directCallWithInsufficientGasChargesGasLimitRegardlessOfActivation(boolean rskip692Active) {
-        TestSystemProperties config = configWith(withRskip692(new TestSystemProperties().getActivationConfig(), rskip692Active));
+        TestSystemProperties config = configWith(GenesisActivations.withRule(new TestSystemProperties().getActivationConfig(), ConsensusRule.RSKIP692, rskip692Active));
         TransactionExecutorFactory transactionExecutorFactory = newTransactionExecutorFactory(config);
 
         Repository track = createRepository().startTracking();
@@ -136,6 +141,9 @@ class PrecompiledContractExceptionActivationTest {
         TransactionExecutor executor = transactionExecutorFactory.newInstance(tx, 0, block.getCoinbase(), track, block, 0L);
 
         Assertions.assertTrue(executor.executeTransaction());
+        // From activation the halt spends the gas limit in the result, so a refund that survives a halt applies
+        // to it. Before activation nothing is spent in the result.
+        Assertions.assertEquals(rskip692Active ? 40_000L : 0L, executor.getResult().getGasUsed());
 
         TransactionReceipt receipt = executor.getReceipt();
         Assertions.assertFalse(receipt.isSuccessful());
@@ -154,7 +162,7 @@ class PrecompiledContractExceptionActivationTest {
         final byte[] INVALID_OPCODE_CODE = Hex.decode("fe");
 
         TestSystemProperties baseConfig = new TestSystemProperties();
-        ActivationConfig activationConfig = withRskip692(baseConfig.getActivationConfig(), rskip692Active);
+        ActivationConfig activationConfig = GenesisActivations.withRule(baseConfig.getActivationConfig(), ConsensusRule.RSKIP692, rskip692Active);
 
         TestSystemProperties config = spy(baseConfig);
         doReturn(activationConfig).when(config).getActivationConfig();
@@ -222,7 +230,7 @@ class PrecompiledContractExceptionActivationTest {
         final byte[] INFINITE_LOOP_CODE = Hex.decode("5b600056");
 
         TestSystemProperties baseConfig = new TestSystemProperties();
-        ActivationConfig activationConfig = withRskip692(baseConfig.getActivationConfig(), rskip692Active);
+        ActivationConfig activationConfig = GenesisActivations.withRule(baseConfig.getActivationConfig(), ConsensusRule.RSKIP692, rskip692Active);
 
         TestSystemProperties config = spy(baseConfig);
         doReturn(activationConfig).when(config).getActivationConfig();
@@ -296,7 +304,7 @@ class PrecompiledContractExceptionActivationTest {
     @ParameterizedTest(name = "rskip692Active={0}")
     @ValueSource(booleans = {true, false})
     void revertReturnsUnusedGasRegardlessOfActivation(boolean rskip692Active) {
-        TestSystemProperties config = configWith(withRskip692(new TestSystemProperties().getActivationConfig(), rskip692Active));
+        TestSystemProperties config = configWith(GenesisActivations.withRule(new TestSystemProperties().getActivationConfig(), ConsensusRule.RSKIP692, rskip692Active));
         TransactionExecutorFactory transactionExecutorFactory = newTransactionExecutorFactory(config);
 
         Repository track = createRepository().startTracking();
@@ -347,7 +355,10 @@ class PrecompiledContractExceptionActivationTest {
         @ParameterizedTest(name = "rskip692Active={0}")
         @ValueSource(booleans = {true, false})
         void authorizationRefundOnFailingDirectCallBehavesPerActivation(boolean rskip692Active) {
-            TestSystemProperties realConfig = configWith(withRskip545(withRskip692(new TestSystemProperties().getActivationConfig(), rskip692Active)));
+            TestSystemProperties realConfig = configWith(GenesisActivations.withRule(
+                    GenesisActivations.withRule(new TestSystemProperties().getActivationConfig(), ConsensusRule.RSKIP545, true),
+                    ConsensusRule.RSKIP692,
+                    rskip692Active));
             TransactionExecutorFactory transactionExecutorFactory = newTransactionExecutorFactory(realConfig);
             byte chainId = realConfig.getNetworkConstants().getChainId();
 
@@ -403,7 +414,10 @@ class PrecompiledContractExceptionActivationTest {
         @ParameterizedTest(name = "rskip692Active={0}")
         @ValueSource(booleans = {true, false})
         void authorizationRefundOnDirectCallWithInsufficientGasBehavesPerActivation(boolean rskip692Active) {
-            TestSystemProperties realConfig = configWith(withRskip545(withRskip692(new TestSystemProperties().getActivationConfig(), rskip692Active)));
+            TestSystemProperties realConfig = configWith(GenesisActivations.withRule(
+                    GenesisActivations.withRule(new TestSystemProperties().getActivationConfig(), ConsensusRule.RSKIP545, true),
+                    ConsensusRule.RSKIP692,
+                    rskip692Active));
             TransactionExecutorFactory transactionExecutorFactory = newTransactionExecutorFactory(realConfig);
             byte chainId = realConfig.getNetworkConstants().getChainId();
 
@@ -439,15 +453,6 @@ class PrecompiledContractExceptionActivationTest {
             Assertions.assertTrue(receipt.getLogInfoList().isEmpty());
             Assertions.assertFalse(track.isExist(PrecompiledContracts.BRIDGE_ADDR));
         }
-
-        private ActivationConfig withRskip545(ActivationConfig activations) {
-            Map<ConsensusRule, Long> heights = new EnumMap<>(ConsensusRule.class);
-            for (ConsensusRule rule : ConsensusRule.values()) {
-                heights.put(rule, activations.isActive(rule, 0L) ? 0L : -1L);
-            }
-            heights.put(ConsensusRule.RSKIP545, 0L);
-            return new ActivationConfig(heights, new EnumMap<>(NetworkUpgrade.class));
-        }
     }
 
     private static TestSystemProperties configWith(ActivationConfig activationConfig) {
@@ -476,14 +481,5 @@ class PrecompiledContractExceptionActivationTest {
         Block genesis = blockGenerator.getGenesisBlock();
         genesis.setStateRoot(track.getRoot());
         return blockGenerator.createChildBlock(genesis, Collections.singletonList(tx), new ArrayList<>(), 1, null);
-    }
-
-    private static ActivationConfig withRskip692(ActivationConfig defaults, boolean active) {
-        Map<ConsensusRule, Long> heights = new EnumMap<>(ConsensusRule.class);
-        for (ConsensusRule rule : ConsensusRule.values()) {
-            heights.put(rule, defaults.isActive(rule, 0L) ? 0L : -1L);
-        }
-        heights.put(ConsensusRule.RSKIP692, active ? 0L : -1L);
-        return new ActivationConfig(heights, new HashMap<>());
     }
 }
