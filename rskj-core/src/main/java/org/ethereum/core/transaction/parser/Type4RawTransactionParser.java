@@ -64,12 +64,12 @@ public class Type4RawTransactionParser implements RawTransactionTypeParser<Parse
     private static final TypedEnvelopeSchema SCHEMA = TypedEnvelopeSchema.of(
             TransactionType.TYPE_4.getTypeName(),
             chainId(),
-            scalar(0, "Nonce is not valid", "Nonce"),
-            coinScalar(3, "Gas Price is not valid", "Max priority fee per gas"),
-            coinScalar(4, "Gas Price is not valid", "Max fee per gas"),
-            scalar(1, "Gas Limit is not valid", "Gas Limit"),
+            scalar("Nonce is not valid", "Nonce"),
+            coinScalar("Gas Price is not valid", "Max priority fee per gas"),
+            coinScalar("Gas Price is not valid", "Max fee per gas"),
+            scalar("Gas Limit is not valid", "Gas Limit"),
             nonNullAddress("Set-code transaction must have a non-null destination"),
-            coinScalar(2, "Value is not valid", "Value"),
+            coinScalar("Value is not valid", "Value"),
             bytes(), // data
             ACCESS_LIST,
             AUTHORIZATION_LIST,
@@ -80,8 +80,10 @@ public class Type4RawTransactionParser implements RawTransactionTypeParser<Parse
 
     @Override
     public ParsedType4Transaction parse(TransactionTypePrefix typePrefix, RLPList txFields) {
-        ValidatedEnvelope envelope = SCHEMA.validate(txFields, fields -> Rskip546FeeValidation.requireFeeCapRelationship(
-                fee(fields, MAX_PRIORITY_FEE_PER_GAS_INDEX), fee(fields, MAX_FEE_PER_GAS_INDEX)));
+        ValidatedEnvelope envelope = SCHEMA.validate(txFields);
+        Coin maxPriorityFeePerGas = fee(txFields, MAX_PRIORITY_FEE_PER_GAS_INDEX);
+        Coin maxFeePerGas = fee(txFields, MAX_FEE_PER_GAS_INDEX);
+        Rskip546FeeValidation.requireFeeCapRelationship(maxPriorityFeePerGas, maxFeePerGas);
 
         byte[] nonce = CommonParsingUtils.nullToEmpty(txFields.get(NONCE_INDEX).getRLPData());
         byte[] gasLimit = CommonParsingUtils.nullToEmpty(txFields.get(GAS_LIMIT_INDEX).getRLPData());
@@ -98,8 +100,8 @@ public class Type4RawTransactionParser implements RawTransactionTypeParser<Parse
                 data,
                 envelope.signature(),
                 envelope.get(ACCESS_LIST),
-                fee(txFields, MAX_PRIORITY_FEE_PER_GAS_INDEX),
-                fee(txFields, MAX_FEE_PER_GAS_INDEX),
+                maxPriorityFeePerGas,
+                maxFeePerGas,
                 envelope.get(AUTHORIZATION_LIST)
         );
         Type4TransactionValidation.validateParsed(parsed);
