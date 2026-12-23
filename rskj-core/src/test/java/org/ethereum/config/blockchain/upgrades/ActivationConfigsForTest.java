@@ -224,6 +224,7 @@ public class ActivationConfigsForTest {
             ConsensusRule.RSKIP545,
             ConsensusRule.RSKIP546,
             ConsensusRule.RSKIP559,
+            ConsensusRule.RSKIP643,
             ConsensusRule.RSKIP692
         ));
     }

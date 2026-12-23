@@ -46,14 +46,12 @@ public final class Type0SignatureUtils {
         byte v = vData[0];
         byte chainId = extractChainIdFromV(v);
 
-        byte[] r = txFields.get(rIndex).getRLPData();
-        byte[] s = txFields.get(sIndex).getRLPData();
-        if (r != null) {
-            CommonParsingUtils.requireNormalizedSignatureComponent(r, "Signature R is not valid");
-        }
-        if (s != null) {
-            CommonParsingUtils.requireNormalizedSignatureComponent(s, "Signature S is not valid");
-        }
+        // RLP encodes zero as an empty item, which decodes as null. Read it as zero so the
+        // signature checks reject it like any other out-of-range component.
+        byte[] r = CommonParsingUtils.nullToEmpty(txFields.get(rIndex).getRLPData());
+        byte[] s = CommonParsingUtils.nullToEmpty(txFields.get(sIndex).getRLPData());
+        CommonParsingUtils.requireNormalizedSignatureComponent(r, "Signature R is not valid");
+        CommonParsingUtils.requireNormalizedSignatureComponent(s, "Signature S is not valid");
 
         return new SignedSignature(chainId, ECDSASignature.fromComponents(r, s, getRealV(v)));
     }

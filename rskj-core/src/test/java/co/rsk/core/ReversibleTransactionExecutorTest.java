@@ -45,6 +45,7 @@ import org.ethereum.rpc.CallArguments;
 import org.ethereum.util.ContractRunner;
 import org.ethereum.util.RskTestFactory;
 import org.ethereum.vm.PrecompiledContracts;
+import org.ethereum.vm.program.Program;
 import org.ethereum.vm.program.ProgramResult;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
@@ -215,8 +216,28 @@ class ReversibleTransactionExecutorTest {
                 result.getHReturn());
     }
 
+    /**
+     * A gas limit wider than 8 bytes is read by value. The identity precompile with 3 bytes of input costs
+     * 21,000 + 3 * 16 (intrinsic, non-zero data bytes) + 15 + 3 (one word) = 21,066 gas.
+     * 0x5238 is 21,048, so the call runs out of gas.
+     */
+    @Test
+    void executeTransaction_zeroPaddedGasLimitBelowPrecompileCost_runsOutOfGas() {
+        RskAddress from = TestUtils.generateAddress("from");
+        byte[] identity = Hex.decode(PrecompiledContracts.IDENTITY_ADDR_STR);
+        Block bestBlock = factory.getBlockchain().getBestBlock();
+        ReversibleTransactionExecutor.ReversibleTransactionParams params = new ReversibleTransactionExecutor.ReversibleTransactionParams(
+                Hex.decode("00"), Hex.decode("000000000000000000005238"), identity, Hex.decode("00"), Hex.decode("010203"), from,
+                null, (byte) 0, TransactionType.LEGACY, null, null, null
+        );
+
+        ProgramResult result = reversibleTransactionExecutor.executeTransactionAtBlock(bestBlock, bestBlock.getCoinbase(), params);
+
+        Assertions.assertInstanceOf(Program.OutOfGasException.class, result.getException());
+    }
+
     private static Stream<String> gasLimitsAtOrAboveTwoToThe63() {
-        return Stream.of("8000000000000000", "ffffffffffffffff");
+        return Stream.of("8000000000000000", "ffffffffffffffff", "010000000000000000");
     }
 
     @ParameterizedTest
@@ -245,6 +266,23 @@ class ReversibleTransactionExecutorTest {
                 Arguments.of(null, new byte[0], 53000L),     // empty create: same
                 Arguments.of(null, new byte[]{0}, 53006L)    // create with 1-byte initcode: used to silently succeed
         );
+    }
+
+    @ParameterizedTest
+    @MethodSource("localCallsBelowIntrinsicGas")
+    void estimateGas_gasBelowIntrinsicCost_isRejectedWithMessage(byte[] to, byte[] data, long intrinsic) {
+        RskAddress from = TestUtils.generateAddress("from");
+        Block bestBlock = factory.getBlockchain().getBestBlock();
+        RskAddress coinbase = bestBlock.getCoinbase();
+        RepositorySnapshot snapshot = factory.getRepositoryLocator().snapshotAt(bestBlock.getHeader());
+        ReversibleTransactionExecutor.ReversibleTransactionParams params = new ReversibleTransactionExecutor.ReversibleTransactionParams(
+                gasPrice, BigInteger.valueOf(20000).toByteArray(), to, new byte[]{0}, data, from,
+                null, (byte) 0, TransactionType.LEGACY, null, null, null
+        );
+
+        TransactionExecutionRejectedException ex = Assertions.assertThrows(TransactionExecutionRejectedException.class,
+                () -> reversibleTransactionExecutor.estimateGas(bestBlock, coinbase, snapshot, params));
+        assertEquals("Not enough gas for transaction execution: tx needs: " + intrinsic + " tx sent: 20000", ex.getMessage());
     }
 
     @ParameterizedTest(name = "{0}, {3}, value {2}")
@@ -655,6 +693,19 @@ class ReversibleTransactionExecutorTest {
         entry.setStorageKeys(List.of("0x" + "0".repeat(63) + "1"));
 
         return AccessListCodec.encodeAccessList(List.of(entry));
+    }
+
+    @Test
+    void executedTransaction_isUnsignedAndPassesBothSignaturePredicates() {
+        Transaction tx = executeAndCaptureTransaction(new ReversibleTransactionExecutor.ReversibleTransactionParams(
+                Hex.decode("00"), Hex.decode("f424"), TestUtils.generateAddress("to").getBytes(), Hex.decode("00"),
+                new byte[0], TestUtils.generateAddress("from"),
+                null, (byte) 0, TransactionType.LEGACY, null, null, null
+        ));
+
+        assertNull(tx.getSignature());
+        assertTrue(tx.hasAcceptableSignatureComponents());
+        assertTrue(tx.acceptTransactionSignature((byte) 33));
     }
 
     private Transaction executeAndCaptureTransaction(ReversibleTransactionExecutor.ReversibleTransactionParams params) {

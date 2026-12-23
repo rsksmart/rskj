@@ -17,6 +17,11 @@
  */
 package co.rsk.core.exception;
 
+/**
+ * A simulated transaction, for eth_call or eth_estimateGas, failed the validation that runs before execution.
+ * The message is the reason TransactionExecutor gives when it rejects the transaction before execution, the same
+ * reason block execution reports for it.
+ */
 public class TransactionExecutionRejectedException extends RuntimeException {
     public TransactionExecutionRejectedException(String reason) {
         super(reason);

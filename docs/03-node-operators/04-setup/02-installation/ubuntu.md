@@ -33,16 +33,16 @@ Choose `mainnet` and press `Enter` to continue
 
 ## Install via Direct Downloads
 
-You can also download the RSKj Ubuntu Package for the latest RSKj release `LOVELL 7.0.0` and install it with the `dpkg` command. Follow this [download link](https://launchpad.net/~rsksmart/+archive/ubuntu/rskj/+packages) to download the matching package for your ubuntu system.
+You can also download the RSKj Ubuntu Package for the latest RSKj release `CARDAMOM 10.0.0` and install it with the `dpkg` command. Follow this [download link](https://launchpad.net/~rsksmart/+archive/ubuntu/rskj/+packages) to download the matching package for your ubuntu system.
 
 ```shell
 # first install openjdk-17-jre or oracle-java17-installer
 sudo apt-get install openjdk-17-jre
 
-# download the RSKj package and find the file rskj-6.5.0~UBUNTU_VERSION_NAME_amd64.deb
+# download the RSKj package and find the file rskj_10.0.0~UBUNTU_VERSION_NAME_all.deb
 
 # run this command in the same directory as the deb file above
-dpkg -i rskj-6.5.0~UBUNTU_VERSION_NAME_amd64.deb
+dpkg -i rskj_10.0.0~UBUNTU_VERSION_NAME_all.deb
 ```
 
 We recommend that you check that the SHA256 hash of the downloaded package file matches, prior to installation:

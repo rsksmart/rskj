@@ -50,6 +50,7 @@ import java.util.Random;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.Mockito.*;
 
 class TransactionExecutorTest {
@@ -232,6 +233,22 @@ class TransactionExecutorTest {
         assertEquals(0, transaction.transactionCost(constants, activationConfig.forBlock(executionBlock.getNumber()), new BlockTxSignatureCache(new ReceivedTxSignatureCache())));
         assertFalse(txExecutor.executeTransaction());
         assertNotNull(blockTxSignatureCache.getSender(transaction));
+    }
+
+    @Test
+    void blockTxWithGasBelowIntrinsicCostIsRejectedWithReason() {
+        BlockTxSignatureCache blockTxSignatureCache = new BlockTxSignatureCache(mock(ReceivedTxSignatureCache.class));
+        mockRepositoryForAnAccountWithBalance(sender, 1_000_000L);
+        when(executionBlock.getGasLimit()).thenReturn(BigInteger.valueOf(6800000).toByteArray());
+
+        Transaction transaction = getTransaction(sender, receiver, BigInteger.valueOf(20999).toByteArray(),
+                BigInteger.ONE.toByteArray(), Coin.valueOf(1), Coin.ZERO);
+        when(transaction.transactionCost(any(), any(), any())).thenReturn(21000L);
+        TransactionExecutorFactory transactionExecutorFactory = new TransactionExecutorFactory(config, blockStore, receiptStore, blockFactory, programInvokeFactory, precompiledContracts, blockTxSignatureCache);
+        TransactionExecutor txExecutor = transactionExecutorFactory.newInstance(transaction, txIndex, executionBlock.getCoinbase(), repository, executionBlock, 0L);
+
+        assertFalse(txExecutor.executeTransaction());
+        assertEquals("Not enough gas for transaction execution: tx needs: 21000 tx sent: 20999", txExecutor.getExecutionError());
     }
 
     @Test
@@ -444,6 +461,111 @@ class TransactionExecutorTest {
         assertTrue(message.contains("opcode[ef]"));
     }
 
+    @Test
+    void vmExceptionWithEmptyMessageKeepsSuccessfulReceiptBeforeRskip692() {
+        ActivationConfig rskip692Inactive = ActivationConfigsForTest.allBut(ConsensusRule.RSKIP692);
+        assertFalse(rskip692Inactive.isActive(ConsensusRule.RSKIP692, executionBlock.getNumber()));
+        RuntimeException failure = new RuntimeException("");
+
+        TransactionExecutor txExecutor = executeContractCallFailingInTheVm(rskip692Inactive, failure);
+
+        assertSame(failure, txExecutor.getResult().getException());
+        assertArrayEquals(new byte[]{0x01}, txExecutor.getReceipt().getStatus());
+    }
+
+    @Test
+    void vmExceptionWithEmptyMessageFailsReceiptAfterRskip692() {
+        ActivationConfig rskip692Active = ActivationConfigsForTest.all();
+        assertTrue(rskip692Active.isActive(ConsensusRule.RSKIP692, executionBlock.getNumber()));
+        RuntimeException failure = new RuntimeException("");
+
+        TransactionExecutor txExecutor = executeContractCallFailingInTheVm(rskip692Active, failure);
+
+        assertSame(failure, txExecutor.getResult().getException());
+        assertArrayEquals(new byte[0], txExecutor.getReceipt().getStatus());
+    }
+
+    @Test
+    void vmExceptionWithoutMessageFailsReceiptAfterRskip692() {
+        ActivationConfig rskip692Active = ActivationConfigsForTest.all();
+        assertTrue(rskip692Active.isActive(ConsensusRule.RSKIP692, executionBlock.getNumber()));
+        RuntimeException failure = new RuntimeException((String) null);
+
+        TransactionExecutor txExecutor = executeContractCallFailingInTheVm(rskip692Active, failure);
+
+        assertSame(failure, txExecutor.getResult().getException());
+        assertArrayEquals(new byte[0], txExecutor.getReceipt().getStatus());
+    }
+
+    @Test
+    void vmExceptionOfAnonymousClassWithoutMessageFailsReceiptAfterRskip692() {
+        ActivationConfig rskip692Active = ActivationConfigsForTest.all();
+        assertTrue(rskip692Active.isActive(ConsensusRule.RSKIP692, executionBlock.getNumber()));
+        // An anonymous class has an empty simple name, so the error text cannot come from it
+        RuntimeException failure = new RuntimeException((String) null) {
+        };
+
+        TransactionExecutor txExecutor = executeContractCallFailingInTheVm(rskip692Active, failure);
+
+        assertSame(failure, txExecutor.getResult().getException());
+        assertArrayEquals(new byte[0], txExecutor.getReceipt().getStatus());
+    }
+
+    /**
+     * Executes a call to a contract whose program throws {@code failure} when it first reads its gas,
+     * which reaches the exception handler of the EVM path.
+     */
+    private TransactionExecutor executeContractCallFailingInTheVm(ActivationConfig activations, RuntimeException failure) {
+        when(config.getActivationConfig()).thenReturn(activations);
+        BlockTxSignatureCache blockTxSignatureCache = new BlockTxSignatureCache(mock(ReceivedTxSignatureCache.class));
+        MutableRepository cacheTrack = mock(MutableRepository.class);
+        when(repository.startTracking()).thenReturn(cacheTrack);
+        mockRepositoryForAnAccountWithBalance(sender, 1_000_000L);
+        // STOP: the program never runs an opcode, it fails on its first gas check
+        when(repository.getCode(receiver)).thenReturn(new byte[]{0x00});
+        when(executionBlock.getGasLimit()).thenReturn(BigInteger.valueOf(6_800_000L).toByteArray());
+
+        ProgramInvoke programInvoke = mock(ProgramInvoke.class);
+        when(programInvoke.getOwnerAddress()).thenReturn(DataWord.valueOf(receiver.getBytes()));
+        when(programInvoke.getRepository()).thenReturn(cacheTrack);
+        when(programInvoke.getGas()).thenThrow(failure);
+        when(programInvokeFactory.createProgramInvoke(any(), anyInt(), any(), any(), any(), any())).thenReturn(programInvoke);
+
+        Transaction transaction = getTransaction(sender, receiver, BigInteger.valueOf(100_000L).toByteArray(),
+                BigInteger.ONE.toByteArray(), Coin.valueOf(1), Coin.ZERO, 1);
+        TransactionExecutorFactory transactionExecutorFactory = new TransactionExecutorFactory(config, blockStore,
+                receiptStore, blockFactory, programInvokeFactory, precompiledContracts, blockTxSignatureCache);
+        TransactionExecutor txExecutor = transactionExecutorFactory.newInstance(transaction, txIndex,
+                executionBlock.getCoinbase(), repository, executionBlock, 0L);
+
+        assertTrue(txExecutor.executeTransaction());
+        return txExecutor;
+    }
+
+    private void mockRepositoryForAnAccountWithBalance(RskAddress sender, long val) {
+        when(repository.getNonce(sender)).thenReturn(BigInteger.valueOf(1L));
+        when(repository.getBalance(sender)).thenReturn(new Coin(BigInteger.valueOf(val)));
+    }
+
+    private Transaction getTransaction(RskAddress sender, RskAddress receiver, byte[] gasLimit, byte[] txNonce, Coin gasPrice, Coin value) {
+        Transaction transaction = mock(Transaction.class);
+        when(transaction.getSender()).thenReturn(sender);
+        when(transaction.getGasPrice()).thenReturn(gasPrice);
+        when(transaction.getGasLimit()).thenReturn(gasLimit);
+        when(transaction.getSender(any())).thenCallRealMethod();
+        when(transaction.getNonce()).thenReturn(txNonce);
+        when(transaction.getReceiveAddress()).thenReturn(receiver);
+        when(transaction.acceptTransactionSignature(constants.getChainId())).thenReturn(true);
+        when(transaction.getValue()).thenReturn(value);
+        when(transaction.getTypePrefix()).thenReturn(TransactionTypePrefix.legacy());
+        return transaction;
+    }
+
+    private Transaction getTransaction(RskAddress sender, RskAddress receiver, byte[] gasLimit, byte[] txNonce, Coin gasPrice, Coin value, int hashSeed) {
+        Transaction transaction = getTransaction(sender, receiver, gasLimit, txNonce, gasPrice, value);
+        when(transaction.getHash()).thenReturn(new Keccak256(HashUtil.keccak256(BigInteger.valueOf(hashSeed).toByteArray())));
+        return transaction;
+    }
 
     @Test
     void precompiledContractExceptionShouldConsumeFullTransactionGasLimit() throws VMException {
@@ -556,30 +678,4 @@ class TransactionExecutorTest {
         assertEquals(requiredGas, txExecutor.getResult().getGasUsed());
         assertEquals(requiredGas, txExecutor.getGasConsumed());
     }
-
-    private void mockRepositoryForAnAccountWithBalance(RskAddress sender, long val) {
-        when(repository.getNonce(sender)).thenReturn(BigInteger.valueOf(1L));
-        when(repository.getBalance(sender)).thenReturn(new Coin(BigInteger.valueOf(val)));
-    }
-
-    private Transaction getTransaction(RskAddress sender, RskAddress receiver, byte[] gasLimit, byte[] txNonce, Coin gasPrice, Coin value) {
-        Transaction transaction = mock(Transaction.class);
-        when(transaction.getSender()).thenReturn(sender);
-        when(transaction.getGasPrice()).thenReturn(gasPrice);
-        when(transaction.getGasLimit()).thenReturn(gasLimit);
-        when(transaction.getSender(any())).thenCallRealMethod();
-        when(transaction.getNonce()).thenReturn(txNonce);
-        when(transaction.getReceiveAddress()).thenReturn(receiver);
-        when(transaction.acceptTransactionSignature(constants.getChainId())).thenReturn(true);
-        when(transaction.getValue()).thenReturn(value);
-        when(transaction.getTypePrefix()).thenReturn(TransactionTypePrefix.legacy());
-        return transaction;
-    }
-
-    private Transaction getTransaction(RskAddress sender, RskAddress receiver, byte[] gasLimit, byte[] txNonce, Coin gasPrice, Coin value, int hashSeed) {
-        Transaction transaction = getTransaction(sender, receiver, gasLimit, txNonce, gasPrice, value);
-        when(transaction.getHash()).thenReturn(new Keccak256(HashUtil.keccak256(BigInteger.valueOf(hashSeed).toByteArray())));
-        return transaction;
-    }
-
 }

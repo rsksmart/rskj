@@ -499,7 +499,7 @@ class BridgeSupportGetEstimatedFeesTest {
             Coin estimatedFeesForNextPegout = bridgeSupport.getEstimatedFeesForNextPegOutEvent();
 
             // Assert
-            assertEquals(Coin.valueOf(8_432L), estimatedFeesForNextPegout);
+            assertEquals(Coin.valueOf(8_440L), estimatedFeesForNextPegout);
         }
 
         @Test
@@ -511,7 +511,7 @@ class BridgeSupportGetEstimatedFeesTest {
             Coin estimatedFeesForNextPegout = bridgeSupport.getEstimatedFeesForNextPegOutEvent();
 
             // Assert
-            assertEquals(Coin.valueOf(8_688L), estimatedFeesForNextPegout);
+            assertEquals(Coin.valueOf(8_696L), estimatedFeesForNextPegout);
         }
 
         @ParameterizedTest
@@ -582,7 +582,7 @@ class BridgeSupportGetEstimatedFeesTest {
             Coin estimatedFeesForNextPegout = bridgeSupport.getEstimatedFeesForNextPegOutEvent();
 
             // Assert
-            assertEquals(Coin.valueOf(8_688L), estimatedFeesForNextPegout);
+            assertEquals(Coin.valueOf(8_696L), estimatedFeesForNextPegout);
         }
 
         @Test

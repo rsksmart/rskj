@@ -10,11 +10,16 @@ import co.rsk.peg.constants.BridgeTestNetConstants;
 import co.rsk.core.RskAddress;
 import co.rsk.peg.btcLockSender.BtcLockSender.TxSenderAddressType;
 import org.bouncycastle.util.encoders.Hex;
+import co.rsk.bitcoinj.script.Script;
+import co.rsk.bitcoinj.script.ScriptBuilder;
 import org.junit.jupiter.api.Assertions;
+import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 
+import java.util.List;
 import java.util.Optional;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -83,5 +88,69 @@ class BtcLockSenderProviderTest {
 
         Optional<BtcLockSender> result = provider.tryGetBtcLockSender(tx);
         assertFalse(result.isPresent());
+    }
+
+    @Nested
+    class CoinbaseSender {
+        private static final int BTC_BLOCK_HEIGHT = 870_000;
+
+        private final BtcLockSenderProvider provider = new BtcLockSenderProvider();
+        private final BtcECKey senderKey = BitcoinTestUtils.getBtcEcKeyFromSeed("coinbaseSender");
+
+        @Test
+        void tryGetBtcLockSender_coinbaseWithP2pkhSender_returnsP2pkhSender() {
+            BtcTransaction coinbaseTx = BitcoinTestUtils.createCoinbaseTransactionWithP2pkhSender(params, BTC_BLOCK_HEIGHT, senderKey);
+
+            Optional<BtcLockSender> result = provider.tryGetBtcLockSender(coinbaseTx);
+
+            assertTrue(result.isPresent());
+            BtcLockSender btcLockSender = result.get();
+            assertEquals(TxSenderAddressType.P2PKH, btcLockSender.getTxSenderAddressType());
+            assertEquals(senderKey.toAddress(params), btcLockSender.getBTCAddress());
+            assertEquals(BitcoinTestUtils.getRskAddressFromBtcPublicKey(senderKey), btcLockSender.getRskAddress());
+        }
+
+        @Test
+        void tryGetBtcLockSender_coinbaseWithP2shMultisigSender_returnsP2shMultisigSender() {
+            Script redeemScript = ScriptBuilder.createRedeemScript(1, List.of(senderKey));
+            BtcTransaction coinbaseTx = BitcoinTestUtils.createCoinbaseTransactionWithP2shMultisigSender(params, BTC_BLOCK_HEIGHT, redeemScript);
+
+            Optional<BtcLockSender> result = provider.tryGetBtcLockSender(coinbaseTx);
+
+            assertTrue(result.isPresent());
+            BtcLockSender btcLockSender = result.get();
+            assertEquals(TxSenderAddressType.P2SHMULTISIG, btcLockSender.getTxSenderAddressType());
+            Address expectedSenderAddress = Address.fromP2SHScript(params, ScriptBuilder.createP2SHOutputScript(redeemScript));
+            assertEquals(expectedSenderAddress, btcLockSender.getBTCAddress());
+        }
+
+        @Test
+        void tryGetBtcLockSender_coinbaseWithoutSender_returnsEmpty() {
+            BtcTransaction coinbaseTx = BitcoinTestUtils.createCoinbaseTransactionWithoutSender(params, BTC_BLOCK_HEIGHT);
+
+            assertFalse(provider.tryGetBtcLockSender(coinbaseTx).isPresent());
+        }
+
+        @Test
+        void tryGetBtcLockSender_segwitCoinbaseWithoutSender_returnsEmpty() {
+            // A segwit coinbase input holds only the witness reserved value. The segwit sender
+            // types need two or more witness items, and the Bridge has no native segwit sender type.
+            BtcTransaction coinbaseTx = BitcoinTestUtils.createCoinbaseTransactionWithoutSender(params, BTC_BLOCK_HEIGHT);
+            BitcoinTestUtils.addWitnessReservedValue(coinbaseTx);
+
+            assertFalse(provider.tryGetBtcLockSender(coinbaseTx).isPresent());
+        }
+
+        @Test
+        void tryGetBtcLockSender_segwitCoinbaseWithP2pkhSender_returnsP2pkhSender() {
+            // The scriptSig alone matches a P2PKH sender, so the witness does not change the result.
+            BtcTransaction coinbaseTx = BitcoinTestUtils.createCoinbaseTransactionWithP2pkhSender(params, BTC_BLOCK_HEIGHT, senderKey);
+            BitcoinTestUtils.addWitnessReservedValue(coinbaseTx);
+
+            Optional<BtcLockSender> result = provider.tryGetBtcLockSender(coinbaseTx);
+
+            assertTrue(result.isPresent());
+            assertEquals(TxSenderAddressType.P2PKH, result.get().getTxSenderAddressType());
+        }
     }
 }
